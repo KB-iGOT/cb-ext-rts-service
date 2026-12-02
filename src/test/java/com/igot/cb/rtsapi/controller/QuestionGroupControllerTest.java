@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.JwtIdentityVerifier;
 import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.access.AccessPolicy;
 import com.igot.cb.rtsapi.auth.RequestUserResolver;
@@ -79,11 +80,11 @@ class QuestionGroupControllerTest {
     static KeyPair otherKeys;
     static final ObjectMapper MAPPER = new ObjectMapper();
 
-    final List<QuestionGroupRepository.GroupRow> savedGroups = new ArrayList<>();
-    final List<List<QuestionGroupRepository.QuestionRow>> savedQuestions = new ArrayList<>();
+    FakeQuestionGroupRepository repo = new FakeQuestionGroupRepository();
+    List<QuestionGroupRepository.GroupRow> savedGroups = repo.savedGroups;
+    List<List<QuestionGroupRepository.QuestionRow>> savedQuestions = repo.savedQuestions;
     final List<QuestionGroupIndexer.GroupDocument> indexed = new ArrayList<>();
     final AtomicReference<Function<String, Mono<ProgramView>>> programs = new AtomicReference<>();
-    final AtomicReference<Mono<Void>> repoResult = new AtomicReference<>(Mono.empty());
     final AtomicReference<Long> redisCount = new AtomicReference<>(1L);
     WebTestClient client;
 
@@ -117,11 +118,6 @@ class QuestionGroupControllerTest {
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
 
         ProgramClient programClient = id -> Mono.defer(() -> programs.get().apply(id));
-        QuestionGroupRepository repo = (g, q) -> {
-            savedGroups.add(g);
-            savedQuestions.add(q);
-            return repoResult.get();
-        };
         QuestionGroupIndexer indexer = d -> {
             indexed.add(d);
             return Mono.empty();
@@ -442,7 +438,7 @@ class QuestionGroupControllerTest {
 
     @Test
     void storeDownIs503() throws Exception {
-        repoResult.set(Mono.error(RtsApiException.tryAgain()));
+        repo.createResult = Mono.error(RtsApiException.tryAgain());
         assertError(post(cc(), VALID, 503), "RTS_TRY_AGAIN");
         assertTrue(indexed.isEmpty(), "not indexed when the write failed");
         programs.set(id -> Mono.error(RtsApiException.tryAgain()));
@@ -457,5 +453,138 @@ class QuestionGroupControllerTest {
         assertFalse(r.toString().contains("secret"));
         assertFalse(r.toString().contains("internal"));
         assertEquals("SERVER_ERROR", r.at("/responseCode").asText());
+    }
+
+    // ── #2 Read ──────────
+
+    static final String GROUP = "do_900";
+    static final java.time.Instant T0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
+
+    void storeGroup(String status) {
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "Design Understanding",
+                "Session check-in", null, status, "cc1", T0, "cc1", T0), List.of(
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "SINGLE", "GRADED", "{\"text\":\"Which principle?\",\"questionImageUrl\":\"https://bucket.example/q1.png\","
+                        + "\"options\":[{\"id\":\"o1\",\"text\":\"Integrity\",\"imageUrl\":\"https://bucket.example/o1.png\"},"
+                        + "{\"id\":\"o2\",\"text\":\"Neutrality\"}],\"correctOptionIds\":[\"o1\"]}", null, "ACTIVE"),
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2b-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "TEXT", null, "{\"text\":\"Removed question\"}", 100, "DELETED"),
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "WORD_CLOUD", null, "{\"text\":\"One word\"}", 20, "ACTIVE")));
+    }
+
+    JsonNode get(String token, String path, int status) throws Exception {
+        WebTestClient.RequestHeadersSpec<?> spec = client.get().uri(path);
+        if (token != null) {
+            spec = spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.exchange().expectStatus().isEqualTo(status).expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    static String readPath(String program, String group, String session) {
+        return "/rts/v1/program/" + program + "/question-group/" + group + (session == null ? "" : "?sessionId=" + session);
+    }
+
+    static void assertReadError(JsonNode r, String code) {
+        assertEquals("FAILED", r.at("/params/status").asText());
+        assertEquals(code, r.at("/params/err").asText(), r.toString());
+        assertEquals("api.rts.group.read", r.at("/id").asText());
+    }
+
+    @Test
+    void readReturnsTheGroupWithActiveQuestionsInOrder() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = get(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        assertEquals("api.rts.group.read", r.at("/id").asText());
+        JsonNode g = r.at("/result");
+        assertEquals(GROUP, g.at("/groupId").asText());
+        assertEquals("do_100", g.at("/programId").asText());
+        assertEquals("do_300", g.at("/sessionId").asText());
+        assertTrue(g.at("/batchId").isNull());
+        assertEquals("Design Understanding", g.at("/title").asText());
+        assertEquals("Session check-in", g.at("/description").asText());
+        assertEquals("ACTIVE", g.at("/status").asText());
+        assertEquals("cc1", g.at("/createdBy").asText());
+        assertEquals("2026-12-02T10:00:00.123Z", g.at("/createdOn").asText());
+        assertEquals("2026-12-02T10:00:00.123Z", g.at("/updatedOn").asText());
+        assertFalse(g.at("/locked").asBoolean());
+        assertEquals(2, g.at("/questionCount").asInt(), "the DELETED question is not returned");
+        JsonNode q0 = g.at("/questions/0");
+        assertEquals("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01", q0.at("/questionId").asText());
+        assertEquals("SINGLE", q0.at("/type").asText());
+        assertEquals("GRADED", q0.at("/mode").asText());
+        assertEquals("Which principle?", q0.at("/text").asText());
+        assertEquals("https://bucket.example/q1.png", q0.at("/questionImageUrl").asText());
+        assertEquals("https://bucket.example/o1.png", q0.at("/options/0/imageUrl").asText());
+        assertTrue(q0.at("/options/1/imageUrl").isNull());
+        assertEquals("o1", q0.at("/correctOptionIds/0").asText());
+        JsonNode q1 = g.at("/questions/1");
+        assertEquals("WORD_CLOUD", q1.at("/type").asText());
+        assertEquals(20, q1.at("/maxChars").asInt());
+        assertEquals(0, q1.at("/options").size());
+        assertEquals(0, q1.at("/correctOptionIds").size());
+    }
+
+    @Test
+    void readShowsLockedOnceLaunched() throws Exception {
+        storeGroup("ACTIVE");
+        repo.launched.add("do_100|do_300|" + GROUP);
+        assertTrue(get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result/locked").asBoolean());
+    }
+
+    @Test
+    void readNeedsAValidToken() throws Exception {
+        storeGroup("ACTIVE");
+        assertReadError(get(null, readPath("do_100", GROUP, "do_300"), 401), "RTS_UNAUTHORIZED");
+        assertReadError(get("not-a-jwt", readPath("do_100", GROUP, "do_300"), 401), "RTS_UNAUTHORIZED");
+    }
+
+    @Test
+    void readIsOnlyForContentCreatorsOfTheProgram() throws Exception {
+        storeGroup("ACTIVE");
+        assertReadError(get(token("cc9", List.of("CONTENT_CREATOR")), readPath("do_100", GROUP, "do_300"), 403),
+                "RTS_FORBIDDEN");
+        assertReadError(get(token("cc1", List.of("PUBLIC")), readPath("do_100", GROUP, "do_300"), 403),
+                "RTS_FORBIDDEN");
+    }
+
+    @Test
+    void readValidatesTheIds() throws Exception {
+        JsonNode r = get(cc(), readPath("do_100", GROUP, null), 400);
+        assertReadError(r, "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("sessionId"), r.toString());
+        assertReadError(get(cc(), readPath("do_100", "abc", "do_300"), 400), "RTS_INVALID_REQUEST");
+        assertReadError(get(cc(), readPath("prog1", GROUP, "do_300"), 400), "RTS_INVALID_REQUEST");
+        assertReadError(get(cc(), readPath("do_100", GROUP, "x'%20OR%201=1"), 400), "RTS_INVALID_REQUEST");
+    }
+
+    @Test
+    void unknownGroupOrWrongSessionIs404() throws Exception {
+        storeGroup("ACTIVE");
+        assertReadError(get(cc(), readPath("do_100", "do_901", "do_300"), 404), "RTS_NOT_FOUND");
+        assertReadError(get(cc(), readPath("do_100", GROUP, "do_301"), 404), "RTS_NOT_FOUND");
+        programs.set(id -> Mono.error(RtsApiException.notFound("Program not found")));
+        assertReadError(get(cc(), readPath("do_100", GROUP, "do_300"), 404), "RTS_NOT_FOUND");
+    }
+
+    @Test
+    void deletedGroupIs409() throws Exception {
+        storeGroup("DELETED");
+        assertReadError(get(cc(), readPath("do_100", GROUP, "do_300"), 409), "RTS_GROUP_DELETED");
+    }
+
+    @Test
+    void readStoreDownIs503() throws Exception {
+        storeGroup("ACTIVE");
+        repo.readError = RtsApiException.tryAgain();
+        assertReadError(get(cc(), readPath("do_100", GROUP, "do_300"), 503), "RTS_TRY_AGAIN");
+    }
+
+    @Test
+    void readIsNotRateLimited() throws Exception {
+        storeGroup("ACTIVE");
+        redisCount.set(1000L);
+        get(cc(), readPath("do_100", GROUP, "do_300"), 200);
     }
 }

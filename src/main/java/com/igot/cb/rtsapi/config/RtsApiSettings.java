@@ -1,9 +1,12 @@
 package com.igot.cb.rtsapi.config;
 
+import com.igot.cb.rtsapi.common.Constants;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Settings of the RTS REST APIs (rtsapi.* in application.properties). The WebSocket keeps its own rts.* settings.
@@ -42,19 +45,41 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
             int maxResourcesPerSession, int maxRequestBytes, int maxJsonDepth) {
     }
 
-    /** writesPerMinute: create / edit / delete calls per user per minute (Redis counter); 0 = off. */
-    public record RateLimit(int writesPerMinute) {
+    /**
+     * Per-user limit of write calls (create / edit / delete), counted in Redis. writesPerMinute: calls allowed per
+     * window, 0 = off (the name is kept for compatibility; it counts per window). window: counting window. keyTtl: expiry
+     * of a window's Redis key, must be longer than window. redisTimeout: wait for Redis before the check is skipped.
+     */
+    public record RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout) {
+
+        @ConstructorBinding
+        public RateLimit {
+            window = window == null ? Duration.ofMinutes(1) : window;
+            keyTtl = keyTtl == null ? Duration.ofMinutes(2) : keyTtl;
+            redisTimeout = redisTimeout == null ? Duration.ofSeconds(1) : redisTimeout;
+            if (window.isZero() || window.isNegative() || keyTtl.compareTo(window) <= 0) {
+                throw new IllegalArgumentException(
+                        "rtsapi.rate-limit.key-ttl (" + keyTtl + ") must be longer than rtsapi.rate-limit.window (" + window + ")");
+            }
+        }
+
+        /** Default window (1 min), key TTL (2 min) and Redis timeout (1 s). */
+        public RateLimit(int writesPerMinute) {
+            this(writesPerMinute, null, null, null);
+        }
     }
 
     /**
-     * Question and option image URLs (from the existing S3 upload). allowedUrlPrefixes: when not empty, a URL must start
-     * with one of them (e.g. the bucket URL); https is always required. The server never fetches these URLs.
+     * Question and option image URLs (from the existing upload). allowedDomains: the URL's host must be one of these or a
+     * subdomain of one (e.g. "karmayogibharat.net" allows portal.dev.karmayogibharat.net); empty = no image URL is
+     * allowed. https is always required. The server never fetches these URLs.
      */
-    public record Images(List<String> allowedUrlPrefixes, int maxUrlLength) {
+    public record Images(List<String> allowedDomains, int maxUrlLength) {
 
         public Images {
-            allowedUrlPrefixes = allowedUrlPrefixes == null ? List.of()
-                    : allowedUrlPrefixes.stream().map(String::trim).filter(p -> !p.isEmpty()).toList();
+            allowedDomains = allowedDomains == null ? List.of()
+                    : allowedDomains.stream().map(d -> d.trim().toLowerCase(Locale.ROOT))
+                            .map(d -> d.startsWith(Constants.DOT) ? d.substring(1) : d).filter(d -> !d.isEmpty()).toList();
         }
     }
 }

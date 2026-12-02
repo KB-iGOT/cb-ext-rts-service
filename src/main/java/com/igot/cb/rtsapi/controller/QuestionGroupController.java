@@ -25,10 +25,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
-import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -39,12 +41,12 @@ import reactor.core.publisher.Mono;
  * deep nesting and type coercion are refused).
  */
 @RestController
-@RequestMapping(Constants.BASE_PATH_QUESTION_GROUP)
 public class QuestionGroupController {
 
     /** Field names safe to echo in an "Unknown field" message. */
     private static final java.util.regex.Pattern FIELD_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9_]{1,50}");
     static final String API_CREATE = Constants.API_ID_GROUP_CREATE;
+    static final String API_READ = Constants.API_ID_GROUP_READ;
 
     private final RequestUserResolver users;
     private final RateLimiter rateLimiter;
@@ -71,7 +73,7 @@ public class QuestionGroupController {
                 .build();
     }
 
-    @PostMapping
+    @PostMapping(Constants.BASE_PATH_QUESTION_GROUP)
     public Mono<ResponseEntity<Map<String, Object>>> create(
             @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
             @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
@@ -86,6 +88,24 @@ public class QuestionGroupController {
                         .flatMap(parsed -> service.create(user, parsed.request())))
                 .map(result -> ApiResponses.ok(API_CREATE, msgId, result))
                 .onErrorResume(e -> Mono.just(ApiResponses.error(API_CREATE, msgId, e)));
+    }
+
+    /**
+     * #2 Read interaction: {@code GET /rts/v1/program/{programId}/question-group/{groupId}?sessionId=}. Read only, so no
+     * write rate limit; ids are validated before use.
+     */
+    @GetMapping(Constants.PATH_GROUP_BY_ID)
+    public Mono<ResponseEntity<Map<String, Object>>> read(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            @PathVariable(Constants.PATH_VAR_PROGRAM_ID) String programId,
+            @PathVariable(Constants.PATH_VAR_GROUP_ID) String groupId,
+            @RequestParam(name = Constants.PARAM_SESSION_ID, required = false) String sessionId) {
+        String msgId = ApiResponses.msgId(requestId);
+        return users.resolve(token)
+                .flatMap(user -> service.read(user, programId, sessionId, groupId))
+                .map(result -> ApiResponses.ok(API_READ, msgId, result))
+                .onErrorResume(e -> Mono.just(ApiResponses.error(API_READ, msgId, e)));
     }
 
     private static Mono<Void> requireJson(ServerHttpRequest request) {

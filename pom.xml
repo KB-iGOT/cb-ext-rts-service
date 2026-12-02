@@ -18,6 +18,8 @@
     <properties>
         <java.version>17</java.version>
         <blockhound.version>1.0.9.RELEASE</blockhound.version>
+        <jacoco.version>0.8.12</jacoco.version>
+        <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     </properties>
 
     <dependencies>
@@ -105,8 +107,29 @@
                             <includes>
                                 <include>**/*BlockHoundTest.java</include>
                             </includes>
-                            <argLine>-XX:+AllowRedefinitionToAddDeleteMethods</argLine>
+                            <argLine>@{argLine} -XX:+AllowRedefinitionToAddDeleteMethods</argLine>
                         </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Test coverage for Sonar: target/site/jacoco/jacoco.xml after "mvn test" (both surefire runs) -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
                     </execution>
                 </executions>
             </plugin>

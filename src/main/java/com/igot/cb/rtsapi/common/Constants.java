@@ -13,6 +13,7 @@ public final class Constants {
     // ── Cassandra tables (keyspace from rtsapi.cassandra.keyspace) ──────────
     public static final String TABLE_RTS_QUESTION_GROUP = "rts_question_group";
     public static final String TABLE_RTS_QUESTION = "rts_question";
+    public static final String TABLE_RTS_SESSION_LINK = "rts_session_link";
 
     // ── Cassandra columns ──────────
     public static final String PROGRAM_ID = "program_id";
@@ -77,6 +78,8 @@ public final class Constants {
     public static final String KEY_IMAGE_URL = "imageUrl";
     public static final String KEY_CORRECT_OPTION_IDS = "correctOptionIds";
     public static final String KEY_MAX_CHARS = "maxChars";
+    public static final String KEY_SOURCE_GROUP_ID = "sourceGroupId";
+    public static final String KEY_LOCKED = "locked";
 
     // ── Status values ──────────
     public static final String STATUS_ACTIVE = "ACTIVE";
@@ -88,6 +91,9 @@ public final class Constants {
     // ── Caller-facing messages (params.errmsg) ──────────
     public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
+    public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
+    public static final String MSG_GROUP_DELETED = "This interaction has been deleted";
+    public static final String MSG_BODY_NOT_READ = "Question body could not be read";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
     public static final String MSG_BODY_NOT_WRITTEN = "Question body could not be written";
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
@@ -169,6 +175,12 @@ public final class Constants {
     // ── HTTP ──────────
     public static final String BASE_PATH_QUESTION_GROUP = "/rts/v1/question-group";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
+    public static final String API_ID_GROUP_READ = "api.rts.group.read";
+    /** #2 Read / #3 Update / #4 Delete: one interaction of a program. */
+    public static final String PATH_GROUP_BY_ID = "/rts/v1/program/{programId}/question-group/{groupId}";
+    public static final String PATH_VAR_PROGRAM_ID = "programId";
+    public static final String PATH_VAR_GROUP_ID = "groupId";
+    public static final String PARAM_SESSION_ID = "sessionId";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";

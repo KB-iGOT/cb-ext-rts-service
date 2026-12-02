@@ -16,6 +16,8 @@ import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.QuestionRow;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.support.IdGenerator;
@@ -63,6 +65,75 @@ public class QuestionGroupService {
         this.ids = ids;
         this.mapper = mapper;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
+    }
+
+    /**
+     * #2 Read: one interaction with its ACTIVE questions in creation order. Only a Content Creator of the program may
+     * read it (checked against the program's draft hierarchy first, so nothing is revealed to others). locked = the
+     * interaction has been launched in a batch of this session (then it can no longer be edited, only copied).
+     * Errors: 400 ids, 403 not a creator, 404 program / interaction not found, 409 RTS_GROUP_DELETED, 503.
+     */
+    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String groupId) {
+        return Mono.fromRunnable(() -> validator.validateGroupKey(programId, sessionId, groupId))
+                .then(programs.readDraftHierarchy(programId))
+                .doOnNext(program -> access.requireContentCreator(user, program))
+                .then(repository.findGroup(programId, sessionId, groupId))
+                .map(found -> found.orElseThrow(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                .flatMap(group -> {
+                    if (Constants.STATUS_DELETED.equals(group.status())) {
+                        return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_DELETED,
+                                Constants.MSG_GROUP_DELETED));
+                    }
+                    return Mono.zip(
+                            repository.findQuestions(programId, groupId)
+                                    .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                                    .map(this::storedView).collectList(),
+                            repository.isLaunched(programId, sessionId, groupId))
+                            .map(t -> groupView(group, t.getT1(), t.getT2()));
+                });
+    }
+
+    private static Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(Constants.KEY_GROUP_ID, g.groupId());
+        m.put(Constants.KEY_PROGRAM_ID, g.programId());
+        m.put(Constants.KEY_SESSION_ID, g.sessionId());
+        m.put(Constants.KEY_BATCH_ID, g.batchId());
+        m.put(Constants.KEY_TITLE, g.title());
+        m.put(Constants.KEY_DESCRIPTION, g.description());
+        m.put(Constants.KEY_STATUS, g.status());
+        m.put(Constants.KEY_SOURCE_GROUP_ID, g.sourceGroupId());
+        m.put(Constants.KEY_CREATED_BY, g.createdBy());
+        m.put(Constants.KEY_CREATED_ON, g.createdOn() == null ? null : g.createdOn().toString());
+        m.put(Constants.KEY_UPDATED_ON, g.updatedOn() == null ? null : g.updatedOn().toString());
+        m.put(Constants.KEY_LOCKED, locked);
+        m.put(Constants.KEY_QUESTION_COUNT, questions.size());
+        m.put(Constants.KEY_QUESTIONS, questions);
+        return m;
+    }
+
+    /** A stored question (columns + body JSON) in the same shape as create returns. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> storedView(StoredQuestion q) {
+        Map<String, Object> body;
+        try {
+            body = mapper.readValue(q.body(), Map.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(Constants.MSG_BODY_NOT_READ, e);
+        }
+        List<Map<String, Object>> options = new ArrayList<>();
+        Object stored = body.get(Constants.KEY_OPTIONS);
+        if (stored instanceof List<?> list) {
+            for (Object o : list) {
+                Map<String, Object> om = (Map<String, Object>) o;
+                options.add(optionView((String) om.get(Constants.KEY_ID), (String) om.get(Constants.KEY_TEXT),
+                        (String) om.get(Constants.KEY_IMAGE_URL)));
+            }
+        }
+        Object correct = body.get(Constants.KEY_CORRECT_OPTION_IDS);
+        return questionView(q.questionId(), q.type(), q.mode(), (String) body.get(Constants.KEY_TEXT),
+                (String) body.get(Constants.KEY_QUESTION_IMAGE_URL), options,
+                correct instanceof List<?> c ? (List<String>) c : List.of(), q.maxChars());
     }
 
     /**
@@ -121,26 +192,37 @@ public class QuestionGroupService {
                 }));
     }
 
-    /** A question as returned to the caller (same shape as #2 Read). */
+    /** A new question as returned to the caller (same shape as #2 Read). */
     private static Map<String, Object> view(UUID questionId, NewQuestion q) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put(Constants.KEY_QUESTION_ID, questionId.toString());
-        m.put(Constants.KEY_TYPE, q.type().name());
-        m.put(Constants.KEY_MODE, q.mode());
-        m.put(Constants.KEY_TEXT, q.text());
-        m.put(Constants.KEY_QUESTION_IMAGE_URL, q.imageUrl());
         List<Map<String, Object>> options = new ArrayList<>();
         for (NewGroup.Option o : q.options()) {
-            Map<String, Object> om = new LinkedHashMap<>();
-            om.put(Constants.KEY_ID, o.id());
-            om.put(Constants.KEY_TEXT, o.text());
-            om.put(Constants.KEY_IMAGE_URL, o.imageUrl());
-            options.add(om);
+            options.add(optionView(o.id(), o.text(), o.imageUrl()));
         }
+        return questionView(questionId, q.type().name(), q.mode(), q.text(), q.imageUrl(), options,
+                q.correctOptionIds(), q.maxChars());
+    }
+
+    /** The question shape every API returns: questionId, type, mode, text, questionImageUrl, options, correctOptionIds, maxChars. */
+    static Map<String, Object> questionView(UUID questionId, String type, String mode, String text, String imageUrl,
+            List<Map<String, Object>> options, List<String> correctOptionIds, Integer maxChars) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(Constants.KEY_QUESTION_ID, questionId.toString());
+        m.put(Constants.KEY_TYPE, type);
+        m.put(Constants.KEY_MODE, mode);
+        m.put(Constants.KEY_TEXT, text);
+        m.put(Constants.KEY_QUESTION_IMAGE_URL, imageUrl);
         m.put(Constants.KEY_OPTIONS, options);
-        m.put(Constants.KEY_CORRECT_OPTION_IDS, q.correctOptionIds());
-        m.put(Constants.KEY_MAX_CHARS, q.maxChars());
+        m.put(Constants.KEY_CORRECT_OPTION_IDS, correctOptionIds);
+        m.put(Constants.KEY_MAX_CHARS, maxChars);
         return m;
+    }
+
+    static Map<String, Object> optionView(String id, String text, String imageUrl) {
+        Map<String, Object> om = new LinkedHashMap<>();
+        om.put(Constants.KEY_ID, id);
+        om.put(Constants.KEY_TEXT, text);
+        om.put(Constants.KEY_IMAGE_URL, imageUrl);
+        return om;
     }
 
     /**

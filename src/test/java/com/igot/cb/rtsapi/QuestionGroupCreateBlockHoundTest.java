@@ -68,6 +68,7 @@ class QuestionGroupCreateBlockHoundTest {
     static RequestUserResolver users;
     static RateLimiter rateLimiter;
     static QuestionGroupService service;
+    static final FakeQuestionGroupRepository FAKE = new FakeQuestionGroupRepository();
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -95,7 +96,7 @@ class QuestionGroupCreateBlockHoundTest {
 
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
         ProgramClient programs = id -> Mono.just(program);
-        QuestionGroupRepository repo = (grp, qs) -> Mono.empty();
+        QuestionGroupRepository repo = FAKE;
         QuestionGroupIndexer indexer = d -> Mono.empty();
         // built here, as Spring builds it at start-up (its one-time seeding / node-id I/O happens off the event loop)
         service = new QuestionGroupService(new QuestionGroupValidator(settings), programs, new AccessPolicy(settings),
@@ -129,6 +130,21 @@ class QuestionGroupCreateBlockHoundTest {
         return users.resolve(token)
                 .flatMap((RequestUser user) -> rateLimiter.checkWrite(user.userId())
                         .then(service.create(user, request)));
+    }
+
+    @Test
+    void readPathDoesNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        // create first (fake store keeps nothing to read), then read a stored group
+        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g1", null, "T", null, null,
+                "ACTIVE", "cc1", java.time.Instant.now(), "cc1", java.time.Instant.now()), List.of(
+                new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
+                        "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        Map<String, Object> result = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> service.read(u, "do_100", "do_300", "do_g1")))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals(1, result.get("questionCount"));
     }
 
     @Test

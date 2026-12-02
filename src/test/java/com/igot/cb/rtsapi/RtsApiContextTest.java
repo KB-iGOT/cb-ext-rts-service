@@ -56,7 +56,11 @@ class RtsApiContextTest {
                     assertThat(s.limits().maxQuestions()).isEqualTo(10);
                     assertThat(s.limits().maxRequestBytes()).isEqualTo(65536);
                     assertThat(s.rateLimit().writesPerMinute()).isEqualTo(60);
-                    assertThat(s.images().allowedUrlPrefixes()).isEmpty();
+                    assertThat(s.rateLimit().window()).isEqualTo(Duration.ofMinutes(1));
+                    assertThat(s.rateLimit().keyTtl()).isEqualTo(Duration.ofMinutes(2));
+                    assertThat(s.rateLimit().redisTimeout()).isEqualTo(Duration.ofSeconds(1));
+                    assertThat(s.images().allowedDomains()).containsExactly("karmayogibharat.net", "igotkarmayogi.gov.in",
+                            "storage.googleapis.com");
                     assertThat(s.images().maxUrlLength()).isEqualTo(2048);
                 });
     }

@@ -2,6 +2,7 @@ package com.igot.cb.rtsapi.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -47,6 +48,18 @@ class CassandraQuestionGroupRepositoryIT {
                 new QuestionGroupRepository.QuestionRow(ids.questionId(), "WORD_CLOUD", null, "{\"text\":\"Q3\"}", 20));
         repo.create(new QuestionGroupRepository.GroupRow("do_rtsit", "do_rtsit_s", groupId, null, "IT group", null,
                 null, "ACTIVE", "it-user", now), qs).block(Duration.ofSeconds(20));
+
+        // read side (#2 Read), through the same repository
+        QuestionGroupRepository.StoredGroup stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+                .block(Duration.ofSeconds(20)).orElseThrow();
+        assertEquals("IT group", stored.title());
+        assertEquals(now, stored.createdOn());
+        List<QuestionGroupRepository.StoredQuestion> read = repo.findQuestions("do_rtsit", groupId).collectList()
+                .block(Duration.ofSeconds(20));
+        assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD"),
+                read.stream().map(QuestionGroupRepository.StoredQuestion::type).toList());
+        assertEquals(Boolean.FALSE, repo.isLaunched("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20)));
+        assertTrue(repo.findGroup("do_rtsit", "do_rtsit_s", "do_nothere").block(Duration.ofSeconds(20)).isEmpty());
 
         CqlSession session = sessions.session().block(Duration.ofSeconds(20));
         try {
