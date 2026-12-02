@@ -1,0 +1,70 @@
+package com.igot.cb.rtsapi.repository;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.cql.Row;
+import com.igot.cb.rtsapi.cassandra.CassandraOperationImpl;
+import com.igot.cb.rtsapi.cassandra.CassandraSessionProvider;
+import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.support.IdGenerator;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+/**
+ * Real write and read-back against the RTS tables. Runs only when RTS_IT_CASSANDRA is set, e.g. through a tunnel:
+ * {@code RTS_IT_CASSANDRA=localhost:9042 RTS_IT_CASSANDRA_DC=datacenter1 mvn test -Dtest=CassandraQuestionGroupRepositoryIT}.
+ * Writes rows under program id "do_rtsit" and deletes them at the end.
+ */
+@EnabledIfEnvironmentVariable(named = "RTS_IT_CASSANDRA", matches = ".+")
+class CassandraQuestionGroupRepositoryIT {
+
+    @Test
+    void writesGroupAndQuestionsReadBackInOrder() {
+        String dc = System.getenv().getOrDefault("RTS_IT_CASSANDRA_DC", "datacenter1");
+        String ks = System.getenv().getOrDefault("RTS_IT_CASSANDRA_KEYSPACE", "sunbird_courses");
+        RtsApiSettings s = new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
+                new RtsApiSettings.Cassandra(List.of(System.getenv("RTS_IT_CASSANDRA").split(",")), dc, ks,
+                        System.getenv("RTS_IT_CASSANDRA_USERNAME"), System.getenv("RTS_IT_CASSANDRA_PASSWORD"),
+                        Duration.ofSeconds(5)),
+                null, null, new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of(), 3, 65536, 10),
+                new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048));
+        CassandraSessionProvider sessions = new CassandraSessionProvider(s);
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(
+                new CassandraOperationImpl(sessions), s);
+        IdGenerator ids = new IdGenerator();
+        String groupId = ids.groupId();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        List<QuestionGroupRepository.QuestionRow> qs = List.of(
+                new QuestionGroupRepository.QuestionRow(ids.questionId(), "SINGLE", "POLL", "{\"text\":\"Q1\"}", null),
+                new QuestionGroupRepository.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q2\"}", 100),
+                new QuestionGroupRepository.QuestionRow(ids.questionId(), "WORD_CLOUD", null, "{\"text\":\"Q3\"}", 20));
+        repo.create(new QuestionGroupRepository.GroupRow("do_rtsit", "do_rtsit_s", groupId, null, "IT group", null,
+                null, "ACTIVE", "it-user", now), qs).block(Duration.ofSeconds(20));
+
+        CqlSession session = sessions.session().block(Duration.ofSeconds(20));
+        try {
+            Row g = session.execute("SELECT title, batch_id, created_on, status FROM rts_question_group "
+                    + "WHERE program_id = ? AND session_id = ? AND group_id = ?", "do_rtsit", "do_rtsit_s", groupId)
+                    .one();
+            assertEquals("IT group", g.getString("title"));
+            assertNull(g.getString("batch_id"));
+            assertEquals(now, g.getInstant("created_on"));
+            List<Row> rows = session.execute("SELECT question_id, type FROM rts_question WHERE program_id = ? "
+                    + "AND group_id = ?", "do_rtsit", groupId).all();
+            assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD"), rows.stream().map(r -> r.getString("type")).toList());
+            assertEquals(qs.get(0).questionId(), rows.get(0).getUuid("question_id"));
+        } finally {
+            session.execute("DELETE FROM rts_question WHERE program_id = ? AND group_id = ?", "do_rtsit", groupId);
+            session.execute("DELETE FROM rts_question_group WHERE program_id = ? AND session_id = ? AND group_id = ?",
+                    "do_rtsit", "do_rtsit_s", groupId);
+            session.close();
+        }
+    }
+}

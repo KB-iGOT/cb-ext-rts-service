@@ -1,0 +1,19 @@
+package com.igot.cb.rtsapi.common;
+
+/** params.err values of the RTS REST APIs (technical design, section 7.1). */
+public final class ErrorCodes {
+
+    public static final String INVALID_REQUEST = "RTS_INVALID_REQUEST";
+    public static final String UNAUTHORIZED = "RTS_UNAUTHORIZED";
+    public static final String FORBIDDEN = "RTS_FORBIDDEN";
+    public static final String NOT_FOUND = "RTS_NOT_FOUND";
+    public static final String RESOURCE_LIMIT_REACHED = "RTS_RESOURCE_LIMIT_REACHED";
+    public static final String PAYLOAD_TOO_LARGE = "RTS_PAYLOAD_TOO_LARGE";
+    public static final String UNSUPPORTED_MEDIA_TYPE = "RTS_UNSUPPORTED_MEDIA_TYPE";
+    public static final String TOO_MANY_REQUESTS = "RTS_TOO_MANY_REQUESTS";
+    public static final String TRY_AGAIN = "RTS_TRY_AGAIN";
+    public static final String SERVER_ERROR = "RTS_SERVER_ERROR";
+
+    private ErrorCodes() {
+    }
+}

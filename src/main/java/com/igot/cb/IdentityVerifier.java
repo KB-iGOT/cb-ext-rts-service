@@ -3,6 +3,8 @@ package com.igot.cb;
 import com.nimbusds.jwt.JWTClaimsSet;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import reactor.core.publisher.Mono;
@@ -13,8 +15,19 @@ import reactor.core.publisher.Mono;
  */
 public interface IdentityVerifier {
 
-    /** coordinator: the token carries one of rts.auth.jwt.coordinator-roles. */
-    record Identity(String userId, String name, boolean coordinator) {
+    /**
+     * coordinator: the token carries one of rts.auth.jwt.coordinator-roles. claims: all claims of the verified token
+     * (read-only), for callers that need more than the three fields (the REST APIs read roles at their own claim).
+     */
+    record Identity(String userId, String name, boolean coordinator, Map<String, Object> claims) {
+
+        public Identity {
+            claims = claims == null ? Map.of() : claims;
+        }
+
+        public Identity(String userId, String name, boolean coordinator) {
+            this(userId, name, coordinator, Map.of());
+        }
     }
 
     Mono<Identity> verify(String authorization);
@@ -48,18 +61,20 @@ public interface IdentityVerifier {
         if (name == null) {
             name = text(c.getClaim("preferred_username"));
         }
-        List<String> roles = roles(c.getClaims(), cfg == null ? null : cfg.roleClaim());
+        List<String> roles = rolesAt(c.getClaims(), cfg == null ? null : cfg.roleClaim());
         List<String> pcRoles = cfg == null || cfg.coordinatorRoles() == null ? List.of() : cfg.coordinatorRoles();
         boolean coordinator = roles.stream()
                 .anyMatch(r -> pcRoles.stream().anyMatch(p -> p.trim().equalsIgnoreCase(r)));
-        return new Identity(userId, name == null ? userId : name, coordinator);
+        return new Identity(userId, name == null ? userId : name, coordinator,
+                Collections.unmodifiableMap(new LinkedHashMap<>(c.getClaims())));
     }
 
     private static String text(Object o) {
         return o instanceof String s && !s.isBlank() ? s : null;
     }
 
-    private static List<String> roles(Map<String, Object> claims, String path) {
+    /** The role names at a dot path of the claims (a list, or one string separated by commas or spaces). */
+    static List<String> rolesAt(Map<String, Object> claims, String path) {
         if (path == null || path.isBlank()) {
             return List.of();
         }
