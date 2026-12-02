@@ -1,0 +1,154 @@
+package com.igot.cb.rtsapi;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igot.cb.JwtIdentityVerifier;
+import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.access.AccessPolicy;
+import com.igot.cb.rtsapi.auth.RequestUser;
+import com.igot.cb.rtsapi.auth.RequestUserResolver;
+import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.integration.ProgramClient;
+import com.igot.cb.rtsapi.integration.ProgramView;
+import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
+import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
+import com.igot.cb.rtsapi.service.QuestionGroupService;
+import com.igot.cb.rtsapi.support.IdGenerator;
+import com.igot.cb.rtsapi.support.RateLimiter;
+import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.ReactiveValueOperations;
+import reactor.blockhound.BlockHound;
+import reactor.blockhound.BlockingOperationError;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+/**
+ * The #1 Create path must not block: request threads are the Netty event-loop threads shared with every live
+ * WebSocket. Runs the real token check, rate limiter, validator, access rules, id generation and JSON building on a
+ * non-blocking (parallel) thread with BlockHound installed; any blocking call fails the test. Cassandra, content-service
+ * and Elasticsearch are fakes here (their real non-blocking clients are covered by the IT and by ReactiveCqlTemplate /
+ * WebClient themselves).
+ *
+ * <p>Runs in its own JVM (surefire execution "blockhound-test"), because BlockHound.install() is global.
+ */
+class QuestionGroupCreateBlockHoundTest {
+
+    static final String ISSUER = "https://igot.example/auth/realms/sunbird";
+    static final String PROGRAM_JSON = """
+            { "identifier": "do_100", "status": "Draft", "channel": "org1", "createdBy": "cc1",
+              "children": [ { "identifier": "do_300", "primaryCategory": "Offline Session", "sessionResources": [] } ] }
+            """;
+    static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static KeyPair keys;
+    static RequestUserResolver users;
+    static RateLimiter rateLimiter;
+    static QuestionGroupService service;
+
+    @BeforeAll
+    static void setUp() throws Exception {
+        // Writing a log line to the console is a blocking write; allowed here so the test checks our code. In
+        // production the console appender has the same behaviour as every other WebFlux service in iGOT.
+        BlockHound.install(b -> b.allowBlockingCallsInside("ch.qos.logback.classic.Logger", "callAppenders"));
+
+        KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
+        g.initialize(2048);
+        keys = g.generateKeyPair();
+        RtsApiSettings settings = TestSettings.settings();
+        RtsSettings.Jwt jwt = new RtsSettings.Jwt("", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
+                "", ISSUER, "", "", "realm_access.roles", List.of("PROGRAM_COORDINATOR"));
+        RtsSettings rts = new RtsSettings(null, null, null, null,
+                new RtsSettings.Auth("pass", "jwt", jwt, Duration.ofSeconds(60), "", false, List.of()));
+        users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings, rts);
+
+        ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ReactiveValueOperations<String, String> ops = mock(ReactiveValueOperations.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        when(ops.increment(anyString())).thenReturn(Mono.just(1L));
+        when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
+        rateLimiter = new RateLimiter(redis, settings);
+
+        ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
+        ProgramClient programs = id -> Mono.just(program);
+        QuestionGroupRepository repo = (grp, qs) -> Mono.empty();
+        QuestionGroupIndexer indexer = d -> Mono.empty();
+        // built here, as Spring builds it at start-up (its one-time seeding / node-id I/O happens off the event loop)
+        service = new QuestionGroupService(new QuestionGroupValidator(settings), programs, new AccessPolicy(settings),
+                repo, indexer, new IdGenerator(), MAPPER, settings);
+
+        // warm-up on this (blocking-allowed) thread: first-use class loading is not what this test is about
+        run(token(), request()).block(Duration.ofSeconds(10));
+    }
+
+    static String token() throws Exception {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().subject("f:kc-1:cc1").claim("name", "CC One")
+                .claim("user_roles", List.of("CONTENT_CREATOR")).issuer(ISSUER)
+                .expirationTime(new Date(System.currentTimeMillis() + 600_000)).build();
+        SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(JOSEObjectType.JWT).build(),
+                claims);
+        jwt.sign(new RSASSASigner(keys.getPrivate()));
+        return jwt.serialize();
+    }
+
+    static CreateGroupBody.Request request() {
+        return new CreateGroupBody.Request("do_100", "do_300", null, "Design Understanding", "Check-in", List.of(
+                new CreateGroupBody.Question("SINGLE", "GRADED", "Which principle?", "https://bucket.example/rts/q.png",
+                        List.of(new CreateGroupBody.Option("o1", "Integrity", "https://bucket.example/rts/o1.png"),
+                                new CreateGroupBody.Option("o2", "Neutrality", null)),
+                        List.of("o1"), null),
+                new CreateGroupBody.Question("WORD_CLOUD", null, "One word", null, null, null, 20)));
+    }
+
+    /** Token check → rate limit → create, as the controller chains them. */
+    static Mono<Map<String, Object>> run(String token, CreateGroupBody.Request request) {
+        return users.resolve(token)
+                .flatMap((RequestUser user) -> rateLimiter.checkWrite(user.userId())
+                        .then(service.create(user, request)));
+    }
+
+    @Test
+    void blockHoundIsActive() {
+        Mono<Integer> blocking = Mono.fromCallable(() -> {
+            Thread.sleep(1);
+            return 1;
+        }).subscribeOn(Schedulers.parallel());
+        Throwable e = assertThrows(RuntimeException.class, () -> blocking.block(Duration.ofSeconds(5)));
+        assertTrue(e instanceof BlockingOperationError || e.getCause() instanceof BlockingOperationError, e.toString());
+    }
+
+    @Test
+    void createPathDoesNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        Map<String, Object> result = Mono.defer(() -> run(token, request()))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals("do_100", result.get("programId"));
+        assertEquals(2, result.get("questionCount"));
+        assertEquals(2, ((List<?>) result.get("questions")).size());
+    }
+}

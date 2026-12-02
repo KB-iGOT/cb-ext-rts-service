@@ -1,0 +1,63 @@
+package com.igot.cb.rtsapi;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import com.igot.cb.IdentityVerifier;
+import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.controller.QuestionGroupController;
+import java.time.Duration;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.ComponentScan;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import reactor.core.publisher.Mono;
+
+/**
+ * The rts-api beans wire up with the real application.properties, and starting them does not connect to Cassandra,
+ * Elasticsearch or content-service (nothing runs on localhost here).
+ */
+class RtsApiContextTest {
+
+    @Configuration
+    @ComponentScan("com.igot.cb.rtsapi")
+    @EnableConfigurationProperties(RtsApiSettings.class)
+    static class Scan {
+    }
+
+    @Test
+    void beansWireAndSettingsBind() {
+        new ApplicationContextRunner()
+                .withInitializer(new ConfigDataApplicationContextInitializer())
+                .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class))
+                .withUserConfiguration(Scan.class)
+                .withBean(IdentityVerifier.class, () -> authorization -> Mono.empty())
+                .withBean(RtsSettings.class, () -> new RtsSettings(null, null, null, null,
+                        new RtsSettings.Auth("pass", "jwt", null, Duration.ofSeconds(60), "", false, List.of())))
+                .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed();
+                    assertThat(ctx).hasSingleBean(QuestionGroupController.class);
+                    RtsApiSettings s = ctx.getBean(RtsApiSettings.class);
+                    assertThat(s.roleClaim()).isEqualTo("user_roles");
+                    assertThat(s.contentCreatorRoles()).containsExactly("CONTENT_CREATOR");
+                    assertThat(s.allowDemoIdentity()).isFalse();
+                    assertThat(s.cassandra().keyspace()).isEqualTo("sunbird_courses");
+                    assertThat(s.elasticsearch().index()).isEqualTo("rts_question_group");
+                    assertThat(s.contentService().hierarchyPath()).isEqualTo("/content/v3/hierarchy/{id}?mode=edit");
+                    assertThat(s.limits().maxCharsByType()).containsEntry("TEXT", 100).containsEntry("WORD_CLOUD", 20);
+                    assertThat(s.limits().maxQuestions()).isEqualTo(10);
+                    assertThat(s.limits().maxRequestBytes()).isEqualTo(65536);
+                    assertThat(s.rateLimit().writesPerMinute()).isEqualTo(60);
+                    assertThat(s.images().allowedUrlPrefixes()).isEmpty();
+                    assertThat(s.images().maxUrlLength()).isEqualTo(2048);
+                });
+    }
+}

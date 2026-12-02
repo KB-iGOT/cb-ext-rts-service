@@ -1,0 +1,203 @@
+package com.igot.cb.rtsapi.common;
+
+/**
+ * Fixed names and values of the RTS REST APIs (same idea as Constants in the other iGOT services): Cassandra tables
+ * and columns, CQL fragments, JSON field names of requests / responses / the library index, status values and
+ * caller-facing messages. Error codes are in {@link ErrorCodes}.
+ */
+public final class Constants {
+
+    private Constants() {
+    }
+
+    // ── Cassandra tables (keyspace from rtsapi.cassandra.keyspace) ──────────
+    public static final String TABLE_RTS_QUESTION_GROUP = "rts_question_group";
+    public static final String TABLE_RTS_QUESTION = "rts_question";
+
+    // ── Cassandra columns ──────────
+    public static final String PROGRAM_ID = "program_id";
+    public static final String SESSION_ID = "session_id";
+    public static final String GROUP_ID = "group_id";
+    public static final String BATCH_ID = "batch_id";
+    public static final String QUESTION_ID = "question_id";
+    public static final String TITLE = "title";
+    public static final String DESCRIPTION = "description";
+    public static final String SOURCE_GROUP_ID = "source_group_id";
+    public static final String STATUS = "status";
+    public static final String TYPE = "type";
+    public static final String MODE = "mode";
+    public static final String BODY = "body";
+    public static final String MAX_CHARS = "max_chars";
+    public static final String CREATED_BY = "created_by";
+    public static final String CREATED_ON = "created_on";
+    public static final String UPDATED_BY = "updated_by";
+    public static final String UPDATED_ON = "updated_on";
+
+    // ── CQL fragments (CassandraUtil) ──────────
+    public static final String INSERT_INTO = "INSERT INTO ";
+    public static final String SELECT = "SELECT ";
+    public static final String FROM = " FROM ";
+    public static final String UPDATE = "UPDATE ";
+    public static final String SET = " SET ";
+    public static final String DELETE_FROM = "DELETE FROM ";
+    public static final String WHERE = " WHERE ";
+    public static final String AND = " AND ";
+    public static final String LIMIT = " LIMIT ";
+    public static final String ALL_COLUMNS = "*";
+    public static final String DOT = ".";
+    public static final String COMMA = ",";
+    public static final String COMMA_SPACE = ", ";
+    public static final String QUE_MARK = "?";
+    public static final String OPEN_BRACE = " (";
+    public static final String VALUES_WITH_BRACE = ") VALUES (";
+    public static final String CLOSING_BRACE = ")";
+    public static final String EQUAL_WITH_QUE_MARK = " = ?";
+    public static final String IN_WITH_QUE_MARK = " IN ?";
+
+    // ── JSON fields: API responses, question body and library index ──────────
+    public static final String KEY_GROUP_ID = "groupId";
+    public static final String KEY_PROGRAM_ID = "programId";
+    public static final String KEY_SESSION_ID = "sessionId";
+    public static final String KEY_BATCH_ID = "batchId";
+    public static final String KEY_TITLE = "title";
+    public static final String KEY_DESCRIPTION = "description";
+    public static final String KEY_STATUS = "status";
+    public static final String KEY_CREATED_BY = "createdBy";
+    public static final String KEY_CREATED_ON = "createdOn";
+    public static final String KEY_UPDATED_ON = "updatedOn";
+    public static final String KEY_QUESTION_COUNT = "questionCount";
+    public static final String KEY_QUESTIONS = "questions";
+    public static final String KEY_QUESTION_ID = "questionId";
+    public static final String KEY_TYPE = "type";
+    public static final String KEY_MODE = "mode";
+    public static final String KEY_TEXT = "text";
+    public static final String KEY_QUESTION_IMAGE_URL = "questionImageUrl";
+    public static final String KEY_OPTIONS = "options";
+    public static final String KEY_ID = "id";
+    public static final String KEY_IMAGE_URL = "imageUrl";
+    public static final String KEY_CORRECT_OPTION_IDS = "correctOptionIds";
+    public static final String KEY_MAX_CHARS = "maxChars";
+
+    // ── Status values ──────────
+    public static final String STATUS_ACTIVE = "ACTIVE";
+    public static final String STATUS_DELETED = "DELETED";
+
+    // ── Elasticsearch ──────────
+    public static final String ES_DOC_PATH = "/{index}/_doc/{id}";
+
+    // ── Caller-facing messages (params.errmsg) ──────────
+    public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
+    public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
+    public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
+    public static final String MSG_BODY_NOT_WRITTEN = "Question body could not be written";
+    public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
+    public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
+    public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
+    public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
+    public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
+    public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
+    public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";
+    public static final String MSG_BODY_REQUIRED = "request body is required";
+    public static final String MSG_BODY_TOO_LARGE = "Request body is larger than %d bytes";
+    public static final String MSG_UNKNOWN_FIELD = "Unknown field";
+    public static final String MSG_UNKNOWN_FIELD_NAMED = "Unknown field: %s";
+    public static final String MSG_MALFORMED_JSON = "Malformed JSON or wrong field type";
+
+    // ── Internal errors (CassandraUtil; never sent to callers) ──────────
+    public static final String ERR_NOT_IDENTIFIER = "not a CQL identifier: ";
+    public static final String ERR_KEY_REQUIRED = "a key is required";
+    public static final String ERR_COLUMN_REQUIRED = "at least one column is required";
+    public static final String ERR_LIMIT = "limit must be positive";
+    /** What failed, for the log line of a Cassandra error. */
+    public static final String OP_INSERT = "insert into ";
+    public static final String OP_BATCH_INSERT = "batch insert";
+    public static final String OP_READ = "read from ";
+    public static final String OP_UPDATE = "update of ";
+    public static final String OP_DELETE = "delete from ";
+
+    // ── Validation messages: "<field path>: <problem>" (QuestionGroupValidator) ──────────
+    public static final String VAL_REQUIRED = "%s: is required";
+    public static final String VAL_QUESTIONS_COUNT = "%s: 1-%d questions are required";
+    public static final String VAL_TYPE = "%s: must be one of SINGLE, MULTI, TEXT, WORD_CLOUD";
+    public static final String VAL_MODE = "%s: must be GRADED or POLL";
+    public static final String VAL_FREE_TEXT_ONLY = "%s: only for TEXT and WORD_CLOUD";
+    public static final String VAL_OPTIONS_COUNT = "%s: %d-%d options are required";
+    public static final String VAL_OPTION_ID = "%s: 1-20 letters, digits, - or _";
+    public static final String VAL_DUPLICATE_OPTION_ID = "%s: duplicate option id";
+    public static final String VAL_DUPLICATE_OPTION_TEXT = "%s: duplicate option text";
+    public static final String VAL_CORRECT_OPTION_IDS = "%s: must be ids of this question's options, without repeats";
+    public static final String VAL_SINGLE_ONE_CORRECT = "%s: a SINGLE question has exactly one correct option";
+    public static final String VAL_POLL_NO_CORRECT = "%s: a POLL question has no correct options";
+    public static final String VAL_CHOICE_ONLY = "%s: only for SINGLE and MULTI";
+    public static final String VAL_GRADED_CHOICE_ONLY = "%s: only for GRADED SINGLE and MULTI";
+    public static final String VAL_MAX_CHARS_RANGE = "%s: must be 1-%d for %s";
+    public static final String VAL_BATCH_ID = "%s: 1-64 letters, digits, - or _";
+    public static final String VAL_AT_MOST = "%s: at most %d characters";
+    public static final String VAL_IMAGE_URL = "%s: must be an https URL from the image upload";
+    public static final String VAL_CONTENT_ID = "%s: must be a content id (do_...)";
+    public static final String VAL_CONTROL_CHARACTERS = "%s: contains control characters";
+    public static final String VAL_SEPARATOR = "; ";
+    /** Field paths in validation messages: questions[0], questions[0].options[1].text ... */
+    public static final String FIELD_INDEX = "%s[%d]";
+    public static final String FIELD_CHILD = "%s.%s";
+    public static final String FIELD_REQUEST = "request";
+
+    // ── Question modes ──────────
+    public static final String MODE_GRADED = "GRADED";
+    public static final String MODE_POLL = "POLL";
+
+    // ── Request / response envelope (platform format) ──────────
+    public static final String API_VERSION = "v1";
+    public static final String KEY_RESMSGID = "resmsgid";
+    public static final String KEY_MSGID = "msgid";
+    public static final String KEY_ERR = "err";
+    public static final String KEY_ERRMSG = "errmsg";
+    public static final String KEY_VER = "ver";
+    public static final String KEY_TS = "ts";
+    public static final String KEY_PARAMS = "params";
+    public static final String KEY_RESPONSE_CODE = "responseCode";
+    public static final String KEY_RESULT = "result";
+    public static final String PARAMS_SUCCESSFUL = "SUCCESSFUL";
+    public static final String PARAMS_FAILED = "FAILED";
+    public static final String RESPONSE_CODE_OK = "OK";
+    public static final String RESPONSE_CODE_UNAUTHORIZED = "UNAUTHORIZED";
+    public static final String RESPONSE_CODE_FORBIDDEN = "FORBIDDEN";
+    public static final String RESPONSE_CODE_NOT_FOUND = "RESOURCE_NOT_FOUND";
+    public static final String RESPONSE_CODE_CLIENT_ERROR = "CLIENT_ERROR";
+    public static final String RESPONSE_CODE_SERVER_ERROR = "SERVER_ERROR";
+
+    // ── HTTP ──────────
+    public static final String BASE_PATH_QUESTION_GROUP = "/rts/v1/question-group";
+    public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
+    public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
+    public static final String HEADER_REQUEST_ID = "X-Request-ID";
+    public static final String BEARER_PREFIX = "Bearer ";
+    public static final String IDENTITY_JWT = "jwt";
+
+    // ── content-service program hierarchy (JSON keys / values) ──────────
+    public static final String CONTENT_RESULT = "result";
+    public static final String CONTENT_CONTENT = "content";
+    public static final String CONTENT_IDENTIFIER = "identifier";
+    public static final String CONTENT_STATUS = "status";
+    public static final String CONTENT_CHANNEL = "channel";
+    public static final String CONTENT_CREATED_BY = "createdBy";
+    public static final String CONTENT_CREATOR_IDS = "creatorIDs";
+    public static final String CONTENT_CREATOR_CONTACTS = "creatorContacts";
+    public static final String CONTENT_KEY_ID = "id";
+    public static final String CONTENT_PRIMARY_CATEGORY = "primaryCategory";
+    public static final String CONTENT_SESSION_RESOURCES = "sessionResources";
+    public static final String CONTENT_CHILDREN = "children";
+    public static final String CONTENT_STATUS_RETIRED = "Retired";
+    public static final String PRIMARY_CATEGORY_OFFLINE_SESSION = "Offline Session";
+
+    // ── Misc ──────────
+    public static final String EMPTY = "";
+    public static final String HTTPS = "https";
+    public static final String PATH_SEPARATOR = "/";
+    public static final String PARENT_PATH_SEGMENT = "/../";
+    public static final String RATE_LIMIT_KEY_PREFIX = "rts:rl:write:";
+    public static final String COLON = ":";
+    public static final String GROUP_ID_PREFIX = "do_";
+    public static final String GROUP_ID_RANDOM_FORMAT = "%06d";
+    public static final String SECURE_RANDOM_ALGORITHM = "SHA1PRNG";
+}
