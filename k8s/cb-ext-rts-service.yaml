@@ -1,0 +1,79 @@
+# cb-ext-rts-service for a per-pod capacity test in the dev cluster.
+# Replace <registry> and <namespace>. replicas: 1 on purpose: the test measures ONE pod.
+# requests == limits so the pod gets exactly the CPU/memory a production pod would get.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cb-ext-rts-service
+  namespace: <namespace>
+  labels:
+    app: cb-ext-rts-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cb-ext-rts-service
+  template:
+    metadata:
+      labels:
+        app: cb-ext-rts-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: cb-ext-rts-service
+          image: <registry>/cb-ext-rts-service:poc
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            # real pod name in /stats, SESSION_STATE and log lines
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: PORT
+              value: "8080"
+            # capacity tests: the load generator connects with ?rtsCode=&userId=&role= (no passes, no room ids, so no
+            # Kafka events either). Real use: RTS_AUTH_MODE=pass, RTS_AUTH_IDENTITY=jwt, KAFKA_BOOTSTRAP_SERVERS.
+            - name: RTS_AUTH_MODE
+              value: dev
+            - name: JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=75 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cb-ext-rts-service
+  namespace: <namespace>
+  labels:
+    app: cb-ext-rts-service
+spec:
+  selector:
+    app: cb-ext-rts-service
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

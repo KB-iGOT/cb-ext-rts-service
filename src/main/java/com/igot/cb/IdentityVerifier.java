@@ -1,5 +1,6 @@
 package com.igot.cb;
 
+import com.igot.cb.websocket.common.RtsError;
 import com.nimbusds.jwt.JWTClaimsSet;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -10,8 +11,9 @@ import java.util.Map;
 import reactor.core.publisher.Mono;
 
 /**
- * Who is calling POST /rts/v1/join: everything comes from the token in the Authorization header, nothing from the
- * request body. Errors with {@link RtsError} UNAUTHENTICATED.
+ * Who is calling #14 validate: everything comes from the caller's token (x-authenticated-user-token, set by uiproxy
+ * from the portal cookie, or Kong for the app), nothing from the request body. Errors with {@link RtsError}
+ * UNAUTHENTICATED.
  */
 public interface IdentityVerifier {
 

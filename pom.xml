@@ -6,7 +6,7 @@
     <artifactId>cb-ext-rts-service</artifactId>
     <version>1.0.0</version>
     <name>cb-ext-rts-service</name>
-    <description>Real Time Survey WebSocket server (state in Redis, shared by all pods)</description>
+    <description>Real Time Survey: live rooms over WebSocket (state in Redis, shared by all pods) and #14 validate</description>
 
     <parent>
         <groupId>org.springframework.boot</groupId>
@@ -33,11 +33,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
+        <!-- room events to Kafka (rts.response): one per closed question, one at the end -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
         <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
-        <!-- verifies Keycloak access tokens on POST /ticket (the library Spring Security uses) -->
+        <!-- verifies the caller's Keycloak access token in #14 validate (the library Spring Security uses) -->
         <dependency>
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>

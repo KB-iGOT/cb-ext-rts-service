@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cb-ext-rts-service load test</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1f2a3a; --muted:#5b6676; --line:#dfe3e8; --accent:#1f7a4d; --warn:#c9432c; --blue:#1f4e9c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI", Helvetica, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:14px 20px; background:#14213d; color:#fff; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; font-weight:600; }
+  .state { padding:2px 10px; border-radius:12px; background:#334; font-size:12px; letter-spacing:.04em; }
+  .state.RUNNING { background:var(--accent); } .state.STOPPING { background:#b7791f; }
+  main { padding:16px 20px; display:grid; grid-template-columns: minmax(280px, 360px) 1fr; gap:16px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h2 { font-size:14px; margin:0 0 10px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:6px 0; font-size:13px; }
+  input, select { width:150px; padding:5px 7px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  input[type=checkbox] { width:auto; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  button { padding:7px 14px; border:0; border-radius:6px; font:inherit; cursor:pointer; background:var(--blue); color:#fff; }
+  button.go { background:var(--accent); } button.stop { background:var(--warn); } button.ghost { background:#e9edf2; color:var(--ink); }
+  .quick { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .quick button { padding:4px 10px; font-size:12px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile .k { font-size:12px; color:var(--muted); } .tile .v { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .tile .v.bad { color:var(--warn); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  td, th { padding:5px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  td:first-child, th:first-child { text-align:left; color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
+  @media (max-width: 1100px) { .grid2 { grid-template-columns:1fr; } }
+  pre { background:#0f172a; color:#d6e2f0; padding:10px; border-radius:8px; overflow:auto; max-height:260px; font-size:12px; }
+  .msg { margin-top:8px; font-size:12px; color:var(--warn); min-height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>cb-ext-rts-service — load test</h1>
+  <span id="state" class="state">IDLE</span>
+  <span id="elapsed" style="opacity:.8"></span>
+</header>
+<main>
+  <section class="card">
+    <h2>Settings</h2>
+    <label>Target WebSocket <input id="targetWsUrl" style="width:190px"></label>
+    <label>Target HTTP <input id="targetHttpUrl" style="width:190px"></label>
+    <label>Auth mode <select id="authMode"><option>dev</option></select></label>
+    <label>Sessions <input id="sessions" type="number" min="0"></label>
+    <label>Learners per session <input id="learnersPerSession" type="number" min="0"></label>
+    <label>Connects / sec <input id="connectRatePerSec" type="number" min="1"></label>
+    <label>Question interval (s) <input id="questionIntervalSec" type="number" min="1"></label>
+    <label>Answer window (s) <input id="answerWindowSec" type="number" min="1"></label>
+    <label>Answer probability <input id="answerProbability" type="number" min="0" max="1" step="0.05"></label>
+    <label>Question type <select id="questionType"><option>MIX</option><option>SINGLE</option><option>MULTI</option><option>TEXT</option><option>WORD_CLOUD</option></select></label>
+    <label>PC waits before start (s) <input id="startAfterSec" type="number" min="0"></label>
+    <label>Show results <input id="showResults" type="checkbox"></label>
+    <label>Stagger pushes <input id="staggerPushes" type="checkbox"></label>
+    <label>Source IPs <input id="sourceAddresses" placeholder="127.0.0.2,127.0.0.3" style="width:190px"></label>
+    <div class="row">
+      <button class="go" onclick="start()">Start</button>
+      <button onclick="apply()">Apply while running</button>
+      <button class="stop" onclick="stop()">Stop</button>
+    </div>
+    <div class="quick" id="quick"></div>
+    <div class="msg" id="msg"></div>
+  </section>
+
+  <section>
+    <div class="tiles" id="tiles"></div>
+    <div class="grid2">
+      <div class="card"><h2>Latency (ms, last minute)</h2><table id="lat"></table></div>
+      <div class="card"><h2>Server</h2><table id="server"></table></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>Answers not recorded / errors</h2><table id="nr"></table></div>
+      <div class="card"><h2>Raw status</h2><pre id="raw"></pre></div>
+    </div>
+  </section>
+</main>
+<script>
+const fields = ["targetWsUrl","targetHttpUrl","authMode","sessions","learnersPerSession","connectRatePerSec",
+  "questionIntervalSec","answerWindowSec","answerProbability","questionType","startAfterSec","showResults",
+  "staggerPushes","sourceAddresses"];
+const nums = new Set(["sessions","learnersPerSession","connectRatePerSec","questionIntervalSec","answerWindowSec",
+  "startAfterSec"]);
+let loaded = false, last = null;
+
+function form(onlyChanged) {
+  const out = {};
+  for (const f of fields) {
+    const el = document.getElementById(f);
+    let v = el.type === "checkbox" ? el.checked : el.value;
+    if (nums.has(f)) v = Number(v);
+    if (f === "answerProbability") v = Number(v);
+    if (f === "sourceAddresses") v = v.split(",").map(s => s.trim()).filter(Boolean);
+    if (onlyChanged && last && JSON.stringify(last.config[f]) === JSON.stringify(v)) continue;
+    out[f] = v;
+  }
+  return out;
+}
+function fill(cfg) {
+  for (const f of fields) {
+    const el = document.getElementById(f);
+    if (el.type === "checkbox") el.checked = !!cfg[f];
+    else if (f === "sourceAddresses") el.value = (cfg[f] || []).join(",");
+    else el.value = cfg[f];
+  }
+}
+async function call(method, path, body) {
+  const r = await fetch(path, { method, headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  const j = await r.json();
+  document.getElementById("msg").textContent = r.ok ? "" : (j.error || r.statusText);
+  if (r.ok) render(j);
+  return j;
+}
+const start = () => call("POST", "/loadtest/start", form(false));
+const apply = () => call("PATCH", "/loadtest/config", form(true));
+const stop = () => call("POST", "/loadtest/stop");
+const setSessions = n => { document.getElementById("sessions").value = n; call("PUT", "/loadtest/sessions/" + n); };
+
+for (const n of [100, 300, 600, 900, 1200, 1500, 2000]) {
+  const b = document.createElement("button"); b.className = "ghost"; b.textContent = n + " sessions";
+  b.onclick = () => setSessions(n); document.getElementById("quick").appendChild(b);
+}
+const fmt = v => typeof v === "number" ? v.toLocaleString("en-IN") : v;
+function tile(k, v, bad) { return `<div class="tile"><div class="k">${k}</div><div class="v ${bad ? "bad" : ""}">${fmt(v)}</div></div>`; }
+function rows(obj) { return Object.entries(obj).map(([k, v]) => `<tr><td>${k}</td><td>${fmt(v)}</td></tr>`).join("") || "<tr><td>none</td><td></td></tr>"; }
+
+function render(s) {
+  last = s;
+  if (!loaded) { fill(s.config); loaded = true; }
+  document.getElementById("state").textContent = s.state;
+  document.getElementById("state").className = "state " + s.state;
+  document.getElementById("elapsed").textContent = s.elapsedSec ? `run ${s.runId} · ${s.elapsedSec}s` : "";
+  const c = s.connections, q = s.questions, a = s.answers;
+  document.getElementById("tiles").innerHTML =
+    tile("Sessions active", s.sessions.active) + tile("Sessions started", s.sessions.started) +
+    tile("Sockets open", c.open) + tile("Sockets expected", c.expected) + tile("Connect queue", c.queued) +
+    tile("Connect failures", c.failed, c.failed > 0) + tile("Closed unexpectedly", c.closedUnexpectedly, c.closedUnexpectedly > 0) +
+    tile("Questions pushed", q.pushesAccepted) + tile("Received by learners", q.receivedByLearners) +
+    tile("Delivered (server)", q.reportedDelivered) + tile("Delivery failed", q.reportedFailed, q.reportedFailed > 0) +
+    tile("Answers sent", a.sent) + tile("Answers recorded", a.recorded) +
+    tile("Frames out / s", s.rates.framesSentPerSec) + tile("Frames in / s", s.rates.framesReceivedPerSec) +
+    tile("Recorded / s", s.rates.answersRecordedPerSec);
+  const L = s.latencyMs;
+  document.getElementById("lat").innerHTML = "<tr><th></th><th>p50</th><th>p95</th><th>p99</th><th>max</th><th>count</th></tr>" +
+    Object.entries(L).map(([k, v]) => `<tr><td>${k}</td><td>${v.p50 ?? ""}</td><td>${v.p95 ?? ""}</td><td>${v.p99 ?? ""}</td><td>${v.max}</td><td>${fmt(v.count)}</td></tr>`).join("");
+  document.getElementById("nr").innerHTML = rows(Object.assign({}, ...Object.entries(a.notRecorded).map(([k, v]) => ({["not recorded: " + k]: v})),
+    ...Object.entries(s.errors).map(([k, v]) => ({["error: " + k]: v}))));
+  document.getElementById("raw").textContent = JSON.stringify(s, null, 2);
+}
+async function poll() {
+  try { render(await (await fetch("/loadtest/status")).json()); } catch (e) {}
+  try {
+    const p = await (await fetch("/loadtest/target-stats")).json();
+    const r = p.ratesPerSec || {}, m = p.memoryMb || {}, f = p.fanoutMs || {}, t = p.totals || {};
+    document.getElementById("server").innerHTML = rows({
+      pod: p.pod, "cpus visible": p.cpusVisibleToJvm, "sockets open": p.connections.open,
+      "sessions live": p.sessions.live, "largest session (sockets)": p.sessions.largestSockets,
+      "cpu cores used": r.cpuCoresUsed, "frames out/s": r.framesOut, "answers/s": r.answers,
+      "heap MB": m.heapUsed + " / " + m.heapMax, "direct MB": m.direct, "KB per socket": m.kbPerConnection,
+      "fan-out p99 ms": f.p99, "gc ms/s": r.gcMsPerSec,
+      "slow clients dropped": t.slowClientsDropped, "idle closed": t.idleClosed, "unexpected closes": t.unexpectedCloses});
+  } catch (e) { document.getElementById("server").innerHTML = "<tr><td>server stats unavailable</td><td></td></tr>"; }
+}
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

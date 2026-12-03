@@ -1,0 +1,85 @@
+# Load-test copy of cb-ext-rts-service, used only by scripts/dev-loadtest.sh. Its own name, so it never touches
+# the real deployment. RTS_AUTH_MODE=dev: the load generator connects with ?rtsCode=&userId=&role= (no join
+# passes, no Keycloak); never point real users at it. __PLACEHOLDERS__ are filled in by the script.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cb-ext-rts-service-loadtest
+  namespace: __NAMESPACE__
+  labels:
+    app: cb-ext-rts-service-loadtest
+spec:
+  replicas: __REPLICAS__
+  selector:
+    matchLabels:
+      app: cb-ext-rts-service-loadtest
+  template:
+    metadata:
+      labels:
+        app: cb-ext-rts-service-loadtest
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: cb-ext-rts-service
+          image: __SERVICE_IMAGE__
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          env:
+            # real pod name in /stats and log lines
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: PORT
+              value: "8080"
+            - name: RTS_AUTH_MODE
+              value: dev
+            - name: RTS_WS_LOGCONNECTIONS
+              value: "false"
+            - name: REDIS_HOST
+              value: "__REDIS_HOST__"
+            - name: REDIS_PORT
+              value: "__REDIS_PORT__"
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cb-ext-rts-loadtest-redis
+                  key: password
+            - name: JAVA_OPTIONS
+              value: "-XX:MaxRAMPercentage=75 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError"
+          # requests == limits: the pod gets exactly what a production pod would
+          resources:
+            requests:
+              cpu: "__CPU__"
+              memory: __MEMORY__
+            limits:
+              cpu: "__CPU__"
+              memory: __MEMORY__
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cb-ext-rts-service-loadtest
+  namespace: __NAMESPACE__
+  labels:
+    app: cb-ext-rts-service-loadtest
+spec:
+  selector:
+    app: cb-ext-rts-service-loadtest
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

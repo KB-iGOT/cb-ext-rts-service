@@ -6,16 +6,20 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** All rts.* settings from application.properties. Survey state is always in Redis, shared by all pods. */
 @ConfigurationProperties(prefix = "rts")
-public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth) {
+public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kafka kafka) {
 
     public record Ws(String path, int maxFramePayload, Duration pingInterval, Duration idleTimeout, int sendQueue,
             boolean logConnections) {
     }
 
-    /** startOnPcJoin: the PC connecting creates and starts the session (START_SESSION is then a no-op). */
+    /**
+     * startOnPcJoin: the PC connecting starts the session (default false: the room waits in WAITING, the lobby, until
+     * START_SESSION). lateAnswerGrace: SUBMIT_ANSWER is still accepted this long after endsAt (network delay); the
+     * server runs no question timer, the PC's screen closes the question at 0 (STOP_ANSWERS reason TIMER).
+     */
     public record Room(int maxParticipants, Duration pcWaitTimeout, Duration liveStatsInterval,
             Duration deliveryReportDelay, int maxTextChars, boolean startOnPcJoin, Duration ttl,
-            Duration ttlAfterEnd) {
+            Duration ttlAfterEnd, Duration lateAnswerGrace) {
     }
 
     /**
@@ -26,15 +30,15 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth) {
     }
 
     /**
-     * mode (LLD §8): pass (identity only from a single-use join pass from POST /rts/v1/join) or dev (identity from
-     * the URL, no checks: local and load tests only). identity: how POST /rts/v1/join checks the caller: jwt
-     * (Keycloak access token) or demo (Bearer demo:userId, laptop demo only). passTtl: life of a join pass.
-     * adminKey: X-Admin-Key for PUT /admin/sessions/{code} (empty: disabled). devClaimCoordinator: a code with no
-     * roster gets one on the fly, the first user asking to be PC becomes its PC and anyone may join as a learner
-     * (demo only). allowedOrigins: browser origins allowed to open the socket (empty: any).
+     * mode: pass (a socket opens only with a one-time pass from #14 validate) or dev (identity and room ids from the
+     * URL, no checks: local and load tests only). identity: how #14 checks the caller's token
+     * (x-authenticated-user-token): jwt (Keycloak access token) or demo (unsigned demo token, laptop demo only).
+     * passTtl: life of a pass. access: how #14 decides the role and the session's live status: demo (role from the
+     * token, live status in Redis; until the Cassandra checks of the REST module are built). wsUrl: returned to the
+     * client. allowedOrigins: browser origins allowed to open the socket (empty: any).
      */
-    public record Auth(String mode, String identity, Jwt jwt, Duration passTtl, String adminKey,
-            boolean devClaimCoordinator, List<String> allowedOrigins) {
+    public record Auth(String mode, String identity, Jwt jwt, Duration passTtl, String access, String wsUrl,
+            List<String> allowedOrigins) {
 
         public boolean passes() {
             return !"dev".equalsIgnoreCase(mode);
@@ -64,6 +68,14 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth) {
             String base = ssoUrl.trim();
             return (base.endsWith("/") ? base : base + "/") + "realms/" + ssoRealm.trim();
         }
+    }
+
+    /**
+     * Events to Kafka (Tech Design 4.6.1): one RTS_QUESTION_RESPONSES per closed question and one RTS_SESSION_ENDED,
+     * key programId|batchId|sessionId|groupId. enabled=false: events are only logged (local runs without Kafka).
+     * retryAfter: an event not acknowledged for this long is re-sent by the outbox loop on any pod.
+     */
+    public record Kafka(boolean enabled, String topic, Duration retryAfter) {
     }
 
     /** logInterval: window for the per-second rates in /stats. logEnabled: also print a STATS line each window. */

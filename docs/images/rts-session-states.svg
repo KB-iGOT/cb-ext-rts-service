@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="620" viewBox="0 0 1120 620">
+<title>Survey session states</title>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<text x="40" y="38" font-size="20" fill="#1f2933" text-anchor="start" font-weight="bold" style="">Survey session states</text>
+<text x="40" y="60" font-size="13" fill="#52606d" text-anchor="start" font-weight="normal" style="">One state per survey code, kept in Redis (rts:{code}:room → status). Each run gets a new roomId.</text>
+<circle cx="140" cy="140" r="9" fill="#1f2933"/>
+<polyline points="140,149 140,230" fill="none" stroke="#1f2933" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="152" y="190" font-size="12" fill="#52606d" text-anchor="start" font-weight="normal" style="">first connect to a code</text>
+<rect x="40" y="230" width="200" height="70" rx="14" fill="#ffffff" stroke="#7b8794" stroke-width="1.6"/>
+<text x="140.0" y="261.0" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">WAITING</text>
+<text x="140.0" y="279.0" font-size="14" fill="#52606d" text-anchor="middle" font-weight="normal" style="">learners wait for the PC</text>
+<rect x="400" y="230" width="200" height="70" rx="14" fill="#ffffff" stroke="#0f766e" stroke-width="1.6"/>
+<text x="500.0" y="261.0" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">LIVE</text>
+<text x="500.0" y="279.0" font-size="14" fill="#52606d" text-anchor="middle" font-weight="normal" style="">questions and answers</text>
+<rect x="820" y="110" width="200" height="70" rx="14" fill="#ffffff" stroke="#b7791f" stroke-width="1.6"/>
+<text x="920.0" y="141.0" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">PAUSED</text>
+<text x="920.0" y="159.0" font-size="14" fill="#52606d" text-anchor="middle" font-weight="normal" style="">PC away · answers refused</text>
+<rect x="820" y="400" width="200" height="70" rx="14" fill="#ffffff" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="920.0" y="431.0" font-size="16" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">ENDED</text>
+<text x="920.0" y="449.0" font-size="14" fill="#52606d" text-anchor="middle" font-weight="normal" style="">sockets closed (1000)</text>
+<polyline points="240,265 400,265" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#a)"/>
+<text x="320" y="218" font-size="12.5" fill="#1f2933" text-anchor="middle" font-weight="normal" style="">PC joins</text>
+<text x="320" y="236" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">or START_SESSION</text>
+<text x="320" y="254" font-size="12" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">→ SESSION_STARTED</text>
+<polyline points="470,230 470,130 820,130" fill="none" stroke="#b7791f" stroke-width="2" marker-end="url(#a)"/>
+<text x="645" y="108" font-size="12.5" fill="#1f2933" text-anchor="middle" font-weight="normal" style="">last PC socket lost</text>
+<text x="645" y="122" font-size="12" fill="#b7791f" text-anchor="middle" font-weight="normal" style="">→ COORDINATOR_AWAY {waitSec}</text>
+<polyline points="820,160 540,160 540,230" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#a)"/>
+<text x="690" y="180" font-size="12.5" fill="#1f2933" text-anchor="middle" font-weight="normal" style="">PC reconnects</text>
+<text x="690" y="196" font-size="12" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">→ COORDINATOR_BACK</text>
+<polyline points="540,300 540,420 820,420" fill="none" stroke="#b91c1c" stroke-width="2" marker-end="url(#a)"/>
+<text x="680" y="398" font-size="12.5" fill="#1f2933" text-anchor="middle" font-weight="normal" style="">END_SESSION or last PC LEAVE</text>
+<text x="680" y="412" font-size="12" fill="#b91c1c" text-anchor="middle" font-weight="normal" style="">→ SESSION_ENDED</text>
+<polyline points="920,180 920,400" fill="none" stroke="#b91c1c" stroke-width="2" marker-end="url(#a)"/>
+<text x="935" y="280" font-size="12.5" fill="#1f2933" text-anchor="start" font-weight="normal" style="">no PC within 5 min</text>
+<text x="935" y="296" font-size="12" fill="#52606d" text-anchor="start" font-weight="normal" style="">(pc-wait-timeout)</text>
+<text x="935" y="314" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal" style="">→ SESSION_ENDED</text>
+<text x="935" y="330" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal" style="">   (COORDINATOR_TIMEOUT)</text>
+<polyline points="820,455 470,455 470,300" fill="none" stroke="#0f766e" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="645" y="476" font-size="12.5" fill="#52606d" text-anchor="middle" font-weight="normal" style="">PC starts again → new run, new roomId</text>
+<text x="40" y="530" font-size="12.5" fill="#1f2933" text-anchor="start" font-weight="bold" style="">WAITING</text>
+<text x="120" y="530" font-size="12.5" fill="#52606d" text-anchor="start" font-weight="normal" style="">learners get SESSION_STATE WAITING; no questions yet</text>
+<text x="40" y="550" font-size="12.5" fill="#1f2933" text-anchor="start" font-weight="bold" style="">LIVE</text>
+<text x="120" y="550" font-size="12.5" fill="#52606d" text-anchor="start" font-weight="normal" style="">PC can PUSH_QUESTION; learners SUBMIT_ANSWER</text>
+<text x="40" y="570" font-size="12.5" fill="#1f2933" text-anchor="start" font-weight="bold" style="">PAUSED</text>
+<text x="120" y="570" font-size="12.5" fill="#52606d" text-anchor="start" font-weight="normal" style="">no pushes (NOT_LIVE); answers get ANSWERS_STOPPED</text>
+<text x="40" y="590" font-size="12.5" fill="#1f2933" text-anchor="start" font-weight="bold" style="">ENDED</text>
+<text x="120" y="590" font-size="12.5" fill="#52606d" text-anchor="start" font-weight="normal" style="">everyone gets SESSION_ENDED; Redis keys kept 1 h</text>
+</g>
+</svg>

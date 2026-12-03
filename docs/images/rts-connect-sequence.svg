@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="719" viewBox="0 0 1180 719">
+<title>Connecting to the RTS WebSocket</title>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<text x="40" y="38" font-size="20" fill="#1f2933" text-anchor="start" font-weight="bold" style="">Connecting to the RTS WebSocket</text>
+<text x="40" y="60" font-size="13" fill="#52606d" text-anchor="start" font-weight="normal" style="">Every connection, reconnects included, needs a new pass. Who the user is and their role come only from the token.</text>
+<line x1="170" y1="145" x2="170" y2="659" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="65" y="93" width="210" height="52" rx="8" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.6"/>
+<text x="170.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Client</text>
+<text x="170.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">browser / app</text>
+<rect x="65" y="659" width="210" height="40" rx="8" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.6"/>
+<text x="170.0" y="684.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Client</text>
+<line x1="600" y1="145" x2="600" y2="659" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="495" y="93" width="210" height="52" rx="8" fill="#e3f4f1" stroke="#0f766e" stroke-width="1.6"/>
+<text x="600.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">RTS service</text>
+<text x="600.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">any pod</text>
+<rect x="495" y="659" width="210" height="40" rx="8" fill="#e3f4f1" stroke="#0f766e" stroke-width="1.6"/>
+<text x="600.0" y="684.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">RTS service</text>
+<line x1="1010" y1="145" x2="1010" y2="659" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="905" y="93" width="210" height="52" rx="8" fill="#fde8e8" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="1010.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Redis</text>
+<text x="1010.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">shared by all pods</text>
+<rect x="905" y="659" width="210" height="40" rx="8" fill="#fde8e8" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="1010.0" y="684.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Redis</text>
+<rect x="20" y="161" width="1140" height="24" rx="4" fill="#f5f7fa"/>
+<text x="32" y="178" font-size="13" fill="#1f2933" text-anchor="start" font-weight="bold" style="">1 · Get a join pass (REST)</text>
+<polyline points="170,209 594,209" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="385.0" y="202" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">POST /rts/v1/join  {&quot;rtsCode&quot;:&quot;DEMO1&quot;}  ·  Authorization: Bearer &lt;token&gt;</text>
+<rect x="435.0" y="228" width="330" height="24" rx="4" fill="#fffbea" stroke="#e6c35c"/>
+<text x="600" y="245" font-size="12" fill="#7a5b00" text-anchor="middle" font-weight="normal" style="">verify token offline: RS256 realm key · iss · exp</text>
+<polyline points="600,277 1004,277" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="805.0" y="270" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">read survey roster → role COORDINATOR / PARTICIPANT</text>
+<polyline points="600,311 1004,311" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="805.0" y="304" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">store single-use pass (TTL 60 s)</text>
+<polyline points="600,345 176,345" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="385.0" y="338" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">200 {pass, path:&quot;/ws&quot;, role, userId, name, expiresAt}</text>
+<rect x="20" y="371" width="1140" height="24" rx="4" fill="#f5f7fa"/>
+<text x="32" y="388" font-size="13" fill="#1f2933" text-anchor="start" font-weight="bold" style="">2 · Open the WebSocket (within 60 s)</text>
+<polyline points="170,419 594,419" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="385.0" y="412" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">GET /ws?pass=…   (Upgrade: websocket · Origin checked → 403 if not allowed)</text>
+<polyline points="600,453 1004,453" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="805.0" y="446" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">take pass (deleted on first use)</text>
+<polyline points="600,487 176,487" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="385.0" y="480" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">101 Switching Protocols</text>
+<polyline points="600,521 1004,521" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="805.0" y="514" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">count socket in survey · subscribe pod to survey channel</text>
+<polyline points="600,555 176,555" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="385.0" y="548" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">SESSION_STATE {status, role, connected, currentPush, myAnswer}</text>
+<rect x="105.0" y="580" width="560" height="24" rx="4" fill="#fffbea" stroke="#e6c35c"/>
+<text x="385.0" y="597" font-size="12" fill="#7a5b00" text-anchor="middle" font-weight="normal" style="">bad / used / expired pass → ERROR UNAUTHORIZED, close 4401 → get a new pass</text>
+<rect x="105.0" y="614" width="560" height="24" rx="4" fill="#fffbea" stroke="#e6c35c"/>
+<text x="385.0" y="631" font-size="12" fill="#7a5b00" text-anchor="middle" font-weight="normal" style="">survey full (200) → ERROR PARTICIPANT_LIMIT_REACHED, close 4429</text>
+</g>
+</svg>
