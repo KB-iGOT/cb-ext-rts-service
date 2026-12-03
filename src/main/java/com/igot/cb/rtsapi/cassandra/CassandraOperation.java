@@ -1,0 +1,48 @@
+package com.igot.cb.rtsapi.cassandra;
+
+import java.util.List;
+import java.util.Map;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+
+/**
+ * Generic Cassandra access in the same style as the other iGOT services (cb-ext-course-service,
+ * cb-ext-userprofile-service, common-util: insertRecord / getRecordsByProperties / updateRecord / deleteRecord with
+ * column-name → value maps), but non-blocking: every method returns a Mono / Flux and never waits on a thread. The
+ * shared common-util implementation can't be used here: it calls the blocking CqlSession.execute and brings in
+ * spring-boot-starter-web, and this service runs on the Netty event loop shared with the WebSocket.
+ *
+ * <p>Column names come only from the service's code (never from a request) and are checked to be plain CQL
+ * identifiers; values are always bound to "?" markers, never written into the query text. Errors: RTS_TRY_AGAIN
+ * (Cassandra unreachable or failing), logged here.
+ */
+public interface CassandraOperation {
+
+    /** One row for {@link #insertRecords}: keyspace, table and the column → value map. */
+    record TableRecord(String keyspace, String table, Map<String, Object> values) {
+    }
+
+    /** INSERT one row. Null values are left out (no tombstones). */
+    Mono<Void> insertRecord(String keyspace, String table, Map<String, Object> request);
+
+    /**
+     * INSERT several rows, possibly into different tables, in one LOGGED batch: Cassandra applies all of them or none.
+     * For small, related writes only (e.g. an interaction and its questions, at most 11 rows).
+     */
+    Mono<Void> insertRecords(List<TableRecord> records);
+
+    /**
+     * SELECT the given fields (all when fields is null or empty) of the rows matching every entry of propertyMap
+     * (column = value; a List value means column IN list). propertyMap must name the partition key. limit: null = no
+     * limit. Rows come back as column → value maps.
+     */
+    Flux<Map<String, Object>> getRecordsByProperties(String keyspace, String table, Map<String, Object> propertyMap,
+            List<String> fields, Integer limit);
+
+    /** UPDATE the given columns of the row with this primary key. Returns updateAttributes. */
+    Mono<Map<String, Object>> updateRecord(String keyspace, String table, Map<String, Object> updateAttributes,
+            Map<String, Object> compositeKey);
+
+    /** DELETE the row(s) with this (partial) primary key. */
+    Mono<Void> deleteRecord(String keyspace, String table, Map<String, Object> compositeKey);
+}

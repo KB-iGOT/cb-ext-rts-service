@@ -3,10 +3,21 @@ package com.igot.cb;
 import java.time.Duration;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /** All rts.* settings from application.properties. Survey state is always in Redis, shared by all pods. */
 @ConfigurationProperties(prefix = "rts")
 public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kafka kafka) {
+
+    /** The bound constructor (the record has a second one, below). */
+    @ConstructorBinding
+    public RtsSettings {
+    }
+
+    /** Without Kafka settings: kept for callers built before rts.kafka existed (the rtsapi tests). */
+    public RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth) {
+        this(ws, room, stats, pod, auth, null);
+    }
 
     public record Ws(String path, int maxFramePayload, Duration pingInterval, Duration idleTimeout, int sendQueue,
             boolean logConnections) {
@@ -39,6 +50,20 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kaf
      */
     public record Auth(String mode, String identity, Jwt jwt, Duration passTtl, String access, String wsUrl,
             List<String> allowedOrigins) {
+
+        /** The bound constructor (the record has a second one, below). */
+        @ConstructorBinding
+        public Auth {
+        }
+
+        /**
+         * The pre-#14 shape (adminKey, devClaimCoordinator: both gone with POST /rts/v1/join, ignored here), kept for
+         * the rtsapi tests that build settings this way. access defaults to demo, wsUrl to /rts/ws.
+         */
+        public Auth(String mode, String identity, Jwt jwt, Duration passTtl, String adminKey,
+                boolean devClaimCoordinator, List<String> allowedOrigins) {
+            this(mode, identity, jwt, passTtl, "demo", "/rts/ws", allowedOrigins);
+        }
 
         public boolean passes() {
             return !"dev".equalsIgnoreCase(mode);

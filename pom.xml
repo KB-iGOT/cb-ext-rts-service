@@ -17,6 +17,7 @@
 
     <properties>
         <java.version>17</java.version>
+        <blockhound.version>1.0.9.RELEASE</blockhound.version>
     </properties>
 
     <dependencies>
@@ -47,9 +48,28 @@
             <artifactId>nimbus-jose-jwt</artifactId>
             <version>9.37.3</version>
         </dependency>
+        <!-- RTS REST APIs (/rts/v1/question-group ...): non-blocking Cassandra access through ReactiveCqlTemplate.
+             Spring Boot's Cassandra auto-configuration stays off (application.properties): the session is opened
+             lazily by CassandraSessionProvider, so the pod starts, and the WebSocket works, while Cassandra is down. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-cassandra-reactive</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.projectreactor</groupId>
+            <artifactId>reactor-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Fails a test when a blocking call runs on a non-blocking (event-loop / parallel) thread -->
+        <dependency>
+            <groupId>io.projectreactor.tools</groupId>
+            <artifactId>blockhound</artifactId>
+            <version>${blockhound.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -60,6 +80,35 @@
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <executions>
+                    <!-- all tests except the BlockHound ones -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/*BlockHoundTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </execution>
+                    <!-- BlockHound tests in their own JVM: BlockHound.install() is global, so it must not leak into
+                         the other tests. JDK 13+ needs AllowRedefinitionToAddDeleteMethods for BlockHound. -->
+                    <execution>
+                        <id>blockhound-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <includes>
+                                <include>**/*BlockHoundTest.java</include>
+                            </includes>
+                            <argLine>-XX:+AllowRedefinitionToAddDeleteMethods</argLine>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
