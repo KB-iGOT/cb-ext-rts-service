@@ -69,7 +69,7 @@ class CassandraQuestionGroupRepositoryIT {
                 List.of(new QuestionGroupRepository.QuestionRow(replacement, "TEXT", null, "{\"text\":\"Q4\"}", 50)))
                 .block(Duration.ofSeconds(20));
         QuestionGroupRepository.StoredGroup v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
-                .block(Duration.ofSeconds(20)).orElseThrow();
+                .blockOptional(Duration.ofSeconds(20)).orElseThrow();
         assertEquals("IT group v2", v2.title());
         assertEquals(later, v2.updatedOn());
         assertEquals("it-user-2", v2.updatedBy());
@@ -83,7 +83,7 @@ class CassandraQuestionGroupRepositoryIT {
         // #4 Delete (soft)
         repo.markDeleted("do_rtsit", "do_rtsit_s", groupId, "it-user-2", later.plusMillis(1))
                 .block(Duration.ofSeconds(20));
-        assertEquals("DELETED", repo.findGroup("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20))
+        assertEquals("DELETED", repo.findGroup("do_rtsit", "do_rtsit_s", groupId).blockOptional(Duration.ofSeconds(20))
                 .orElseThrow().status());
 
         CqlSession session = sessions.session().block(Duration.ofSeconds(20));
