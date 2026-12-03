@@ -21,13 +21,31 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 @ConfigurationProperties(prefix = "rtsapi")
 public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
         Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
-        RateLimit rateLimit, Images images, String timestampFormat) {
+        RateLimit rateLimit, Images images, String timestampFormat, Search search) {
 
     /** timestampFormat: createdOn / updatedOn in responses (UTC); checked at start-up. */
     public RtsApiSettings {
         timestampFormat = timestampFormat == null || timestampFormat.isBlank() ? Constants.DEFAULT_TIMESTAMP_FORMAT
                 : timestampFormat;
         DateTimeFormatter.ofPattern(timestampFormat);
+        search = search == null ? new Search(0, 0, 0) : search;
+    }
+
+    /**
+     * #6 library search paging. defaultLimit / maxLimit: items per page when not sent / at most. maxResultWindow:
+     * (page + 1) x limit at most (Elasticsearch index.max_result_window, 10000 by default). 0 = the default value.
+     */
+    public record Search(int defaultLimit, int maxLimit, int maxResultWindow) {
+
+        public Search {
+            defaultLimit = defaultLimit <= 0 ? 20 : defaultLimit;
+            maxLimit = maxLimit <= 0 ? 50 : maxLimit;
+            maxResultWindow = maxResultWindow <= 0 ? 10000 : maxResultWindow;
+            if (defaultLimit > maxLimit) {
+                throw new IllegalArgumentException("rtsapi.search.default-limit (" + defaultLimit
+                        + ") must not be more than rtsapi.search.max-limit (" + maxLimit + ")");
+            }
+        }
     }
 
     /** contactPoints: host:port list. requestTimeout: per query. */

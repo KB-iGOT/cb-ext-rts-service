@@ -20,6 +20,7 @@ import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
+import com.igot.cb.rtsapi.search.QuestionGroupSearch;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import com.igot.cb.rtsapi.support.RateLimiter;
@@ -69,6 +70,8 @@ class QuestionGroupCreateBlockHoundTest {
     static RateLimiter rateLimiter;
     static QuestionGroupService service;
     static final FakeQuestionGroupRepository FAKE = new FakeQuestionGroupRepository();
+    static final QuestionGroupSearch LIBRARY = (p, c, from, size) -> Mono.just(new QuestionGroupSearch.Page(1, List.of(
+            new QuestionGroupSearch.Hit("do_g1", "T", "do_300", "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -100,7 +103,7 @@ class QuestionGroupCreateBlockHoundTest {
         QuestionGroupIndexer indexer = d -> Mono.empty();
         // built here, as Spring builds it at start-up (its one-time seeding / node-id I/O happens off the event loop)
         service = new QuestionGroupService(new QuestionGroupValidator(settings), programs, new AccessPolicy(settings),
-                repo, indexer, new IdGenerator(), MAPPER, settings);
+                repo, indexer, LIBRARY, new IdGenerator(), MAPPER, settings);
 
         // warm-up on this (blocking-allowed) thread: first-use class loading is not what this test is about
         run(token(), request()).block(Duration.ofSeconds(10));
@@ -166,6 +169,17 @@ class QuestionGroupCreateBlockHoundTest {
         assertEquals("do_100", result.get("programId"));
         assertEquals(2, result.get("questionCount"));
         assertEquals(2, ((List<?>) result.get("questions")).size());
+    }
+
+    @Test
+    void searchPathDoesNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        Map<String, Object> result = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> service.search(u, new com.igot.cb.rtsapi.model.SearchGroupBody.Request("do_100",
+                                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters("cc1"), 0, 20))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals(1L, result.get("totalCount"));
     }
 
     @Test

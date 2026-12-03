@@ -11,9 +11,11 @@ import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
+import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupChange;
@@ -23,6 +25,7 @@ import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
+import com.igot.cb.rtsapi.search.QuestionGroupSearch;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import com.igot.cb.rtsapi.support.Timestamps;
 import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
@@ -55,19 +58,21 @@ public class QuestionGroupService {
     private final AccessPolicy access;
     private final QuestionGroupRepository repository;
     private final QuestionGroupIndexer indexer;
+    private final QuestionGroupSearch library;
     private final IdGenerator ids;
     private final ObjectMapper mapper;
     private final int maxResourcesPerSession;
     private final Timestamps timestamps;
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
-            QuestionGroupRepository repository, QuestionGroupIndexer indexer, IdGenerator ids, ObjectMapper mapper,
-            RtsApiSettings settings) {
+            QuestionGroupRepository repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
+            ObjectMapper mapper, RtsApiSettings settings) {
         this.validator = validator;
         this.programs = programs;
         this.access = access;
         this.repository = repository;
         this.indexer = indexer;
+        this.library = library;
         this.ids = ids;
         this.mapper = mapper;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
@@ -86,10 +91,12 @@ public class QuestionGroupService {
                 .then(Mono.defer(() -> programs.readDraftHierarchy(programId)))
                 .flatMap(program -> {
                     access.requireContentCreator(user, program);
+                    log.debug("Read: content creator check passed: program={} user={}", programId, user.userId());
                     return repository.findGroup(programId, sessionId, groupId);
                 })
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                 .flatMap(group -> {
+                    log.debug("Read: interaction found: group={} status={}", groupId, group.status());
                     if (Constants.STATUS_DELETED.equals(group.status())) {
                         return Mono.error(deleted());
                     }
@@ -119,6 +126,8 @@ public class QuestionGroupService {
                             }
                             return requireNotLaunched(group).then(Mono.defer(() -> {
                                 if (!change.expectedUpdatedOn().equals(group.updatedOn())) {
+                                    log.debug("Update: version mismatch: group={} sent={} stored={}",
+                                            group.groupId(), change.expectedUpdatedOn(), group.updatedOn());
                                     return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT,
                                             Constants.MSG_GROUP_CHANGED));
                                 }
@@ -192,13 +201,53 @@ public class QuestionGroupService {
         return Mono.defer(() -> programs.readDraftHierarchy(programId))
                 .flatMap(program -> {
                     access.requireContentCreator(user, program);
+                    log.debug("Change: content creator check passed: program={} user={}", programId, user.userId());
                     return repository.findGroup(programId, sessionId, groupId);
                 })
+                .doOnNext(g -> log.debug("Change: interaction found: group={} status={} updatedOn={}", groupId,
+                        g.status(), g.updatedOn()))
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)));
+    }
+
+    /**
+     * #6 Search (library): the program's ACTIVE program-level interactions, newest first, from Elasticsearch. Only a
+     * Content Creator of the program may list them (checked against the program's draft hierarchy before the index is
+     * queried, so another program's interactions can't be listed by changing programId). filters.createdBy narrows
+     * the list to one user's interactions; it reveals nothing more, as the caller may already list them all. Errors: 400, 403, 404 program, 503 (content-service or Elasticsearch unavailable).
+     */
+    public Mono<Map<String, Object>> search(RequestUser user, SearchGroupBody.Request request) {
+        return Mono.fromCallable(() -> validator.validateSearch(request))
+                .flatMap(q -> programs.readDraftHierarchy(q.programId())
+                        .flatMap(program -> {
+                            access.requireContentCreator(user, program);
+                            log.debug("Search: program={} createdBy={} page={} limit={}", q.programId(), q.createdBy(), q.page(),
+                                    q.limit());
+                            return library.search(q.programId(), q.createdBy(), q.from(), q.limit());
+                        })
+                        .map(page -> searchResult(page, q)));
+    }
+
+    private Map<String, Object> searchResult(QuestionGroupSearch.Page page, GroupSearch q) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (QuestionGroupSearch.Hit h : page.items()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put(Constants.KEY_GROUP_ID, h.groupId());
+            m.put(Constants.KEY_TITLE, h.title());
+            m.put(Constants.KEY_SESSION_ID, h.sessionId());
+            m.put(Constants.KEY_CREATED_BY, h.createdBy());
+            m.put(Constants.KEY_CREATED_ON, timestamps.format(h.createdOn()));
+            items.add(m);
+        }
+        log.debug("Search: program={} total={} returned={}", q.programId(), page.totalCount(), items.size());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put(Constants.KEY_TOTAL_COUNT, page.totalCount());
+        result.put(Constants.KEY_ITEMS, items);
+        return result;
     }
 
     private Mono<Void> requireNotLaunched(StoredGroup g) {
         return repository.isLaunched(g.programId(), g.sessionId(), g.groupId())
+                .doOnNext(launched -> log.debug("Launched check: group={} launched={}", g.groupId(), launched))
                 .flatMap(launched -> launched
                         ? Mono.<Void>error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_LOCKED,
                                 Constants.MSG_GROUP_LOCKED))

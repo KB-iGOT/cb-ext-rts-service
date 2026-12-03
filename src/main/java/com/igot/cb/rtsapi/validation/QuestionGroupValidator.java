@@ -4,10 +4,12 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
 import com.igot.cb.rtsapi.model.QuestionType;
+import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.support.Timestamps;
 import java.net.URI;
@@ -38,16 +40,19 @@ public class QuestionGroupValidator {
     private static final Pattern OPTION_ID = Pattern.compile("[A-Za-z0-9_-]{1,20}");
     /** Course batch ids: letters, digits, - and _. */
     public static final Pattern BATCH_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
+    public static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     private static final int MAX_ERRORS = 10;
 
     private final RtsApiSettings.Limits limits;
     private final RtsApiSettings.Images images;
     private final Timestamps timestamps;
+    private final RtsApiSettings.Search search;
 
     public QuestionGroupValidator(RtsApiSettings settings) {
         this.limits = settings.limits();
         this.images = settings.images();
         this.timestamps = new Timestamps(settings.timestampFormat());
+        this.search = settings.search();
     }
 
     public NewGroup validateCreate(CreateGroupBody.Request r) {
@@ -125,6 +130,40 @@ public class QuestionGroupValidator {
         contentId(errors, Constants.KEY_SESSION_ID, sessionId);
         contentId(errors, Constants.KEY_GROUP_ID, groupId);
         errors.throwIfAny();
+    }
+
+    /**
+     * #6 library search: programId a content id; filters.createdBy a user id (or left out); page 0 or more; limit
+     * 1-maxLimit (default defaultLimit); and (page + 1) x limit within the index's result window, so deep paging can't
+     * load Elasticsearch.
+     */
+    public GroupSearch validateSearch(SearchGroupBody.Request r) {
+        if (r == null) {
+            throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
+        }
+        Errors errors = new Errors();
+        String programId = contentId(errors, Constants.KEY_PROGRAM_ID, r.programId());
+        String createdBy = null;
+        if (r.filters() != null && r.filters().createdBy() != null) {
+            createdBy = r.filters().createdBy().strip();
+            if (!USER_ID.matcher(createdBy).matches()) {
+                errors.add(String.format(Constants.VAL_CREATED_BY_FILTER,
+                        String.format(Constants.FIELD_CHILD, Constants.KEY_FILTERS, Constants.KEY_CREATED_BY)));
+            }
+        }
+        int page = r.page() == null ? 0 : r.page();
+        if (page < 0) {
+            errors.add(String.format(Constants.VAL_MIN, Constants.KEY_PAGE, 0));
+        }
+        int limit = r.limit() == null ? search.defaultLimit() : r.limit();
+        if (limit < 1 || limit > search.maxLimit()) {
+            errors.add(String.format(Constants.VAL_RANGE, Constants.KEY_LIMIT, 1, search.maxLimit()));
+        }
+        if (errors.count() == 0 && ((long) page + 1) * limit > search.maxResultWindow()) {
+            errors.add(String.format(Constants.VAL_PAGE_WINDOW, search.maxResultWindow()));
+        }
+        errors.throwIfAny();
+        return new GroupSearch(programId, createdBy, page, limit);
     }
 
     private NewQuestion question(Errors errors, String at, CreateGroupBody.Question q) {

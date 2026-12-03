@@ -8,12 +8,14 @@ import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.igot.cb.rtsapi.auth.RequestUserResolver;
+import com.igot.cb.rtsapi.common.ApiCallLog;
 import com.igot.cb.rtsapi.common.ApiResponses;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
 import com.igot.cb.rtsapi.support.RateLimiter;
@@ -40,7 +42,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Question groups: #1 Create {@code POST /rts/v1/question-group}; #2 Read, #3 Update, #4 Delete on
- * {@code /rts/v1/program/{programId}/question-group/{groupId}} (GET / PUT / DELETE). The caller comes only from
+ * {@code /rts/v1/program/{programId}/question-group/{groupId}} (GET / PUT / DELETE); #6 Search
+ * {@code POST /rts/v1/question-group/search}. Every call writes one log line (ApiCallLog). The caller comes only from
  * x-authenticated-user-token. Request bodies are read with a size limit and parsed strictly (unknown fields, trailing
  * data, deep nesting and type coercion are refused). Writes (create, update, delete) are rate limited per user.
  */
@@ -53,6 +56,7 @@ public class QuestionGroupController {
     static final String API_READ = Constants.API_ID_GROUP_READ;
     static final String API_UPDATE = Constants.API_ID_GROUP_UPDATE;
     static final String API_DELETE = Constants.API_ID_GROUP_DELETE;
+    static final String API_SEARCH = Constants.API_ID_GROUP_SEARCH;
 
     private final RequestUserResolver users;
     private final RateLimiter rateLimiter;
@@ -86,14 +90,14 @@ public class QuestionGroupController {
             ServerHttpRequest httpRequest,
             @RequestBody(required = false) Flux<DataBuffer> body) {
         String msgId = ApiResponses.msgId(requestId);
-        return users.resolve(token)
-                .flatMap(user -> requireJson(httpRequest)
-                        .then(rateLimiter.checkWrite(user.userId()))
-                        .then(read(body))
-                        .map(json -> parse(json, CreateGroupBody.class))
-                        .flatMap(parsed -> service.create(user, parsed.request())))
-                .map(result -> ApiResponses.ok(API_CREATE, msgId, result))
-                .onErrorResume(e -> Mono.just(ApiResponses.error(API_CREATE, msgId, e)));
+        Map<String, Object> ids = ApiCallLog.ids();
+        return ApiCallLog.run(API_CREATE, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(rateLimiter.checkWrite(user.userId()))
+                .then(read(body))
+                .map(json -> parse(json, CreateGroupBody.class))
+                .doOnNext(parsed -> logIds(ids, parsed.request() == null ? null : parsed.request().programId(),
+                        parsed.request() == null ? null : parsed.request().sessionId()))
+                .flatMap(parsed -> service.create(user, parsed.request())));
     }
 
     /**
@@ -108,10 +112,9 @@ public class QuestionGroupController {
             @PathVariable(Constants.KEY_GROUP_ID) String groupId,
             @RequestParam(name = Constants.KEY_SESSION_ID, required = false) String sessionId) {
         String msgId = ApiResponses.msgId(requestId);
-        return users.resolve(token)
-                .flatMap(user -> service.read(user, programId, sessionId, groupId))
-                .map(result -> ApiResponses.ok(API_READ, msgId, result))
-                .onErrorResume(e -> Mono.just(ApiResponses.error(API_READ, msgId, e)));
+        return ApiCallLog.run(API_READ, msgId, ApiCallLog.ids(Constants.KEY_PROGRAM_ID, programId,
+                Constants.KEY_GROUP_ID, groupId, Constants.KEY_SESSION_ID, sessionId), users.resolve(token),
+                user -> service.read(user, programId, sessionId, groupId));
     }
 
     /**
@@ -127,14 +130,13 @@ public class QuestionGroupController {
             ServerHttpRequest httpRequest,
             @RequestBody(required = false) Flux<DataBuffer> body) {
         String msgId = ApiResponses.msgId(requestId);
-        return users.resolve(token)
-                .flatMap(user -> requireJson(httpRequest)
-                        .then(rateLimiter.checkWrite(user.userId()))
-                        .then(read(body))
-                        .map(json -> parse(json, UpdateGroupBody.class))
-                        .flatMap(parsed -> service.update(user, programId, groupId, parsed.request())))
-                .map(result -> ApiResponses.ok(API_UPDATE, msgId, result))
-                .onErrorResume(e -> Mono.just(ApiResponses.error(API_UPDATE, msgId, e)));
+        Map<String, Object> ids = ApiCallLog.ids(Constants.KEY_PROGRAM_ID, programId, Constants.KEY_GROUP_ID, groupId);
+        return ApiCallLog.run(API_UPDATE, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(rateLimiter.checkWrite(user.userId()))
+                .then(read(body))
+                .map(json -> parse(json, UpdateGroupBody.class))
+                .doOnNext(parsed -> logIds(ids, null, parsed.request() == null ? null : parsed.request().sessionId()))
+                .flatMap(parsed -> service.update(user, programId, groupId, parsed.request())));
     }
 
     /**
@@ -149,11 +151,40 @@ public class QuestionGroupController {
             @PathVariable(Constants.KEY_GROUP_ID) String groupId,
             @RequestParam(name = Constants.KEY_SESSION_ID, required = false) String sessionId) {
         String msgId = ApiResponses.msgId(requestId);
-        return users.resolve(token)
-                .flatMap(user -> rateLimiter.checkWrite(user.userId())
-                        .then(service.delete(user, programId, sessionId, groupId)))
-                .map(result -> ApiResponses.ok(API_DELETE, msgId, result))
-                .onErrorResume(e -> Mono.just(ApiResponses.error(API_DELETE, msgId, e)));
+        return ApiCallLog.run(API_DELETE, msgId, ApiCallLog.ids(Constants.KEY_PROGRAM_ID, programId,
+                Constants.KEY_GROUP_ID, groupId, Constants.KEY_SESSION_ID, sessionId), users.resolve(token),
+                user -> rateLimiter.checkWrite(user.userId())
+                        .then(service.delete(user, programId, sessionId, groupId)));
+    }
+
+    /**
+     * #6 Search interactions (library): {@code POST /rts/v1/question-group/search} with
+     * {@code {"request": {programId, filters: {createdBy: userId}, page, limit}}}. Read only, so no write rate limit;
+     * the page size is capped by the validator.
+     */
+    @PostMapping(Constants.PATH_QUESTION_GROUP_SEARCH)
+    public Mono<ResponseEntity<Map<String, Object>>> search(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            ServerHttpRequest httpRequest,
+            @RequestBody(required = false) Flux<DataBuffer> body) {
+        String msgId = ApiResponses.msgId(requestId);
+        Map<String, Object> ids = ApiCallLog.ids();
+        return ApiCallLog.run(API_SEARCH, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(read(body))
+                .map(json -> parse(json, SearchGroupBody.class))
+                .doOnNext(parsed -> logIds(ids, parsed.request() == null ? null : parsed.request().programId(), null))
+                .flatMap(parsed -> service.search(user, parsed.request())));
+    }
+
+    /** Ids from a request body for the request log line (ApiCallLog logs only values that look like ids). */
+    private static void logIds(Map<String, Object> ids, String programId, String sessionId) {
+        if (programId != null) {
+            ids.put(Constants.KEY_PROGRAM_ID, programId);
+        }
+        if (sessionId != null) {
+            ids.put(Constants.KEY_SESSION_ID, sessionId);
+        }
     }
 
     private static Mono<Void> requireJson(ServerHttpRequest request) {
