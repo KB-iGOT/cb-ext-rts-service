@@ -41,7 +41,7 @@ class RateLimiterTest {
     static RtsApiSettings settings(RtsApiSettings.RateLimit rl) {
         return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false, null, null, null,
                 new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of(), 3, 65536, 10), rl,
-                new RtsApiSettings.Images(List.of(), 2048));
+                new RtsApiSettings.Images(List.of(), 2048), null);
     }
 
     @Test

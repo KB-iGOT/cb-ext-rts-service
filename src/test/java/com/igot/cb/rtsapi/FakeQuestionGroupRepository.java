@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -38,9 +37,9 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     }
 
     @Override
-    public Mono<Optional<StoredGroup>> findGroup(String programId, String sessionId, String groupId) {
+    public Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId) {
         return readError != null ? Mono.error(readError)
-                : Mono.just(Optional.ofNullable(groups.get(programId + "|" + sessionId + "|" + groupId)));
+                : Mono.justOrEmpty(groups.get(programId + "|" + sessionId + "|" + groupId));
     }
 
     @Override

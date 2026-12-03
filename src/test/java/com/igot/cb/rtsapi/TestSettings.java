@@ -23,6 +23,13 @@ public final class TestSettings {
         return settings(writesPerMinute, IMAGE_DOMAINS);
     }
 
+    /** The default test settings with another rtsapi.timestamp-format. */
+    public static RtsApiSettings withTimestampFormat(String format) {
+        RtsApiSettings s = settings();
+        return new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.allowDemoIdentity(), s.cassandra(),
+                s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(), format);
+    }
+
     /** imageDomains: rtsapi.images.allowed-domains (empty = no image URL allowed). */
     public static RtsApiSettings settings(int writesPerMinute, List<String> imageDomains) {
         return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
@@ -35,6 +42,6 @@ public final class TestSettings {
                 new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of("TEXT", 100, "WORD_CLOUD", 20), 3,
                         65536, 10),
                 new RtsApiSettings.RateLimit(writesPerMinute),
-                new RtsApiSettings.Images(imageDomains, 2048));
+                new RtsApiSettings.Images(imageDomains, 2048), null);
     }
 }

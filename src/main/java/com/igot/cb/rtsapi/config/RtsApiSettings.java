@@ -2,6 +2,7 @@ package com.igot.cb.rtsapi.config;
 
 import com.igot.cb.rtsapi.common.Constants;
 import java.time.Duration;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -14,12 +15,20 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  * <p>roleClaim: where iGOT tokens keep the user's roles (cb-ext reads "user_roles"). contentCreatorRoles: any of these
  * roles, together with being a creator of the program, makes the caller a Content Creator of that program.
  * allowDemoIdentity: false refuses every REST call when rts.auth.identity is not "jwt" (the demo identity trusts
- * unsigned tokens and must never protect these APIs outside a laptop).
+ * unsigned tokens and must never protect these APIs outside a laptop). timestampFormat: the createdOn / updatedOn
+ * format of the responses (default yyyy-MM-dd'T'HH:mm:ss.SSS'Z', UTC).
  */
 @ConfigurationProperties(prefix = "rtsapi")
 public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
         Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
-        RateLimit rateLimit, Images images) {
+        RateLimit rateLimit, Images images, String timestampFormat) {
+
+    /** timestampFormat: createdOn / updatedOn in responses (UTC); checked at start-up. */
+    public RtsApiSettings {
+        timestampFormat = timestampFormat == null || timestampFormat.isBlank() ? Constants.DEFAULT_TIMESTAMP_FORMAT
+                : timestampFormat;
+        DateTimeFormatter.ofPattern(timestampFormat);
+    }
 
     /** contactPoints: host:port list. requestTimeout: per query. */
     public record Cassandra(List<String> contactPoints, String localDatacenter, String keyspace, String username,

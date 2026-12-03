@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -42,15 +41,14 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<Optional<StoredGroup>> findGroup(String programId, String sessionId, String groupId) {
+    public Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.PROGRAM_ID, programId);
         key.put(Constants.SESSION_ID, sessionId);
         key.put(Constants.GROUP_ID, groupId);
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, key, null, 1)
                 .next()
-                .map(r -> Optional.of(toGroup(r)))
-                .defaultIfEmpty(Optional.empty());
+                .map(CassandraQuestionGroupRepository::toGroup);
     }
 
     @Override

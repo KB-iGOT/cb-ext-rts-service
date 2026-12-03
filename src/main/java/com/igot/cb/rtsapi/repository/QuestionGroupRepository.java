@@ -2,7 +2,6 @@ package com.igot.cb.rtsapi.repository;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -35,8 +34,8 @@ public interface QuestionGroupRepository {
     /** Writes the group and all its questions together (one logged batch). Errors: RTS_TRY_AGAIN. */
     Mono<Void> create(GroupRow group, List<QuestionRow> questions);
 
-    /** The group with this full key, if there is one (whatever its status). Errors: RTS_TRY_AGAIN. */
-    Mono<Optional<StoredGroup>> findGroup(String programId, String sessionId, String groupId);
+    /** The group with this full key (whatever its status); empty when there is none. Errors: RTS_TRY_AGAIN. */
+    Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId);
 
     /** The group's questions in creation order (all statuses; the caller filters). Errors: RTS_TRY_AGAIN. */
     Flux<StoredQuestion> findQuestions(String programId, String groupId);

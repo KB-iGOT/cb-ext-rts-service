@@ -43,6 +43,7 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.BeforeAll;
@@ -86,6 +87,8 @@ class QuestionGroupControllerTest {
     final List<QuestionGroupIndexer.GroupDocument> indexed = new ArrayList<>();
     final AtomicReference<Function<String, Mono<ProgramView>>> programs = new AtomicReference<>();
     final AtomicReference<Long> redisCount = new AtomicReference<>(1L);
+    /** Calls to ProgramClient.readDraftHierarchy (counted when called, before anything subscribes). */
+    final AtomicInteger programCalls = new AtomicInteger();
     WebTestClient client;
 
     @BeforeAll
@@ -117,7 +120,10 @@ class QuestionGroupControllerTest {
         when(ops.increment(anyString())).thenAnswer(i -> Mono.just(redisCount.get()));
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
 
-        ProgramClient programClient = id -> Mono.defer(() -> programs.get().apply(id));
+        ProgramClient programClient = id -> {
+            programCalls.incrementAndGet();
+            return Mono.defer(() -> programs.get().apply(id));
+        };
         QuestionGroupIndexer indexer = d -> {
             indexed.add(d);
             return Mono.empty();
@@ -557,6 +563,28 @@ class QuestionGroupControllerTest {
         assertReadError(get(cc(), readPath("do_100", "abc", "do_300"), 400), "RTS_INVALID_REQUEST");
         assertReadError(get(cc(), readPath("prog1", GROUP, "do_300"), 400), "RTS_INVALID_REQUEST");
         assertReadError(get(cc(), readPath("do_100", GROUP, "x'%20OR%201=1"), 400), "RTS_INVALID_REQUEST");
+        assertEquals(0, programCalls.get(), "content-service is not called with ids that failed validation");
+    }
+
+    @Test
+    void readOfABadStoredQuestionIs500WithASafeMessage() throws Exception {
+        storeGroup("ACTIVE");
+        repo.questions.put("do_100|" + GROUP, List.of(new QuestionGroupRepository.StoredQuestion(
+                UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"), "TEXT", null, "{not json secret", 100,
+                "ACTIVE")));
+        JsonNode r = get(cc(), readPath("do_100", GROUP, "do_300"), 500);
+        assertReadError(r, "RTS_SERVER_ERROR");
+        assertEquals("Stored question data could not be read, please contact support", r.at("/params/errmsg").asText());
+        assertFalse(r.toString().contains("secret"));
+    }
+
+    @Test
+    void readUsesTheConfiguredTimestampFormat() throws Exception {
+        client = client(TestSettings.withTimestampFormat("dd-MM-yyyy HH:mm:ss"), "jwt");
+        storeGroup("ACTIVE");
+        JsonNode g = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals("02-12-2026 10:00:00", g.at("/createdOn").asText());
+        assertEquals("02-12-2026 10:00:00", g.at("/updatedOn").asText());
     }
 
     @Test

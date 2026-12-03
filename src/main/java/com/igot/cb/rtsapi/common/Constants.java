@@ -93,13 +93,14 @@ public final class Constants {
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
     public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
     public static final String MSG_GROUP_DELETED = "This interaction has been deleted";
-    public static final String MSG_BODY_NOT_READ = "Question body could not be read";
+    public static final String MSG_BODY_NOT_READ = "Stored question data could not be read, please contact support";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
-    public static final String MSG_BODY_NOT_WRITTEN = "Question body could not be written";
+    public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
     public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
+    public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";

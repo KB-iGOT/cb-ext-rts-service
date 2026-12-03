@@ -135,7 +135,7 @@ class CassandraQuestionGroupRepositoryTest {
         c.rows.put("rts_question_group", List.of(row));
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
         QuestionGroupRepository.StoredGroup g = repo.findGroup("do_100", "do_300", "do_g1")
-                .block(Duration.ofSeconds(5)).orElseThrow();
+                .blockOptional(Duration.ofSeconds(5)).orElseThrow();
         assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), c.keys.get(0));
         assertEquals("Title", g.title());
         assertEquals(t, g.createdOn());
@@ -143,7 +143,7 @@ class CassandraQuestionGroupRepositoryTest {
 
         ReadingCassandra empty = new ReadingCassandra();
         assertTrue(new CassandraQuestionGroupRepository(empty, TestSettings.settings())
-                .findGroup("do_100", "do_300", "do_x").block(Duration.ofSeconds(5)).isEmpty());
+                .findGroup("do_100", "do_300", "do_x").blockOptional(Duration.ofSeconds(5)).isEmpty());
     }
 
     @Test

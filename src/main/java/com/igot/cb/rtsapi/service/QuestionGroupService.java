@@ -21,6 +21,7 @@ import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.support.IdGenerator;
+import com.igot.cb.rtsapi.support.Timestamps;
 import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -53,6 +54,7 @@ public class QuestionGroupService {
     private final IdGenerator ids;
     private final ObjectMapper mapper;
     private final int maxResourcesPerSession;
+    private final Timestamps timestamps;
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
             QuestionGroupRepository repository, QuestionGroupIndexer indexer, IdGenerator ids, ObjectMapper mapper,
@@ -65,6 +67,7 @@ public class QuestionGroupService {
         this.ids = ids;
         this.mapper = mapper;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
+        this.timestamps = new Timestamps(settings.timestampFormat());
     }
 
     /**
@@ -74,11 +77,14 @@ public class QuestionGroupService {
      * Errors: 400 ids, 403 not a creator, 404 program / interaction not found, 409 RTS_GROUP_DELETED, 503.
      */
     public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String groupId) {
+        // ids are checked before anything is called with them (defer: the program read is built only after that)
         return Mono.fromRunnable(() -> validator.validateGroupKey(programId, sessionId, groupId))
-                .then(programs.readDraftHierarchy(programId))
-                .doOnNext(program -> access.requireContentCreator(user, program))
-                .then(repository.findGroup(programId, sessionId, groupId))
-                .map(found -> found.orElseThrow(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                .then(Mono.defer(() -> programs.readDraftHierarchy(programId)))
+                .flatMap(program -> {
+                    access.requireContentCreator(user, program);
+                    return repository.findGroup(programId, sessionId, groupId);
+                })
+                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                 .flatMap(group -> {
                     if (Constants.STATUS_DELETED.equals(group.status())) {
                         return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_DELETED,
@@ -87,13 +93,13 @@ public class QuestionGroupService {
                     return Mono.zip(
                             repository.findQuestions(programId, groupId)
                                     .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
-                                    .map(this::storedView).collectList(),
+                                    .map(q -> storedView(group, q)).collectList(),
                             repository.isLaunched(programId, sessionId, groupId))
                             .map(t -> groupView(group, t.getT1(), t.getT2()));
                 });
     }
 
-    private static Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
+    private Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put(Constants.KEY_GROUP_ID, g.groupId());
         m.put(Constants.KEY_PROGRAM_ID, g.programId());
@@ -104,22 +110,27 @@ public class QuestionGroupService {
         m.put(Constants.KEY_STATUS, g.status());
         m.put(Constants.KEY_SOURCE_GROUP_ID, g.sourceGroupId());
         m.put(Constants.KEY_CREATED_BY, g.createdBy());
-        m.put(Constants.KEY_CREATED_ON, g.createdOn() == null ? null : g.createdOn().toString());
-        m.put(Constants.KEY_UPDATED_ON, g.updatedOn() == null ? null : g.updatedOn().toString());
+        m.put(Constants.KEY_CREATED_ON, timestamps.format(g.createdOn()));
+        m.put(Constants.KEY_UPDATED_ON, timestamps.format(g.updatedOn()));
         m.put(Constants.KEY_LOCKED, locked);
         m.put(Constants.KEY_QUESTION_COUNT, questions.size());
         m.put(Constants.KEY_QUESTIONS, questions);
         return m;
     }
 
-    /** A stored question (columns + body JSON) in the same shape as create returns. */
+    /**
+     * A stored question (columns + body JSON) in the same shape as create returns. A body that can't be parsed is bad
+     * stored data: logged with its keys (not its content) and returned as a 500 with a safe message.
+     */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> storedView(StoredQuestion q) {
+    private Map<String, Object> storedView(StoredGroup group, StoredQuestion q) {
         Map<String, Object> body;
         try {
             body = mapper.readValue(q.body(), Map.class);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException(Constants.MSG_BODY_NOT_READ, e);
+            log.error("Stored question body could not be parsed: program={} group={} question={} error={}",
+                    group.programId(), group.groupId(), q.questionId(), e.getOriginalMessage());
+            throw RtsApiException.serverError(Constants.MSG_BODY_NOT_READ);
         }
         List<Map<String, Object>> options = new ArrayList<>();
         Object stored = body.get(Constants.KEY_OPTIONS);
@@ -186,7 +197,7 @@ public class QuestionGroupService {
                     result.put(Constants.KEY_SESSION_ID, group.sessionId());
                     result.put(Constants.KEY_BATCH_ID, group.batchId());
                     result.put(Constants.KEY_QUESTION_COUNT, questions.size());
-                    result.put(Constants.KEY_UPDATED_ON, now.toString());
+                    result.put(Constants.KEY_UPDATED_ON, timestamps.format(now));
                     result.put(Constants.KEY_QUESTIONS, questions);
                     return result;
                 }));
@@ -252,7 +263,8 @@ public class QuestionGroupService {
         try {
             return mapper.writeValueAsString(b);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException(Constants.MSG_BODY_NOT_WRITTEN, e);
+            log.error("Question body could not be serialised: type={} error={}", q.type(), e.getOriginalMessage());
+            throw RtsApiException.serverError(Constants.MSG_BODY_NOT_WRITTEN);
         }
     }
 }
