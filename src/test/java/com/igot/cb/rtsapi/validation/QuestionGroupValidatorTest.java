@@ -266,14 +266,38 @@ class QuestionGroupValidatorTest {
         assertTrue(msg.contains("at most 2048"), msg);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = { "https://portal.dev.karmayogibharat.net/content-store/q1.png",
+            "https://karmayogibharat.net/q1.png", "https://portal.igotkarmayogi.gov.in/assets/q1.png",
+            "https://storage.googleapis.com/igot/rts/q1.png", "https://PORTAL.UAT.KarmayogiBharat.NET/q1.png" })
+    void portalAndStorageDomainsAndTheirSubdomainsAreAllowed(String url) {
+        validator.validateCreate(request(List.of(withImages(url, url))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "https://evil.example/q1.png", "https://notkarmayogibharat.net/q1.png",
+            "https://karmayogibharat.net.evil.com/q1.png", "https://storage.googleapis.com.attacker.net/q1.png",
+            "https://googleapis.com/q1.png" })
+    void otherAndLookAlikeDomainsAre400(String url) {
+        String msg = error(request(List.of(withImages(url, null))));
+        assertTrue(msg.contains("questions[0].questionImageUrl"), msg);
+    }
+
     @Test
-    void configuredPrefixesRestrictImageUrls() {
-        QuestionGroupValidator v = new QuestionGroupValidator(
-                TestSettings.settings(60, List.of("https://bucket.example/rts/")));
-        v.validateCreate(request(List.of(withImages("https://bucket.example/rts/q1.png", null))));
-        String msg = error(request(List.of(withImages("https://evil.example/rts/q1.png", null))), v);
+    void noConfiguredDomainsRefusesEveryImage() {
+        QuestionGroupValidator v = new QuestionGroupValidator(TestSettings.settings(60, List.of()));
+        String msg = error(request(List.of(withImages("https://storage.googleapis.com/igot/q1.png", null))), v);
         assertTrue(msg.contains("questionImageUrl"), msg);
-        error(request(List.of(withImages("https://bucket.example/other/q1.png", null))), v);
+        // no image at all is still fine
+        v.validateCreate(request(List.of(single())));
+    }
+
+    @Test
+    void configuredDomainsAreTrimmedAndLowerCased() {
+        QuestionGroupValidator v = new QuestionGroupValidator(
+                TestSettings.settings(60, List.of("  .Example.ORG ", "")));
+        v.validateCreate(request(List.of(withImages("https://cdn.example.org/q1.png", null))));
+        error(request(List.of(withImages("https://storage.googleapis.com/q1.png", null))), v);
     }
 
     // ── batchId ──────────
@@ -289,5 +313,16 @@ class QuestionGroupValidatorTest {
                 .contains("batchId"));
         assertTrue(error(new Request("do_1147", "do_1148", "x".repeat(65), "T", null, List.of(single())))
                 .contains("batchId"));
+    }
+
+    // ── group key (#2 Read / #3 / #4) ──────────
+
+    @Test
+    void groupKeyNeedsThreeContentIds() {
+        validator.validateGroupKey("do_1", "do_2", "do_3");
+        RtsApiException e = assertThrows(RtsApiException.class, () -> validator.validateGroupKey("do_1", null, "x"));
+        assertTrue(e.getMessage().contains("sessionId") && e.getMessage().contains("groupId"), e.getMessage());
+        assertThrows(RtsApiException.class, () -> validator.validateGroupKey("../etc", "do_2", "do_3"));
+        assertThrows(RtsApiException.class, () -> validator.validateGroupKey("do_1", "do_2' OR 1=1", "do_3"));
     }
 }

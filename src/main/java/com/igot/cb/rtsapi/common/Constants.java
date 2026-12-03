@@ -13,6 +13,7 @@ public final class Constants {
     // ── Cassandra tables (keyspace from rtsapi.cassandra.keyspace) ──────────
     public static final String TABLE_RTS_QUESTION_GROUP = "rts_question_group";
     public static final String TABLE_RTS_QUESTION = "rts_question";
+    public static final String TABLE_RTS_SESSION_LINK = "rts_session_link";
 
     // ── Cassandra columns ──────────
     public static final String PROGRAM_ID = "program_id";
@@ -77,6 +78,8 @@ public final class Constants {
     public static final String KEY_IMAGE_URL = "imageUrl";
     public static final String KEY_CORRECT_OPTION_IDS = "correctOptionIds";
     public static final String KEY_MAX_CHARS = "maxChars";
+    public static final String KEY_SOURCE_GROUP_ID = "sourceGroupId";
+    public static final String KEY_LOCKED = "locked";
 
     // ── Status values ──────────
     public static final String STATUS_ACTIVE = "ACTIVE";
@@ -88,12 +91,16 @@ public final class Constants {
     // ── Caller-facing messages (params.errmsg) ──────────
     public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
+    public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
+    public static final String MSG_GROUP_DELETED = "This interaction has been deleted";
+    public static final String MSG_BODY_NOT_READ = "Stored question data could not be read, please contact support";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
-    public static final String MSG_BODY_NOT_WRITTEN = "Question body could not be written";
+    public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
     public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
+    public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";
@@ -167,8 +174,16 @@ public final class Constants {
     public static final String RESPONSE_CODE_SERVER_ERROR = "SERVER_ERROR";
 
     // ── HTTP ──────────
-    public static final String BASE_PATH_QUESTION_GROUP = "/rts/v1/question-group";
+    // paths as in the API contract (base path /rts/v1); path variables / query param use the KEY_* names
+    // (programId, groupId, sessionId), the same names as in the request and response JSON
+    public static final String API_BASE_PATH = "/rts/v1";
+    /** #1 Create: POST /rts/v1/question-group */
+    public static final String PATH_QUESTION_GROUP = API_BASE_PATH + "/question-group";
+    /** #2 Read (GET), #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{groupId} */
+    public static final String PATH_PROGRAM_QUESTION_GROUP = API_BASE_PATH + "/program/{" + KEY_PROGRAM_ID
+            + "}/question-group/{" + KEY_GROUP_ID + "}";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
+    public static final String API_ID_GROUP_READ = "api.rts.group.read";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";

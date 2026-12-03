@@ -15,12 +15,23 @@ public final class TestSettings {
         return settings(60);
     }
 
+    /** Image domains allowed in tests (bucket.example is the domain the tests use). */
+    public static final List<String> IMAGE_DOMAINS = List.of("bucket.example", "karmayogibharat.net",
+            "igotkarmayogi.gov.in", "storage.googleapis.com");
+
     public static RtsApiSettings settings(int writesPerMinute) {
-        return settings(writesPerMinute, List.of());
+        return settings(writesPerMinute, IMAGE_DOMAINS);
     }
 
-    /** imagePrefixes: rtsapi.images.allowed-url-prefixes (empty = any https URL). */
-    public static RtsApiSettings settings(int writesPerMinute, List<String> imagePrefixes) {
+    /** The default test settings with another rtsapi.timestamp-format. */
+    public static RtsApiSettings withTimestampFormat(String format) {
+        RtsApiSettings s = settings();
+        return new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.allowDemoIdentity(), s.cassandra(),
+                s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(), format);
+    }
+
+    /** imageDomains: rtsapi.images.allowed-domains (empty = no image URL allowed). */
+    public static RtsApiSettings settings(int writesPerMinute, List<String> imageDomains) {
         return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
                 new RtsApiSettings.Cassandra(List.of("localhost:9042"), "datacenter1", "sunbird_courses", "", "",
                         Duration.ofSeconds(2)),
@@ -31,6 +42,6 @@ public final class TestSettings {
                 new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of("TEXT", 100, "WORD_CLOUD", 20), 3,
                         65536, 10),
                 new RtsApiSettings.RateLimit(writesPerMinute),
-                new RtsApiSettings.Images(imagePrefixes, 2048));
+                new RtsApiSettings.Images(imageDomains, 2048), null);
     }
 }

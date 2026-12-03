@@ -42,6 +42,11 @@ public class RtsApiException extends RuntimeException {
         return new RtsApiException(HttpStatus.NOT_FOUND, ErrorCodes.NOT_FOUND, message);
     }
 
+    /** 500 with a message that is safe to show (log the detail where it happens). */
+    public static RtsApiException serverError(String message) {
+        return new RtsApiException(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCodes.SERVER_ERROR, message);
+    }
+
     public static RtsApiException tryAgain() {
         return new RtsApiException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCodes.TRY_AGAIN,
                 Constants.MSG_TRY_AGAIN);

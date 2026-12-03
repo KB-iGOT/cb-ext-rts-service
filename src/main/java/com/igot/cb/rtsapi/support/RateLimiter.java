@@ -13,8 +13,11 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Fixed-window limit of write calls per user per minute, in Redis (shared by all pods). If Redis can't be reached the
- * call is let through (logged): the limit protects against abuse, it is not an access control.
+ * Fixed-window limit of write calls per user, in Redis (shared by all pods). One key per user per window
+ * (rts:rl:write:{userId}:{window number}); its TTL (rtsapi.rate-limit.key-ttl, default 2 min) is set on every call, so a
+ * key never stays without expiry. Window, TTL and Redis timeout come from rtsapi.rate-limit.*. If
+ * Redis can't be reached the call is let through (logged): the limit protects against abuse, it is not an access
+ * control.
  */
 @Component
 public class RateLimiter {
@@ -23,20 +26,28 @@ public class RateLimiter {
 
     private final ReactiveStringRedisTemplate redis;
     private final int writesPerMinute;
+    private final long windowMillis;
+    private final Duration keyTtl;
+    private final Duration redisTimeout;
 
     public RateLimiter(ReactiveStringRedisTemplate redis, RtsApiSettings settings) {
         this.redis = redis;
-        this.writesPerMinute = settings.rateLimit().writesPerMinute();
+        RtsApiSettings.RateLimit cfg = settings.rateLimit();
+        this.writesPerMinute = cfg.writesPerMinute();
+        this.windowMillis = cfg.window().toMillis();
+        this.keyTtl = cfg.keyTtl();
+        this.redisTimeout = cfg.redisTimeout();
     }
 
     public Mono<Void> checkWrite(String userId) {
         if (writesPerMinute <= 0) {
             return Mono.empty();
         }
-        String key = Constants.RATE_LIMIT_KEY_PREFIX + userId + Constants.COLON + (System.currentTimeMillis() / 60_000);
+        String key = Constants.RATE_LIMIT_KEY_PREFIX + userId + Constants.COLON
+                + (System.currentTimeMillis() / windowMillis);
         return redis.opsForValue().increment(key)
-                .flatMap(n -> (n == 1 ? redis.expire(key, Duration.ofMinutes(2)) : Mono.just(true)).thenReturn(n))
-                .timeout(Duration.ofSeconds(1))
+                .flatMap(n -> redis.expire(key, keyTtl).thenReturn(n))
+                .timeout(redisTimeout)
                 .onErrorResume(e -> {
                     log.warn("Rate limit check skipped (Redis): {}", e.toString());
                     return Mono.just(0L);

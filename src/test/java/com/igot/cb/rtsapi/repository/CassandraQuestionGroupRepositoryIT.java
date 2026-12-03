@@ -2,6 +2,7 @@ package com.igot.cb.rtsapi.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -34,7 +35,7 @@ class CassandraQuestionGroupRepositoryIT {
                         System.getenv("RTS_IT_CASSANDRA_USERNAME"), System.getenv("RTS_IT_CASSANDRA_PASSWORD"),
                         Duration.ofSeconds(5)),
                 null, null, new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of(), 3, 65536, 10),
-                new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048));
+                new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048), null);
         CassandraSessionProvider sessions = new CassandraSessionProvider(s);
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(
                 new CassandraOperationImpl(sessions), s);
@@ -47,6 +48,18 @@ class CassandraQuestionGroupRepositoryIT {
                 new QuestionGroupRepository.QuestionRow(ids.questionId(), "WORD_CLOUD", null, "{\"text\":\"Q3\"}", 20));
         repo.create(new QuestionGroupRepository.GroupRow("do_rtsit", "do_rtsit_s", groupId, null, "IT group", null,
                 null, "ACTIVE", "it-user", now), qs).block(Duration.ofSeconds(20));
+
+        // read side (#2 Read), through the same repository
+        QuestionGroupRepository.StoredGroup stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+                .blockOptional(Duration.ofSeconds(20)).orElseThrow();
+        assertEquals("IT group", stored.title());
+        assertEquals(now, stored.createdOn());
+        List<QuestionGroupRepository.StoredQuestion> read = repo.findQuestions("do_rtsit", groupId).collectList()
+                .block(Duration.ofSeconds(20));
+        assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD"),
+                read.stream().map(QuestionGroupRepository.StoredQuestion::type).toList());
+        assertEquals(Boolean.FALSE, repo.isLaunched("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20)));
+        assertTrue(repo.findGroup("do_rtsit", "do_rtsit_s", "do_nothere").blockOptional(Duration.ofSeconds(20)).isEmpty());
 
         CqlSession session = sessions.session().block(Duration.ofSeconds(20));
         try {

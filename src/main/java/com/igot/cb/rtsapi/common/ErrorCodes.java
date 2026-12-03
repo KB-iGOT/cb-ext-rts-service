@@ -8,6 +8,7 @@ public final class ErrorCodes {
     public static final String FORBIDDEN = "RTS_FORBIDDEN";
     public static final String NOT_FOUND = "RTS_NOT_FOUND";
     public static final String RESOURCE_LIMIT_REACHED = "RTS_RESOURCE_LIMIT_REACHED";
+    public static final String GROUP_DELETED = "RTS_GROUP_DELETED";
     public static final String PAYLOAD_TOO_LARGE = "RTS_PAYLOAD_TOO_LARGE";
     public static final String UNSUPPORTED_MEDIA_TYPE = "RTS_UNSUPPORTED_MEDIA_TYPE";
     public static final String TOO_MANY_REQUESTS = "RTS_TOO_MANY_REQUESTS";

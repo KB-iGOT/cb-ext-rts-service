@@ -4,11 +4,14 @@ import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.cassandra.CassandraOperation.TableRecord;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -35,6 +38,55 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         }
         rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, groupRow(g)));
         return cassandra.insertRecords(rows);
+    }
+
+    @Override
+    public Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId) {
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.SESSION_ID, sessionId);
+        key.put(Constants.GROUP_ID, groupId);
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, key, null, 1)
+                .next()
+                .map(CassandraQuestionGroupRepository::toGroup);
+    }
+
+    @Override
+    public Flux<StoredQuestion> findQuestions(String programId, String groupId) {
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.GROUP_ID, groupId);
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION, key, QUESTION_FIELDS, null)
+                .map(CassandraQuestionGroupRepository::toQuestion);
+    }
+
+    @Override
+    public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
+        // one partition (program, session): every launched group of every batch of the session; small
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.SESSION_ID, sessionId);
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_SESSION_LINK, key,
+                        List.of(Constants.GROUP_ID), null)
+                .any(r -> groupId.equals(r.get(Constants.GROUP_ID)));
+    }
+
+    static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
+            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
+
+    static StoredGroup toGroup(Map<String, Object> r) {
+        return new StoredGroup((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
+                (String) r.get(Constants.GROUP_ID), (String) r.get(Constants.BATCH_ID), (String) r.get(Constants.TITLE),
+                (String) r.get(Constants.DESCRIPTION), (String) r.get(Constants.SOURCE_GROUP_ID),
+                (String) r.get(Constants.STATUS), (String) r.get(Constants.CREATED_BY),
+                (Instant) r.get(Constants.CREATED_ON), (String) r.get(Constants.UPDATED_BY),
+                (Instant) r.get(Constants.UPDATED_ON));
+    }
+
+    static StoredQuestion toQuestion(Map<String, Object> r) {
+        return new StoredQuestion((UUID) r.get(Constants.QUESTION_ID), (String) r.get(Constants.TYPE),
+                (String) r.get(Constants.MODE), (String) r.get(Constants.BODY), (Integer) r.get(Constants.MAX_CHARS),
+                (String) r.get(Constants.STATUS));
     }
 
     static Map<String, Object> groupRow(GroupRow g) {
