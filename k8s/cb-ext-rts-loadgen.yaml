@@ -1,0 +1,46 @@
+# Load generator (loadgen/ module) INSIDE the cluster, so the test measures the pod, not a VPN or laptop link.
+# Build: mvn -f loadgen/pom.xml package && docker build -t <registry>/cb-ext-rts-loadgen:poc loadgen/
+# One load generator pod opens ~60k sockets to one target (wide port range below). For more, add a second
+# Deployment (cb-ext-rts-loadgen-2) and pass both to scripts/capacity_ramp.py with --loadgen.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cb-ext-rts-loadgen
+  namespace: <namespace>
+  labels:
+    app: cb-ext-rts-loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cb-ext-rts-loadgen
+  template:
+    metadata:
+      labels:
+        app: cb-ext-rts-loadgen
+    spec:
+      securityContext:
+        sysctls:
+          # safe, namespaced sysctl: more client ports per target address (default 32768-60999 = ~28k)
+          - name: net.ipv4.ip_local_port_range
+            value: "1024 65000"
+      containers:
+        - name: cb-ext-rts-loadgen
+          image: <registry>/cb-ext-rts-loadgen:poc
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 7017
+          resources:
+            # the load generator must never be the bottleneck: more than the pod under test
+            requests:
+              cpu: "2"
+              memory: 4Gi
+            limits:
+              cpu: "4"
+              memory: 6Gi
+          readinessProbe:
+            httpGet:
+              path: /actuator/health
+              port: 7017
+            initialDelaySeconds: 10
+            periodSeconds: 10

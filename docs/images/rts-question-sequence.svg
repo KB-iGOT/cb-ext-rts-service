@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1111" viewBox="0 0 1240 1111">
+<title>One question, end to end</title>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<g style="font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif">
+<text x="40" y="38" font-size="20" fill="#1f2933" text-anchor="start" font-weight="bold" style="">One question, end to end</text>
+<text x="40" y="60" font-size="13" fill="#52606d" text-anchor="start" font-weight="normal" style="">Solid: requests from clients.  Dashed: replies and events from the server.  PC and participant are on different pods.</text>
+<line x1="170" y1="145" x2="170" y2="1051" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="65" y="93" width="210" height="52" rx="8" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.6"/>
+<text x="170.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Program Coordinator</text>
+<text x="170.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">socket on pod A</text>
+<rect x="65" y="1051" width="210" height="40" rx="8" fill="#e8f0fc" stroke="#1f5fbf" stroke-width="1.6"/>
+<text x="170.0" y="1076.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Program Coordinator</text>
+<line x1="620" y1="145" x2="620" y2="1051" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="515" y="93" width="210" height="52" rx="8" fill="#e3f4f1" stroke="#0f766e" stroke-width="1.6"/>
+<text x="620.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">RTS service</text>
+<text x="620.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">pods A + B, Redis Pub/Sub</text>
+<rect x="515" y="1051" width="210" height="40" rx="8" fill="#e3f4f1" stroke="#0f766e" stroke-width="1.6"/>
+<text x="620.0" y="1076.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">RTS service</text>
+<line x1="1070" y1="145" x2="1070" y2="1051" stroke="#cbd2d9" stroke-width="1.5" stroke-dasharray="4,4"/>
+<rect x="965" y="93" width="210" height="52" rx="8" fill="#fdeee6" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1070.0" y="115.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Participant</text>
+<text x="1070.0" y="133.0" font-size="12" fill="#52606d" text-anchor="middle" font-weight="normal" style="">socket on pod B</text>
+<rect x="965" y="1051" width="210" height="40" rx="8" fill="#fdeee6" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1070.0" y="1076.0" font-size="14" fill="#1f2933" text-anchor="middle" font-weight="bold" style="">Participant</text>
+<rect x="20" y="161" width="1200" height="24" rx="4" fill="#f5f7fa"/>
+<text x="32" y="178" font-size="13" fill="#1f2933" text-anchor="start" font-weight="bold" style="">Join</text>
+<polyline points="170,209 614,209" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="202" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">connect (pass)</text>
+<polyline points="620,243 176,243" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="236" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">SESSION_STATE {status: LIVE}</text>
+<polyline points="1070,277 626,277" fill="none" stroke="#c2410c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="845.0" y="270" font-size="12.5" fill="#c2410c" text-anchor="middle" font-weight="normal" style="">connect (pass)</text>
+<polyline points="620,311 1064,311" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="845.0" y="304" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">SESSION_STATE {status: LIVE}</text>
+<polyline points="620,345 176,345" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="338" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">PARTICIPANT_JOINED {name, connected: 1}</text>
+<rect x="20" y="371" width="1200" height="24" rx="4" fill="#f5f7fa"/>
+<text x="32" y="388" font-size="13" fill="#1f2933" text-anchor="start" font-weight="bold" style="">Question</text>
+<polyline points="170,419 614,419" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="412" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">PUSH_QUESTION {type: SINGLE, options, correct, timerSec: 30}</text>
+<polyline points="620,453 176,453" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="446" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">PUSH_QUESTION_RESULT {pushId: P-1, endsAt}</text>
+<polyline points="620,487 1064,487" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="845.0" y="480" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">QUESTION_PUSHED {pushId: P-1, options, endsAt}</text>
+<polyline points="620,521 176,521" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="514" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">PUSH_DELIVERY {delivered: 1}  (after ~2 s)</text>
+<polyline points="1070,555 626,555" fill="none" stroke="#c2410c" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="845.0" y="548" font-size="12.5" fill="#c2410c" text-anchor="middle" font-weight="normal" style="">SUBMIT_ANSWER {pushId: P-1, choice: [2]}</text>
+<polyline points="620,589 1064,589" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="845.0" y="582" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">SUBMIT_ANSWER_RESULT  RECORDED</text>
+<polyline points="620,623 176,623" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="616" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">LIVE_STATS {answered: 1} · LIVE_RESULTS {counts}</text>
+<polyline points="170,657 614,657" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="650" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">STOP_ANSWERS {pushId: P-1}</text>
+<polyline points="620,691 176,691" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="684" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">STOP_ANSWERS_RESULT {answered: 1}</text>
+<polyline points="620,725 1064,725" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="845.0" y="718" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">ANSWERS_STOPPED {reason: BY_COORDINATOR}</text>
+<rect x="20" y="751" width="1200" height="24" rx="4" fill="#f5f7fa"/>
+<text x="32" y="768" font-size="13" fill="#1f2933" text-anchor="start" font-weight="bold" style="">Results and end</text>
+<polyline points="170,799 614,799" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="792" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">SHOW_RESULTS {pushId: P-1}</text>
+<polyline points="620,833 176,833" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<polyline points="620,833 1064,833" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="826" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">RESULTS_SHOWN {total: 1, counts: [0,0,1,0]}  → everyone</text>
+<polyline points="170,873 614,873" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="866" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">REVEAL_ANSWER {pushId: P-1}</text>
+<polyline points="620,907 176,907" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<polyline points="620,907 1064,907" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="900" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">ANSWER_REVEALED {correct: [2]}  → everyone</text>
+<polyline points="170,947 614,947" fill="none" stroke="#1f5fbf" stroke-width="1.8" marker-end="url(#a)"/>
+<text x="395.0" y="940" font-size="12.5" fill="#1f5fbf" text-anchor="middle" font-weight="normal" style="">END_SESSION</text>
+<polyline points="620,981 176,981" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<polyline points="620,981 1064,981" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#a)"/>
+<text x="395.0" y="974" font-size="12.5" fill="#0f766e" text-anchor="middle" font-weight="normal" style="">SESSION_ENDED {reason: ENDED_BY_COORDINATOR}, then close 1000</text>
+<rect x="360.0" y="1006" width="520" height="24" rx="4" fill="#fffbea" stroke="#e6c35c"/>
+<text x="620" y="1023" font-size="12" fill="#7a5b00" text-anchor="middle" font-weight="normal" style="">each event: write Redis → publish → every pod sends it to its own sockets</text>
+</g>
+</svg>

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.util.List;
 import java.util.Map;
 import com.igot.cb.WsClient.Client;
 import org.junit.jupiter.api.Assumptions;
@@ -57,19 +58,20 @@ class SurveyFlowTest {
         Client third = connect(run + "S1", "third", "PARTICIPANT");
         assertEquals("PARTICIPANT_LIMIT_REACHED", third.next("ERROR").at("/error/code").asText());
 
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "SINGLE", "text", "Pick",
-                "options", new String[] {"A", "B", "C"}, "correct", new int[] {1})));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "SINGLE", "mode", "GRADED",
+                "text", "Pick", "options", opts("A", "B", "C"), "correctOptionIds", List.of("o2"))));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         JsonNode q = asha.next("QUESTION_PUSHED");
         assertEquals(pushId, q.at("/data/pushId").asText());
-        assertTrue(q.at("/data/correct").isMissingNode(), "learners must not see the correct answer");
+        assertTrue(q.at("/data/correctOptionIds").isMissingNode(), "learners must not see the correct answer");
+        assertEquals("o1", q.at("/data/options/0/id").asText());
         ravi.next("QUESTION_PUSHED");
 
-        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {1}));
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
         assertEquals("RECORDED", asha.next("SUBMIT_ANSWER_RESULT").path("status").asText());
-        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {0}));
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
         assertEquals("ALREADY_ANSWERED", asha.next("SUBMIT_ANSWER_RESULT").at("/error/code").asText());
-        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {7}));
+        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o7")));
         assertEquals("INVALID_ANSWER", ravi.next("SUBMIT_ANSWER_RESULT").at("/error/code").asText());
         asha.send("START_SESSION", Map.of());
         assertEquals("FORBIDDEN", asha.next("START_SESSION_RESULT").at("/error/code").asText());
@@ -80,14 +82,15 @@ class SurveyFlowTest {
         pc.send("STOP_ANSWERS", Map.of("pushId", pushId));
         assertEquals(1, pc.next("STOP_ANSWERS_RESULT").at("/data/answered").asInt());
         assertEquals("BY_COORDINATOR", ravi.next("ANSWERS_STOPPED").at("/data/reason").asText());
-        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {2}));
+        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o3")));
         assertEquals("ANSWERS_STOPPED", ravi.next("SUBMIT_ANSWER_RESULT").at("/error/code").asText());
 
         pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
         JsonNode results = asha.next("RESULTS_SHOWN");
-        assertEquals(1, results.at("/data/counts/1").asInt());
+        assertEquals(1, results.at("/data/counts/o2").asInt());
+        assertEquals(0, results.at("/data/counts/o1").asInt());
         pc.send("REVEAL_ANSWER", Map.of("pushId", pushId));
-        assertEquals(1, asha.next("ANSWER_REVEALED").at("/data/correct/0").asInt());
+        assertEquals("o2", asha.next("ANSWER_REVEALED").at("/data/correctOptionIds/0").asText());
 
         // a reconnecting learner sees the question and that they already answered
         asha.close();
@@ -110,6 +113,18 @@ class SurveyFlowTest {
     }
 
     @Test
+    void appHeartbeatIsAnsweredWithPongByLearnerAndPc() throws Exception {
+        Client l = connect(run + "S9", "hb-l", "PARTICIPANT");
+        l.next("SESSION_STATE");
+        l.send("PING", Map.of());
+        assertTrue(l.next("PONG").has("ts"));
+        Client pc = connect(run + "S9", "hb-pc", "COORDINATOR");
+        pc.next("SESSION_STATE");
+        pc.send("PING", Map.of());
+        pc.next("PONG");
+    }
+
+    @Test
     void pausedSurveyEndsWhenPcDoesNotReturn() throws Exception {
         Client l = connect(run + "S2", "l1", "PARTICIPANT");
         Client pc = connect(run + "S2", "pc", "COORDINATOR");
@@ -126,11 +141,11 @@ class SurveyFlowTest {
         Client pc = connect(run + "S3", "pc", "COORDINATOR");
         pc.send("START_SESSION", Map.of());
         asha.next("SESSION_STARTED");
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("type", "SINGLE", "text", "Pick",
-                "options", new String[] {"A", "B"}, "correct", new int[] {1})));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "SINGLE", "text", "Pick",
+                "options", opts("A", "B"), "correctOptionIds", List.of("o2"))));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         asha.next("QUESTION_PUSHED");
-        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {1}));
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
         asha.next("SUBMIT_ANSWER_RESULT");
 
         // asha drops; meanwhile the PC shows the results and reveals the answer
@@ -145,14 +160,14 @@ class SurveyFlowTest {
         assertEquals(pushId, cp.path("pushId").asText());
         assertTrue(cp.path("resultsShown").asBoolean());
         assertEquals(1, cp.at("/results/total").asInt());
-        assertEquals(1, cp.at("/results/counts/1").asInt());
+        assertEquals(1, cp.at("/results/counts/o2").asInt());
         assertTrue(cp.path("answerRevealed").asBoolean());
-        assertEquals(1, cp.at("/correct/0").asInt());
+        assertEquals("o2", cp.at("/correctOptionIds/0").asText());
 
         // a PC that reconnects gets the shown results too
         pc.close();
         JsonNode pcp = connect(run + "S3", "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
-        assertEquals(1, pcp.at("/results/counts/1").asInt());
+        assertEquals(1, pcp.at("/results/counts/o2").asInt());
     }
 
     @Test
@@ -162,7 +177,8 @@ class SurveyFlowTest {
         Client pc = connect(run + "S6", "pc", "COORDINATOR");
         pc.send("START_SESSION", Map.of());
         asha.next("SESSION_STARTED");
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("type", "TEXT", "text", "One thing to improve?")));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QT", "type", "TEXT",
+                "text", "One thing to improve?")));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         asha.next("QUESTION_PUSHED");
         asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "text", "More examples"));
@@ -199,13 +215,13 @@ class SurveyFlowTest {
         Client pc = connect(run + "S4", "pc", "COORDINATOR");
         pc.send("START_SESSION", Map.of());
         asha.next("SESSION_STARTED");
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("type", "SINGLE", "text", "Pick",
-                "options", new String[] {"A", "B"}, "correct", new int[] {1})));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "SINGLE", "text", "Pick",
+                "options", opts("A", "B"), "correctOptionIds", List.of("o2"))));
         pc.next("PUSH_QUESTION_RESULT");
         JsonNode cp = connect(run + "S4", "ravi", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
         assertFalse(cp.path("resultsShown").asBoolean());
         assertTrue(cp.path("results").isMissingNode(), "no results before the PC shows them");
-        assertTrue(cp.path("correct").isMissingNode(), "learners must not see the correct answer before reveal");
+        assertTrue(cp.path("correctOptionIds").isMissingNode(), "no correct answer before reveal");
     }
 
     @Test
@@ -242,8 +258,18 @@ class SurveyFlowTest {
 
     // ---------------------------------------------------------------- tiny client
 
+    /** Dev mode: the room's ids in the URL (the group id is the test's room name); roomKey is computed. */
     private Client connect(String code, String user, String role) {
-        return connectRaw("/ws?rtsCode=" + code + "&userId=" + user + "&role=" + role + "&name=" + user);
+        return connectRaw("/ws?programId=do_P1&batchId=B1&sessionId=S1&groupId=" + code + "&userId=" + user
+                + "&role=" + role + "&name=" + user);
+    }
+
+    static List<Map<String, String>> opts(String... texts) {
+        List<Map<String, String>> l = new java.util.ArrayList<>();
+        for (int i = 0; i < texts.length; i++) {
+            l.add(Map.of("id", "o" + (i + 1), "text", texts[i]));
+        }
+        return l;
     }
 
     private Client connectRaw(String path) {

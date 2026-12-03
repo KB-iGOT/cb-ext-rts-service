@@ -119,13 +119,14 @@ class RedisPodCrashTest {
     private String crashedPod(String code, String connId, String userId, boolean coordinator) throws Exception {
         String ghost = "crashed-" + UUID.randomUUID().toString().substring(0, 6);
         redis.opsForHash().put("rts:pod:{" + ghost + "}:conns", connId, mapper.writeValueAsString(
-                Map.of("code", code, "userId", userId, "name", userId, "coordinator", coordinator))).block();
+                Map.of("code", code, "userId", userId, "name", userId, "coordinator", coordinator,
+                        "stage", false))).block();
         redis.opsForZSet().add("rts:pods", ghost, System.currentTimeMillis() - 60_000).block();
         return ghost;
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?rtsCode=" + code + "&userId=" + user + "&role=" + role
+        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role
                 + "&name=" + user, mapper);
     }
 }

@@ -13,10 +13,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.data.domain.Range;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
@@ -27,31 +26,44 @@ import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * Survey state in Redis, shared by all pods (LLD §4). Keys carry the hash tag {code} so one survey stays on one
- * Redis Cluster slot:
+ * Live room state in Redis, shared by all pods (LLD §4). Keys carry the hash tag {rk} = roomKey so one room stays on
+ * one Redis Cluster slot:
  * <pre>
- * rts:{code}:room              hash  roomId status coordinatorId pausedAt pushCount pushId q open endsAt shown revealed
- * rts:{code}:conn              hash  learner userId -> open sockets (the 200 cap counts fields). LLD K5, which is
- *                                    a set there: a hash also tells one tab from two, so closing one of them (or
- *                                    a stale socket on a crashed pod) does not count the learner out
- * rts:{code}:names             hash  learner userId -> name, everyone who joined (the PC's list on reconnect)
- * rts:{code}:pcs               set   PC socket ids (pause only when the last PC socket is gone)
- * rts:{code}:{pushId}:ans      set   learners who answered
- * rts:{code}:{pushId}:cnt      hash  total, c0..cN
- * rts:{code}:{pushId}:words    zset  word -> count
- * rts:{code}:{pushId}:texts    list  free-text answers {userId, name, text}, oldest first
- * rts:{code}:{pushId}:dlv      hash  ok = sockets the question was written to (summed over pods)
- * rts:{code}:{pushId}:dlvf     set   learners it could not be written to
+ * rts:{rk}:room                 hash  status roomId coordinatorId pausedAt pushCount pushId qid q open endsAt shown
+ *                                     revealed programId batchId sessionId groupId
+ * rts:{rk}:conn                 hash  learner userId -> open sockets (the 200 cap counts fields; two tabs = one)
+ * rts:{rk}:names                hash  learner userId -> name, everyone who joined (lobby list, joinedCount)
+ * rts:{rk}:pcs                  set   PC (DECK) socket ids: pause only when the last one is gone; not Stage View
+ * rts:{rk}:qids                 set   questionIds pushed in the room
+ * rts:{rk}:q:{qid}:ans          set   learners who answered this question (one answer per question, any push)
+ * rts:{rk}:q:{qid}:resp         hash  userId -> {answer, isCorrect, answeredOn, name}: the question's Kafka event
+ * rts:{rk}:q:{qid}:state        str   OPEN | CLOSING | CLOSED: only one pod sends the close event
+ * rts:{rk}:q:{qid}:meta         hash  type mode pushSeq pushedOn
+ * rts:{rk}:{pushId}:cnt         hash  total, c:{optionId}
+ * rts:{rk}:{pushId}:words       zset  word -> count
+ * rts:{rk}:{pushId}:texts       list  open-ended answers {userId, name, text}, oldest first
+ * rts:{rk}:{pushId}:dlv / dlvf  hash / set  delivered (summed over pods) / learners it could not be written to
  * </pre>
- * Every check-then-change is one Lua script, so pods never overwrite each other.
+ * Every check-then-change is one Lua script, so pods never overwrite each other. The server runs no question timer:
+ * SUBMIT refuses answers later than endsAt + grace, and the PC's screen closes the question at 0.
  */
 @Component
 public class RedisSessionStore implements SessionStore {
 
+    private static final RedisScript<String> REMEMBER_IDS = RedisScript.of("""
+            if redis.call('HEXISTS', KEYS[1], 'programId') == 0 then
+              redis.call('HSET', KEYS[1], 'programId', ARGV[1], 'batchId', ARGV[2], 'sessionId', ARGV[3],
+                'groupId', ARGV[4])
+            end
+            if redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[5]) end
+            return '1'
+            """, String.class);
+
     private static final RedisScript<String> START = RedisScript.of("""
             local s = redis.call('HGET', KEYS[1], 'status')
             if s == 'LIVE' or s == 'PAUSED' then return '0' end
-            redis.call('HDEL', KEYS[1], 'pushId', 'q', 'open', 'endsAt', 'shown', 'revealed')
+            if s == 'ENDED' then return 'ENDED' end
+            redis.call('HDEL', KEYS[1], 'pushId', 'qid', 'q', 'open', 'endsAt', 'shown', 'revealed')
             redis.call('HSET', KEYS[1], 'roomId', ARGV[1], 'status', 'LIVE', 'coordinatorId', ARGV[2],
                 'pausedAt', '0', 'pushCount', '0')
             redis.call('PEXPIRE', KEYS[1], ARGV[3])
@@ -64,39 +76,58 @@ public class RedisSessionStore implements SessionStore {
             return '1'
             """, String.class);
 
+    /** From WAITING (the lobby), LIVE or PAUSED. */
     private static final RedisScript<String> END = RedisScript.of("""
-            local s = redis.call('HGET', KEYS[1], 'status')
-            if s ~= 'LIVE' and s ~= 'PAUSED' then return '0' end
+            if redis.call('HGET', KEYS[1], 'status') == 'ENDED' then return '0' end
             redis.call('HSET', KEYS[1], 'status', 'ENDED', 'open', '0')
             redis.call('PEXPIRE', KEYS[1], ARGV[1])
             return '1'
             """, String.class);
 
+    /** KEYS: room, qids, q:meta, q:state. Returns pushId|closedPushId|closedQuestionId|pushSeq. */
     private static final RedisScript<String> PUSH = RedisScript.of("""
             if redis.call('HGET', KEYS[1], 'status') ~= 'LIVE' then return 'NOT_LIVE' end
             local prev = redis.call('HGET', KEYS[1], 'pushId')
             local prevOpen = redis.call('HGET', KEYS[1], 'open')
+            local prevQ = redis.call('HGET', KEYS[1], 'qid')
             local n = redis.call('HINCRBY', KEYS[1], 'pushCount', 1)
             local pid = 'P-' .. n
-            redis.call('HSET', KEYS[1], 'pushId', pid, 'q', ARGV[1], 'open', '1', 'endsAt', ARGV[2],
+            redis.call('HSET', KEYS[1], 'pushId', pid, 'qid', ARGV[3], 'q', ARGV[1], 'open', '1', 'endsAt', ARGV[2],
                 'shown', '0', 'revealed', '0')
-            local closed = ''
-            if prev and prevOpen == '1' then closed = prev end
-            return pid .. '|' .. closed .. '|' .. redis.call('HGET', KEYS[1], 'roomId')
+            redis.call('SADD', KEYS[2], ARGV[3])
+            redis.call('PEXPIRE', KEYS[2], ARGV[5])
+            local seq = redis.call('HINCRBY', KEYS[3], 'pushSeq', 1)
+            redis.call('HSET', KEYS[3], 'type', ARGV[6], 'mode', ARGV[7], 'pushedOn', ARGV[4])
+            redis.call('PEXPIRE', KEYS[3], ARGV[5])
+            redis.call('SET', KEYS[4], 'OPEN', 'PX', ARGV[5])
+            local closed, closedQ = '', ''
+            if prev and prevOpen == '1' then
+              closed = prev
+              if prevQ and prevQ ~= ARGV[3] then closedQ = prevQ end
+            end
+            return pid .. '|' .. closed .. '|' .. closedQ .. '|' .. seq
             """, String.class);
 
-    private static final RedisScript<String> SET_OPEN = RedisScript.of("""
-            if redis.call('HGET', KEYS[1], 'pushId') ~= ARGV[1] then return '0' end
-            if redis.call('HGET', KEYS[1], 'status') == 'ENDED' then return '0' end
-            redis.call('HSET', KEYS[1], 'open', ARGV[2], 'endsAt', ARGV[3])
+    /** KEYS: room, q:state. ARGV: pushId ('' = any), questionId. */
+    private static final RedisScript<String> CLOSE = RedisScript.of("""
+            if ARGV[1] ~= '' and redis.call('HGET', KEYS[1], 'pushId') ~= ARGV[1] then return 'NOT_CURRENT' end
+            if redis.call('GET', KEYS[2]) ~= 'OPEN' then return '0' end
+            redis.call('SET', KEYS[2], 'CLOSING', 'KEEPTTL')
+            if redis.call('HGET', KEYS[1], 'qid') == ARGV[2] then redis.call('HSET', KEYS[1], 'open', '0') end
             return '1'
             """, String.class);
 
-    private static final RedisScript<String> EXPIRE = RedisScript.of("""
+    private static final RedisScript<String> MARK_CLOSED = RedisScript.of("""
+            if redis.call('GET', KEYS[1]) == 'CLOSING' then redis.call('SET', KEYS[1], 'CLOSED', 'KEEPTTL') end
+            return '1'
+            """, String.class);
+
+    /** KEYS: room, q:state. */
+    private static final RedisScript<String> REOPEN = RedisScript.of("""
             if redis.call('HGET', KEYS[1], 'pushId') ~= ARGV[1] then return '0' end
-            if redis.call('HGET', KEYS[1], 'open') ~= '1' then return '0' end
-            if redis.call('HGET', KEYS[1], 'endsAt') ~= ARGV[2] then return '0' end
-            redis.call('HSET', KEYS[1], 'open', '0')
+            if redis.call('HGET', KEYS[1], 'status') == 'ENDED' then return '0' end
+            redis.call('HSET', KEYS[1], 'open', '1', 'endsAt', ARGV[2])
+            redis.call('SET', KEYS[2], 'OPEN', 'PX', ARGV[3])
             return '1'
             """, String.class);
 
@@ -106,6 +137,10 @@ public class RedisSessionStore implements SessionStore {
             return '1'
             """, String.class);
 
+    /**
+     * KEYS: room, q:ans, q:resp, cnt, words, texts. ARGV: pushId, userId, now, graceMs, response, option ids
+     * (0x1F separated), words (0x1F separated), text JSON, ttl.
+     */
     private static final RedisScript<String> SUBMIT = RedisScript.of("""
             local cur = redis.call('HGET', KEYS[1], 'pushId')
             if not cur then return 'NO_ACTIVE_QUESTION' end
@@ -113,22 +148,22 @@ public class RedisSessionStore implements SessionStore {
             if redis.call('HGET', KEYS[1], 'open') ~= '1' then return 'ANSWERS_STOPPED' end
             if redis.call('HGET', KEYS[1], 'status') ~= 'LIVE' then return 'ANSWERS_STOPPED' end
             local e = redis.call('HGET', KEYS[1], 'endsAt')
-            if e and e ~= '' and tonumber(ARGV[3]) > tonumber(e) then return 'ANSWERS_STOPPED' end
+            if e and e ~= '' and tonumber(ARGV[3]) > tonumber(e) + tonumber(ARGV[4]) then return 'ANSWERS_STOPPED' end
             if redis.call('SADD', KEYS[2], ARGV[2]) == 0 then return 'ALREADY_ANSWERED' end
-            redis.call('HINCRBY', KEYS[3], 'total', 1)
-            if ARGV[4] ~= '' then
-              for c in string.gmatch(ARGV[4], '[^,]+') do redis.call('HINCRBY', KEYS[3], 'c' .. c, 1) end
-            end
-            if ARGV[5] ~= '' then
-              for w in string.gmatch(ARGV[5], '[^\\31]+') do redis.call('ZINCRBY', KEYS[4], 1, w) end
-              redis.call('PEXPIRE', KEYS[4], ARGV[6])
-            end
+            redis.call('HSET', KEYS[3], ARGV[2], ARGV[5])
+            redis.call('HINCRBY', KEYS[4], 'total', 1)
+            for c in string.gmatch(ARGV[6], '[^\\31]+') do redis.call('HINCRBY', KEYS[4], 'c:' .. c, 1) end
             if ARGV[7] ~= '' then
-              redis.call('RPUSH', KEYS[5], ARGV[7])
-              redis.call('PEXPIRE', KEYS[5], ARGV[6])
+              for w in string.gmatch(ARGV[7], '[^\\31]+') do redis.call('ZINCRBY', KEYS[5], 1, w) end
+              redis.call('PEXPIRE', KEYS[5], ARGV[9])
             end
-            redis.call('PEXPIRE', KEYS[2], ARGV[6])
-            redis.call('PEXPIRE', KEYS[3], ARGV[6])
+            if ARGV[8] ~= '' then
+              redis.call('RPUSH', KEYS[6], ARGV[8])
+              redis.call('PEXPIRE', KEYS[6], ARGV[9])
+            end
+            redis.call('PEXPIRE', KEYS[2], ARGV[9])
+            redis.call('PEXPIRE', KEYS[3], ARGV[9])
+            redis.call('PEXPIRE', KEYS[4], ARGV[9])
             return 'RECORDED'
             """, String.class);
 
@@ -156,7 +191,7 @@ public class RedisSessionStore implements SessionStore {
             return redis.call('HLEN', KEYS[1]) .. ',' .. still
             """, String.class);
 
-    private static final String WORD_SEPARATOR = "\u001f";
+    static final String SEPARATOR = "\u001f";
 
     private final ReactiveStringRedisTemplate redis;
     private final ObjectMapper mapper;
@@ -175,7 +210,7 @@ public class RedisSessionStore implements SessionStore {
         this.ttlAfterEnd = settings.room().ttlAfterEnd();
     }
 
-    private static String room(String code) {
+    static String room(String code) {
         return "rts:{" + code + "}:room";
     }
 
@@ -189,6 +224,14 @@ public class RedisSessionStore implements SessionStore {
 
     private static String pcs(String code) {
         return "rts:{" + code + "}:pcs";
+    }
+
+    private static String qids(String code) {
+        return "rts:{" + code + "}:qids";
+    }
+
+    static String qKey(String code, String questionId, String suffix) {
+        return "rts:{" + code + "}:q:" + questionId + ":" + suffix;
     }
 
     private static String pushKey(String code, String pushId, String suffix) {
@@ -217,17 +260,19 @@ public class RedisSessionStore implements SessionStore {
     }
 
     private SessionView toView(String code, Map<String, String> h) {
+        RoomKeys.Ids ids = h.get("programId") == null ? null
+                : new RoomKeys.Ids(h.get("programId"), h.get("batchId"), h.get("sessionId"), h.get("groupId"));
         if (h.get("status") == null) {
-            return SessionView.waiting(code);
+            return SessionView.waiting(code, ids);
         }
         PushView push = null;
         if (h.get("pushId") != null && h.get("q") != null) {
             push = new PushView(h.get("pushId"), readQuestion(h.get("q")), "1".equals(h.get("open")),
                     parseLong(h.get("endsAt")), "1".equals(h.get("shown")), "1".equals(h.get("revealed")));
         }
-        return new SessionView(code, h.get("roomId"), Status.valueOf(h.get("status")), h.get("coordinatorId"),
-                Long.parseLong(h.getOrDefault("pausedAt", "0")), Integer.parseInt(h.getOrDefault("pushCount", "0")),
-                push);
+        return new SessionView(code, h.getOrDefault("roomId", code), Status.valueOf(h.get("status")),
+                h.get("coordinatorId"), Long.parseLong(h.getOrDefault("pausedAt", "0")),
+                Integer.parseInt(h.getOrDefault("pushCount", "0")), push, ids);
     }
 
     private static Long parseLong(String s) {
@@ -250,13 +295,22 @@ public class RedisSessionStore implements SessionStore {
         }
     }
 
+    @Override
+    public Mono<Void> rememberIds(String code, RoomKeys.Ids ids) {
+        if (ids == null || !ids.complete()) {
+            return Mono.empty();
+        }
+        return run(REMEMBER_IDS, List.of(room(code)), ids.programId(), ids.batchId(), ids.sessionId(),
+                ids.groupId(), ttl.toMillis()).then();
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     @Override
     public Mono<StartResult> start(String code, String coordinatorId) {
-        String roomId = "R-" + UUID.randomUUID().toString().substring(0, 8);
-        return run(START, List.of(room(code)), roomId, coordinatorId, ttl.toMillis())
-                .flatMap(created -> view(code).map(v -> new StartResult(v, "1".equals(created))));
+        return run(START, List.of(room(code)), code, coordinatorId, ttl.toMillis()).flatMap(r -> "ENDED".equals(r)
+                ? Mono.error(new RtsError("NOT_LIVE", "This live session has ended; use Run again for a new run"))
+                : view(code).map(v -> new StartResult(v, "1".equals(r))));
     }
 
     @Override
@@ -277,42 +331,53 @@ public class RedisSessionStore implements SessionStore {
     }
 
     /**
-     * LLD §4.4 "clean-up after END": every key of the survey goes 1 h after the end (rts.room.ttl-after-end), not
-     * 12 h after its last write. The room key itself is set by the END script.
+     * Every live key of the room goes 1 h after the end (rts.room.ttl-after-end), not 12 h after its last write. The
+     * room key itself is set by the END script. Kept for the full rts.room.ttl: each question's responses, meta and
+     * state, which the outbox still needs if Kafka was down when the room ended.
      */
     private Mono<Void> expireAfterEnd(String code, int pushCount) {
-        List<String> keys = new ArrayList<>(List.of(conn(code), names(code), pcs(code), "rts:{" + code + "}:roster"));
+        List<String> keys = new ArrayList<>(List.of(conn(code), names(code), pcs(code)));
         for (int i = 1; i <= pushCount; i++) {
-            for (String suffix : List.of("ans", "cnt", "words", "texts", "dlv", "dlvf")) {
+            for (String suffix : List.of("cnt", "words", "texts", "dlv", "dlvf")) {
                 keys.add(pushKey(code, "P-" + i, suffix));
             }
         }
-        return off(Flux.fromIterable(keys).flatMap(k -> redis.expire(k, ttlAfterEnd)).then());
+        Flux<String> answered = redis.opsForSet().members(qids(code)).map(qid -> qKey(code, qid, "ans"));
+        return off(Flux.concat(Flux.fromIterable(keys), answered).flatMap(k -> redis.expire(k, ttlAfterEnd)).then());
     }
 
     // ---------------------------------------------------------------- questions
 
     @Override
-    public Mono<PushResult> push(String code, Question question, Long endsAt) {
-        return run(PUSH, List.of(room(code)), writeQuestion(question), endsAt).flatMap(r -> {
-            if ("NOT_LIVE".equals(r)) {
-                return Mono.error(new RtsError("NOT_LIVE", "Survey is not live"));
-            }
-            String[] p = r.split("\\|", -1);
-            return Mono.just(new PushResult(p[2], new PushView(p[0], question, true, endsAt, false, false),
-                    p[1].isEmpty() ? null : p[1]));
-        });
+    public Mono<PushResult> push(String code, Question q, Long endsAt, long now) {
+        String qid = q.questionId();
+        return run(PUSH, List.of(room(code), qids(code), qKey(code, qid, "meta"), qKey(code, qid, "state")),
+                writeQuestion(q), endsAt, qid, now, ttl.toMillis(), q.type(), q.mode()).flatMap(r -> {
+                    if ("NOT_LIVE".equals(r)) {
+                        return Mono.error(new RtsError("NOT_LIVE", "Session is not live"));
+                    }
+                    String[] p = r.split("\\|", -1);
+                    return Mono.just(new PushResult(code, new PushView(p[0], q, true, endsAt, false, false),
+                            p[1].isEmpty() ? null : p[1], p[2].isEmpty() ? null : p[2], Integer.parseInt(p[3])));
+                });
     }
 
     @Override
-    public Mono<PushView> setOpen(String code, String pushId, boolean open, Long endsAt) {
-        return run(SET_OPEN, List.of(room(code)), pushId, open ? "1" : "0", endsAt)
+    public Mono<Boolean> close(String code, String pushId, String questionId) {
+        return run(CLOSE, List.of(room(code), qKey(code, questionId, "state")), pushId, questionId).flatMap(r ->
+                "NOT_CURRENT".equals(r) ? Mono.error(new RtsError("NOT_CURRENT_QUESTION",
+                        "pushId is not the current question")) : Mono.just("1".equals(r)));
+    }
+
+    @Override
+    public Mono<Void> markClosed(String code, String questionId) {
+        return run(MARK_CLOSED, List.of(qKey(code, questionId, "state"))).then();
+    }
+
+    @Override
+    public Mono<PushView> reopen(String code, String pushId, String questionId, Long endsAt) {
+        return run(REOPEN, List.of(room(code), qKey(code, questionId, "state")), pushId, endsAt, ttl.toMillis())
                 .filter("1"::equals).flatMap(ok -> view(code)).mapNotNull(SessionView::current);
-    }
-
-    @Override
-    public Mono<Boolean> expire(String code, String pushId, long endsAt) {
-        return run(EXPIRE, List.of(room(code)), pushId, endsAt).map("1"::equals);
     }
 
     @Override
@@ -322,19 +387,19 @@ public class RedisSessionStore implements SessionStore {
     }
 
     @Override
-    public Mono<String> submit(String code, String pushId, String userId, String name, List<Integer> choice,
-            List<String> words, String text, long now) {
-        String choices = choice == null ? "" : choice.stream().map(String::valueOf).collect(Collectors.joining(","));
-        String w = words == null ? "" : String.join(WORD_SEPARATOR, words);
+    public Mono<String> submit(String code, String pushId, String questionId, String userId, String name,
+            List<String> choice, List<String> words, String text, String response, long now, long graceMs) {
+        String choices = choice == null ? "" : String.join(SEPARATOR, choice);
+        String w = words == null ? "" : String.join(SEPARATOR, words);
         String t;
         try {
             t = text == null ? "" : mapper.writeValueAsString(new TextAnswer(userId, name, text));
         } catch (Exception e) {
             return Mono.error(e);
         }
-        return run(SUBMIT, List.of(room(code), pushKey(code, pushId, "ans"), pushKey(code, pushId, "cnt"),
-                pushKey(code, pushId, "words"), pushKey(code, pushId, "texts")), pushId, userId, now, choices, w,
-                ttl.toMillis(), t);
+        return run(SUBMIT, List.of(room(code), qKey(code, questionId, "ans"), qKey(code, questionId, "resp"),
+                pushKey(code, pushId, "cnt"), pushKey(code, pushId, "words"), pushKey(code, pushId, "texts")),
+                pushId, userId, now, graceMs, response, choices, w, t, ttl.toMillis());
     }
 
     @Override
@@ -349,8 +414,8 @@ public class RedisSessionStore implements SessionStore {
     }
 
     @Override
-    public Mono<Boolean> hasAnswered(String code, String pushId, String userId) {
-        return off(redis.opsForSet().isMember(pushKey(code, pushId, "ans"), userId));
+    public Mono<Boolean> hasAnswered(String code, String questionId, String userId) {
+        return off(redis.opsForSet().isMember(qKey(code, questionId, "ans"), userId));
     }
 
     @Override
@@ -367,9 +432,9 @@ public class RedisSessionStore implements SessionStore {
                 .collectMap(Map.Entry::getKey, Map.Entry::getValue));
         if (q.choice()) {
             return counts.map(h -> {
-                long[] c = new long[q.optionCount()];
-                for (int i = 0; i < c.length; i++) {
-                    c[i] = Long.parseLong(h.getOrDefault("c" + i, "0"));
+                Map<String, Long> c = new LinkedHashMap<>();
+                for (String id : q.optionIds()) {
+                    c.put(id, Long.parseLong(h.getOrDefault("c:" + id, "0")));
                 }
                 return Results.choice(pushId, Long.parseLong(h.getOrDefault("total", "0")), c);
             });
@@ -382,6 +447,18 @@ public class RedisSessionStore implements SessionStore {
                     .map(t -> Results.words(pushId, Long.parseLong(t.getT1().getOrDefault("total", "0")), t.getT2()));
         }
         return counts.map(h -> Results.text(pushId, Long.parseLong(h.getOrDefault("total", "0"))));
+    }
+
+    @Override
+    public Mono<Map<String, String>> responses(String code, String questionId) {
+        return off(redis.<String, String>opsForHash().entries(qKey(code, questionId, "resp"))
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    @Override
+    public Mono<Map<String, String>> questionMeta(String code, String questionId) {
+        return off(redis.<String, String>opsForHash().entries(qKey(code, questionId, "meta"))
+                .collectMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     // ---------------------------------------------------------------- who is connected
@@ -400,6 +477,11 @@ public class RedisSessionStore implements SessionStore {
                 .map(e -> new Participant(e.getKey(), e.getValue(), t.getT2().contains(e.getKey())))
                 .sorted(Comparator.comparing(Participant::name, String.CASE_INSENSITIVE_ORDER))
                 .toList());
+    }
+
+    @Override
+    public Mono<Long> joinedCount(String code) {
+        return off(redis.opsForHash().size(names(code)));
     }
 
     @Override

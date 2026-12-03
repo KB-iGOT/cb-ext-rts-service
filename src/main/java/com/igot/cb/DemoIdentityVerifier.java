@@ -11,7 +11,7 @@ import reactor.core.publisher.Mono;
 /**
  * Laptop demo only (rts.auth.identity=demo): an unsigned token (alg "none") with the same claims a real iGOT token
  * has (sub, name, roles at rts.auth.jwt.role-claim). Read exactly like a real one, but not checked: anyone can be
- * anyone. The roster still decides who may be PC of a survey.
+ * anyone.
  */
 @Component
 @ConditionalOnProperty(name = "rts.auth.identity", havingValue = "demo")

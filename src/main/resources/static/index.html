@@ -102,7 +102,7 @@
       <div class="qtext" id="qText"></div>
       <div class="opts" id="qOpts"></div>
       <div id="qFree" class="hidden">
-        <textarea id="qFreeInput" maxlength="500"></textarea>
+        <textarea id="qFreeInput" maxlength="180"></textarea>
         <div class="row" style="margin-top:8px"><button id="qFreeSend">Submit</button></div>
       </div>
       <div class="row hidden" id="multiSendRow" style="margin-top:8px"><button id="multiSend">Submit</button></div>
@@ -116,6 +116,8 @@
 
   <!-- Coordinator -->
   <section class="card hidden" id="pcCard">
+    <div class="row hidden" id="startRow" style="margin-bottom:12px"><button id="startBtn">Start</button>
+      <span class="muted">Lobby: learners are joining. Press Start when ready.</span></div>
     <h2>Live</h2>
     <div class="stats">
       <div class="stat"><b id="sConnected">0</b>connected</div>
@@ -134,7 +136,7 @@
       <option value="SINGLE">Single choice</option>
       <option value="MULTI">Multiple choice</option>
       <option value="WORD_CLOUD">Word cloud (1-3 words)</option>
-      <option value="TEXT">Free text</option>
+      <option value="TEXT">Open-ended (up to 180 characters)</option>
     </select>
     <label for="qTextIn">Question</label>
     <input id="qTextIn" value="How was today's session?">
@@ -184,7 +186,11 @@ Not useful</textarea>
 (() => {
   const $ = id => document.getElementById(id);
   let ws, me = {}, seq = 0, push = null, pendingPush = null, myChoice = new Set(), answered = false, closedByUs = false;
-  // auth: mode "pass" (POST rts/v1/join, then /ws?pass=) or "dev" (identity in the URL); identity "demo" or "jwt"
+  // server time minus this browser's time (from every frame's ts), for the countdown
+  let clockOffset = 0, countdown = null;
+  // the demo puts every survey in one demo program / batch / session; the "survey code" is the question group id
+  const DEMO = { programId: 'demo-program', batchId: 'demo-batch', sessionId: 'demo-session' };
+  // auth: mode "pass" (#14 validate, then /ws?pass=) or "dev" (identity in the URL); identity "demo" or "jwt"
   let auth = { mode: 'pass', identity: 'demo' }, retries = 0, retryTimer = null, opened = false;
 
   // ---------------------------------------------------------------- helpers
@@ -221,16 +227,25 @@ Not useful</textarea>
     return b64({ alg: 'none', typ: 'JWT' }) + '.' + b64(claims) + '.';
   }
 
-  /** A single-use join pass (LLD §3.1). Only the code is sent: who you are, your name and role come from the token. */
+  /**
+   * A one-time pass from #14 validate (Tech Design 4.4): the PC launches (LAUNCH sets the session LIVE once, then the
+   * lobby opens), learners join (JOIN; "hasn't started yet" until the PC launched). Who you are, your name and role
+   * come from the token.
+   */
   async function newPass() {
     const token = realToken() ? $('token').value.trim() : demoToken();
-    const r = await fetch(base + 'rts/v1/join', { method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
-      body: JSON.stringify({ rtsCode: me.code }) });
+    const url = `${base}rtsapi/v1/program/${DEMO.programId}/batch/${DEMO.batchId}/session/${DEMO.sessionId}/groups/${encodeURIComponent(me.code)}/validate`;
+    const r = await fetch(url, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-authenticated-user-token': token },
+      body: JSON.stringify({ request: { action: me.role === 'COORDINATOR' ? 'LAUNCH' : 'JOIN' } }) });
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error((body.error && body.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
-    Object.assign(me, { userId: body.userId, name: body.name, role: body.role });   // as the server read the token
-    return body;
+    if (!r.ok) {
+      const p = body.params || {};
+      const e = new Error(p.errmsg || p.err || ('HTTP ' + r.status)); e.status = r.status; e.code = p.err; throw e;
+    }
+    const res = body.result || {};
+    Object.assign(me, { name: res.userName || me.name, role: res.role });   // as the server read the token
+    return res;
   }
   function send(event, data = {}) {
     if (!ws || ws.readyState !== 1) { toast('Not connected'); return; }
@@ -279,14 +294,19 @@ Not useful</textarea>
     setStatus(retries ? `Reconnecting… (attempt ${retries})` : 'Connecting…');
     let params;
     if (auth.mode === 'dev') {
-      params = { rtsCode: me.code, userId: me.userId, role: me.role, name: me.name };
+      params = { ...DEMO, groupId: me.code, userId: me.userId, role: me.role, name: me.name };
     } else {
       try {
         const p = await newPass();
         params = { pass: p.pass };
         $('who').textContent = `${me.name} · ${me.role === 'COORDINATOR' ? 'PC' : 'learner'} · ${me.code}`;
       } catch (e) {
-        if (e.status === 401 || e.status === 403 || e.status === 404) {   // a retry will not fix these
+        if (e.code === 'RTS_SESSION_NOT_LIVE') {   // the PC hasn't launched yet: try again in a moment
+          setStatus('Waiting for the coordinator', 'This live interaction hasn\'t started yet.');
+          retryTimer = setTimeout(connect, 5000);
+          return;
+        }
+        if (e.status === 401 || e.status === 403 || e.status === 404 || e.status === 409) {   // a retry will not fix these
           // keep the reason on screen, with the join form to try another code / role
           setStatus('Cannot join', e.message); show('joinCard'); show('logCard', false); toast('Cannot join: ' + e.message);
           $('who').textContent = 'not joined';
@@ -296,9 +316,22 @@ Not useful</textarea>
       }
     }
     ws = new WebSocket(wsUrl(params));
-    ws.onopen = () => { opened = true; };
-    ws.onmessage = e => { const f = JSON.parse(e.data); log('←', f); handle(f); };
+    const sock = ws;
+    // App-level heartbeat: a small PING every 20 s (answered with PONG), so no proxy or load balancer on the way
+    // closes the socket as idle while the learner waits for the next question.
+    let beat = null;
+    ws.onopen = () => {
+      opened = true;
+      beat = setInterval(() => { if (sock.readyState === 1) sock.send(JSON.stringify({ event: 'PING', data: {} })); }, 20000);
+    };
+    ws.onmessage = e => {
+      const f = JSON.parse(e.data);
+      if (f.ts) clockOffset = f.ts - Date.now();
+      if (f.event === 'PONG') return;
+      log('←', f); handle(f);
+    };
     ws.onclose = e => {
+      clearInterval(beat);
       if (closedByUs) return;
       disableAnswers(true);
       // 1000: closed on purpose; 4429: survey full. Anything else: retry with a new pass (network, pod gone, or
@@ -344,7 +377,7 @@ Not useful</textarea>
           renderQuestion(cp);
           if (d.myAnswer && d.myAnswer.status === 'RECORDED') { answered = true; answerMsg('Response recorded ✓', 'ok'); disableAnswers(true); }
           if (cp.results) { show('learnerResults'); bars('learnerBars', cp.results); }
-          if (cp.answerRevealed) markCorrect(cp.correct);
+          if (cp.answerRevealed) markCorrect(cp.correctOptionIds);
         }
         break;
       case 'SESSION_STARTED': statusFrom('LIVE'); break;
@@ -378,7 +411,7 @@ Not useful</textarea>
         else { bars('pcBars', d); if (push) { push.resultsShown = true; pcRefresh(); } }
         break;
       case 'ANSWER_REVEALED':
-        if (me.role !== 'COORDINATOR') markCorrect(d.correct);
+        if (me.role !== 'COORDINATOR') markCorrect(d.correctOptionIds);
         else { toast('Correct answer revealed to everyone'); if (push) { push.answerRevealed = true; pcRefresh(); } }
         break;
       case 'STOP_ANSWERS_RESULT': if (f.status === 'OK') toast(`Answers stopped (${d.answered} answered)`); break;
@@ -399,18 +432,42 @@ Not useful</textarea>
       case 'PUSH_DELIVERY':
         $('delivery').textContent = `Question ${d.pushId} reached ${d.delivered} learner(s)` + (d.failed && d.failed.length ? `, failed for ${d.failed.map(x => x.userId).join(', ')}` : '');
         break;
-      case 'END_SESSION_RESULT': case 'REVEAL_ANSWER_RESULT': case 'START_SESSION_RESULT': break;
+      case 'START_SESSION_RESULT': if (f.status === 'OK') statusFrom('LIVE'); break;
+      case 'END_SESSION_RESULT': case 'REVEAL_ANSWER_RESULT': break;
     }
   }
 
   function statusFrom(s) {
     const pc = me.role === 'COORDINATOR';
     ({
-      WAITING: () => setStatus(pc ? 'Starting…' : 'Waiting for the coordinator', pc ? '' : 'Stay on this page. The survey starts when the coordinator joins.'),
+      WAITING: () => setStatus(pc ? 'Lobby' : 'Waiting for the coordinator', pc ? 'Learners are joining. Press Start when ready.' : 'Stay on this page. The survey starts when the coordinator presses Start.'),
       LIVE: () => setStatus('Survey is live', pc ? 'Push a question below.' : 'Questions appear here when the coordinator pushes them.'),
       PAUSED: () => setStatus('Coordinator reconnecting…', 'Please wait.'),
       ENDED: () => showEnded('')
     }[s] || (() => setStatus(s)))();
+    if (pc) { show('startRow', s === 'WAITING'); show('composeCard', s !== 'WAITING'); show('controlCard', s !== 'WAITING'); }
+  }
+  $('startBtn').onclick = () => send('START_SESSION');
+
+  /**
+   * The question countdown runs here, not on the server (from endsAt, corrected by the server time ts). At 0 the
+   * PC's screen sends STOP_ANSWERS {reason: TIMER} (the first STOP from any PC screen closes the question); a
+   * learner's form is disabled. The server only refuses answers later than endsAt + 2 s.
+   */
+  function startCountdown(q) {
+    clearInterval(countdown);
+    if (!q.endsAt) return;
+    const tick = () => {
+      const left = Math.ceil((q.endsAt - (Date.now() + clockOffset)) / 1000);
+      $('qMeta').textContent = `Question ${q.pushId}` + (left > 0 ? ` · ${left} s left` : ' · time is up');
+      if (me.role === 'COORDINATOR') $('pcQText').textContent = `${q.pushId}: ${q.text}` + (left > 0 ? `  (${left} s)` : '');
+      if (left > 0) return;
+      clearInterval(countdown);
+      if (!push || push.pushId !== q.pushId) return;
+      if (me.role === 'COORDINATOR') { if (push.answersOpen) send('STOP_ANSWERS', { pushId: q.pushId, reason: 'TIMER' }); }
+      else if (!answered) { answerMsg('Time is up', 'warn'); disableAnswers(true); }
+    };
+    tick(); countdown = setInterval(tick, 500);
   }
 
   /** Survey over: only the end message stays on screen, not the last question or the PC controls. */
@@ -425,7 +482,7 @@ Not useful</textarea>
   function renderQuestion(q) {
     push = q; answered = false; myChoice = new Set();
     show('noQuestion', false); show('question'); show('learnerResults', false);
-    $('qMeta').textContent = `Question ${q.pushId}` + (q.endsAt ? ' · timer running' : '');
+    $('qMeta').textContent = `Question ${q.pushId}`;
     $('qText').textContent = q.text;
     answerMsg('', '');
     const opts = $('qOpts'); opts.innerHTML = '';
@@ -434,11 +491,11 @@ Not useful</textarea>
     if (choice) {
       (q.options || []).forEach((o, i) => {
         const b = document.createElement('button');
-        b.className = 'opt'; b.dataset.i = i; b.textContent = `${i + 1}. ${o}`;
+        b.className = 'opt'; b.dataset.id = o.id; b.textContent = `${i + 1}. ${o.text}`;
         b.onclick = () => {
-          if (q.type === 'SINGLE') { send('SUBMIT_ANSWER', { pushId: q.pushId, choice: [i] }); myChoice = new Set([i]); }
-          else { myChoice.has(i) ? myChoice.delete(i) : myChoice.add(i); }
-          document.querySelectorAll('.opt').forEach(x => x.classList.toggle('selected', myChoice.has(+x.dataset.i)));
+          if (q.type === 'SINGLE') { send('SUBMIT_ANSWER', { pushId: q.pushId, choice: [o.id] }); myChoice = new Set([o.id]); }
+          else { myChoice.has(o.id) ? myChoice.delete(o.id) : myChoice.add(o.id); }
+          document.querySelectorAll('.opt').forEach(x => x.classList.toggle('selected', myChoice.has(x.dataset.id)));
         };
         opts.appendChild(b);
       });
@@ -449,6 +506,7 @@ Not useful</textarea>
     disableAnswers(q.answersOpen === false);
     if (q.answersOpen === false) answerMsg('Responses closed', 'warn');
     if (me.role === 'COORDINATOR') setPcQuestion(q);
+    else if (q.answersOpen !== false) startCountdown(q);
   }
   $('multiSend').onclick = () => push && send('SUBMIT_ANSWER', { pushId: push.pushId, choice: [...myChoice] });
   $('qFreeSend').onclick = () => {
@@ -461,7 +519,7 @@ Not useful</textarea>
     document.querySelectorAll('#qOpts button, #qFreeSend, #multiSend, #qFreeInput').forEach(b => b.disabled = off);
   }
   function markCorrect(correct) {
-    (correct || []).forEach(i => { const b = document.querySelector(`.opt[data-i="${i}"]`); if (b) b.classList.add('correct'); });
+    (correct || []).forEach(id => { const b = document.querySelector(`.opt[data-id="${CSS.escape(id)}"]`); if (b) b.classList.add('correct'); });
     answerMsg((document.getElementById('answerMsg').textContent || '') + '  ·  Correct answer shown', 'ok');
   }
   function answerMsg(t, cls) { const m = $('answerMsg'); m.textContent = t; m.className = 'msg ' + cls; }
@@ -470,7 +528,10 @@ Not useful</textarea>
     const el = $(id); el.innerHTML = '';
     const total = r.total || 0;
     let rows = [];
-    if (r.counts) rows = r.counts.map((n, i) => [(push && push.options && push.options[i]) || `Option ${i + 1}`, n]);
+    if (r.counts) rows = Object.entries(r.counts).map(([id, n]) => {
+      const o = push && push.options && push.options.find(x => x.id === id);
+      return [o ? o.text : id, n];
+    });
     else if (r.top) rows = r.top.map(([w, n]) => [w, n]);
     if (!rows.length) { el.innerHTML = `<span class="muted">${total} answer(s)</span>`; return; }
     const max = Math.max(1, ...rows.map(x => x[1]));
@@ -507,11 +568,12 @@ Not useful</textarea>
     $('pcBars').innerHTML = '<span class="muted">No answers yet</span>';
     $('textFeed').innerHTML = ''; show('textFeedBox', q.type === 'TEXT');
     pcRefresh();
+    if (push.answersOpen) startCountdown(push);
   }
   /** The PC's view of the current question: what learners see now, and which controls make sense. */
   function pcRefresh() {
     if (!push || !push.pushId) return;
-    const graded = !!(push.correct && push.correct.length);
+    const graded = !!(push.correctOptionIds && push.correctOptionIds.length);
     const state = [push.answersOpen ? 'Answers open'
         : ({ TIMER: 'Answers stopped: time is up', NEXT_QUESTION: 'Answers stopped' })[push.stopReason] || 'Answers stopped'];
     if (push.resultsShown) state.push('results shown to learners');
@@ -529,13 +591,13 @@ Not useful</textarea>
     if (!text) { toast('Write the question'); return; }
     const q = { questionId: 'Q-' + Date.now(), type, text };
     if (type === 'SINGLE' || type === 'MULTI') {
-      q.options = $('qOptsIn').value.split('\n').map(s => s.trim()).filter(Boolean);
-      const c = $('qCorrect').value.split(',').map(s => parseInt(s.trim(), 10) - 1).filter(n => !isNaN(n));
-      if (c.length) q.correct = c;
+      q.options = $('qOptsIn').value.split('\n').map(s => s.trim()).filter(Boolean).map((t, i) => ({ id: 'o' + (i + 1), text: t }));
+      const c = $('qCorrect').value.split(',').map(s => parseInt(s.trim(), 10)).filter(n => n >= 1 && n <= q.options.length);
+      q.mode = c.length ? 'GRADED' : 'POLL';
+      if (c.length) q.correctOptionIds = c.map(n => 'o' + n);
     }
-    if (type === 'TEXT') q.maxChars = 500;
     const timerSec = parseInt($('qTimer').value, 10) || 0;
-    // keep the full question (options, correct) for the result labels and the reveal button
+    // keep the full question (options, correctOptionIds) for the result labels and the reveal button
     pendingPush = q;
     send('PUSH_QUESTION', { questionId: q.questionId, question: q, timerSec });
   };

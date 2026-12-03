@@ -80,7 +80,7 @@ public class RedisPodPresence implements PodPresence {
         String v;
         try {
             v = mapper.writeValueAsString(Map.of("code", c.code, "userId", c.userId, "name", c.name,
-                    "coordinator", c.coordinator));
+                    "coordinator", c.coordinator, "stage", c.stage));
         } catch (Exception e) {
             return Mono.error(e);
         }
@@ -122,7 +122,7 @@ public class RedisPodPresence implements PodPresence {
         try {
             JsonNode n = mapper.readTree(json);
             return new Orphan(connId, n.path("code").asText(), n.path("userId").asText(), n.path("name").asText(),
-                    n.path("coordinator").asBoolean());
+                    n.path("coordinator").asBoolean(), n.path("stage").asBoolean());
         } catch (Exception e) {
             throw new IllegalStateException("Bad socket record " + connId, e);
         }

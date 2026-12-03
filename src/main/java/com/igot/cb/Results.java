@@ -11,7 +11,8 @@ final class Results {
     private Results() {
     }
 
-    static Map<String, Object> choice(String pushId, long total, long[] counts) {
+    /** counts: option id -> learners who chose it, in the question's option order (MULTI counts add up to more). */
+    static Map<String, Object> choice(String pushId, long total, Map<String, Long> counts) {
         return Frames.map("pushId", pushId, "total", total, "counts", counts);
     }
 

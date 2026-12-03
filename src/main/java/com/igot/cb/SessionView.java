@@ -1,41 +1,60 @@
 package com.igot.cb;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
 /**
- * State of one survey as read from the {@link SessionStore} (Redis), keyed by RTS code. Immutable
- * snapshots: the store is the truth; pods only hold sockets.
+ * State of one live room as read from the {@link SessionStore} (Redis), keyed by roomKey. Immutable snapshots: the
+ * store is the truth; pods only hold sockets. roomId = roomKey (kept in every frame for existing clients). ids: the
+ * room's program, batch, session and group (from the first pass that joined it), for the Kafka events.
  */
 public record SessionView(String code, String roomId, Status status, String coordinatorId, long pausedAt,
-        int pushCount, PushView current) {
+        int pushCount, PushView current, RoomKeys.Ids ids) {
 
     public enum Status { WAITING, LIVE, PAUSED, ENDED }
 
-    static SessionView waiting(String code) {
-        return new SessionView(code, null, Status.WAITING, null, 0, 0, null);
+    static SessionView waiting(String code, RoomKeys.Ids ids) {
+        return new SessionView(code, code, Status.WAITING, null, 0, 0, null, ids);
     }
 
     boolean running() {
         return status == Status.LIVE || status == Status.PAUSED;
     }
 
-    /** A question as pushed by the PC (snapshot kept with the push). */
+    /** One answer option, as returned by the deck API (#13): ids such as o1, o2 are used end to end. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Question(String questionId, String type, String text, List<String> options, List<Integer> correct,
-            Integer maxChars) {
+    public record Option(String id, String text, String imageUrl) {
+    }
+
+    /**
+     * A question as pushed by the PC, exactly as the deck API returns it (snapshot kept with the push). mode GRADED
+     * (correctOptionIds set) or POLL; TEXT and WORD_CLOUD are always POLL. maxChars: TEXT per answer, WORD_CLOUD per
+     * word.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Question(String questionId, String type, String mode, String text, List<Option> options,
+            List<String> correctOptionIds, Integer maxChars) {
 
         boolean choice() {
             return "SINGLE".equals(type) || "MULTI".equals(type);
         }
 
-        int optionCount() {
-            return options == null ? 0 : options.size();
+        boolean graded() {
+            return "GRADED".equals(mode) && correctOptionIds != null && !correctOptionIds.isEmpty();
         }
 
-        boolean graded() {
-            return correct != null && !correct.isEmpty();
+        List<String> optionIds() {
+            return options == null ? List.of() : options.stream().map(Option::id).toList();
+        }
+
+        /** GRADED: the chosen ids are exactly the correct ones (MULTI = exact match). Otherwise null. */
+        Boolean isCorrect(List<String> choice) {
+            if (!graded() || choice == null) {
+                return null;
+            }
+            return new HashSet<>(choice).equals(new HashSet<>(correctOptionIds));
         }
     }
 
@@ -46,15 +65,15 @@ public record SessionView(String code, String roomId, Status status, String coor
         /** What learners see: never the correct answer. */
         Map<String, Object> forLearners() {
             Question q = question;
-            return Frames.map("pushId", pushId, "questionId", q.questionId(), "type", q.type(), "text", q.text(),
-                    "options", q.choice() ? q.options() : null,
-                    "maxChars", "TEXT".equals(q.type()) ? q.maxChars() : null,
+            return Frames.map("pushId", pushId, "questionId", q.questionId(), "type", q.type(), "mode", q.mode(),
+                    "text", q.text(), "options", q.choice() ? q.options() : null,
+                    "maxChars", q.choice() ? null : q.maxChars(),
                     "answersOpen", open, "endsAt", endsAt);
         }
 
         Map<String, Object> forCoordinator() {
             Map<String, Object> m = forLearners();
-            m.put("correct", question.correct() == null ? List.of() : question.correct());
+            m.put("correctOptionIds", question.correctOptionIds() == null ? List.of() : question.correctOptionIds());
             m.put("resultsShown", shown);
             m.put("answerRevealed", revealed);
             return m;
@@ -64,8 +83,12 @@ public record SessionView(String code, String roomId, Status status, String coor
     public record StartResult(SessionView view, boolean created) {
     }
 
-    /** closedPushId: the previous question whose answers this push closed (null if none was open). */
-    public record PushResult(String roomId, PushView push, String closedPushId) {
+    /**
+     * closedPushId / closedQuestionId: the previous question whose answers this push closed (null if none was open).
+     * pushSeq: how many times this question has been pushed in the room (1, or 2+ after Prev).
+     */
+    public record PushResult(String roomId, PushView push, String closedPushId, String closedQuestionId,
+            int pushSeq) {
     }
 
     public record Delivery(long delivered, List<String> failedUserIds) {

@@ -17,9 +17,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
-/** Default settings: the PC joining creates the session; 200 participants per session. */
+/** start-on-pc-join=true (old behaviour, still supported): the PC joining starts the session; 200 per session. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev"})
+        properties = {"rts.auth.mode=dev", "rts.room.start-on-pc-join=true"})
 class PcJoinTest {
 
     @BeforeAll
@@ -82,7 +82,7 @@ class PcJoinTest {
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?rtsCode=" + code + "&userId=" + user + "&role=" + role,
+        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
                 mapper);
     }
 }

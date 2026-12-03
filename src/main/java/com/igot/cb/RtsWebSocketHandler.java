@@ -16,16 +16,17 @@ import org.springframework.web.util.UriComponentsBuilder;
 import reactor.core.publisher.Mono;
 
 /**
- * One call per socket: read who it is from the URL, join the survey, process frames in order, clean up.
- * Any pod can serve any socket: the survey state is in the {@link SessionStore}.
+ * One call per socket: read who it is, join the room, process frames in order, clean up.
+ * Any pod can serve any socket: the room state is in the {@link SessionStore}.
  *
- * <p>rts.auth.mode=pass (default, LLD §3.2): {@code /ws?pass=...}; who the socket is (user, name, survey, role) comes
- * only from the join pass, used up here. A missing, used or expired pass: ERROR UNAUTHORIZED, then close 4401, so
- * the client knows to ask POST /rts/v1/join for a new one.
+ * <p>rts.auth.mode=pass (default, Tech Design 4.4): {@code /ws?pass=...}; who the socket is (user, name, role, view)
+ * and which room (ids, roomKey) come only from the one-time pass that #14 validate wrote, used up here. A missing,
+ * used or expired pass: ERROR UNAUTHORIZED, then close 4401, so the client calls #14 again for a new one.
  *
  * <p>rts.auth.mode=dev (local and load tests only, no checks):
- * {@code /ws?rtsCode=482913&userId=asha&role=PARTICIPANT&name=Asha}.
- * The old {@code ?room=&clientId=&role=trainer|learner} form still works there for scripts/poc_test.py and
+ * {@code /ws?programId=P1&batchId=B1&sessionId=S1&groupId=grp_A&userId=asha&role=PARTICIPANT&name=Asha} (add
+ * {@code view=STAGE} for Stage View), or {@code roomKey=...} instead of the four ids. The old
+ * {@code ?room=&clientId=&role=trainer|learner} form still works there for scripts/poc_test.py and
  * scripts/pod_load_test.py.
  */
 @Component
@@ -72,7 +73,7 @@ public class RtsWebSocketHandler implements WebSocketHandler {
                 .flatMap(p -> p.isPresent() ? handle(session, q, p.get()) : refuse(session));
     }
 
-    /** LLD §3.2: a missing, used or expired pass gets ERROR UNAUTHORIZED, then close 4401 (ask for a new pass). */
+    /** A missing, used or expired pass gets ERROR UNAUTHORIZED, then close 4401 (call #14 again for a new pass). */
     private Mono<Void> refuse(WebSocketSession session) {
         stats.rejected.increment();
         log.info("WebSocket refused: no valid join pass, from {}", session.getHandshakeInfo().getRemoteAddress());
@@ -82,31 +83,48 @@ public class RtsWebSocketHandler implements WebSocketHandler {
     }
 
     private Mono<Void> handle(WebSocketSession session, Map<String, String> q, AuthStore.Pass pass) {
-        boolean legacy = pass == null && !q.containsKey("rtsCode") && q.containsKey("room");
+        boolean legacy = pass == null && q.containsKey("room") && !q.containsKey("roomKey")
+                && !q.containsKey("rtsCode") && !q.containsKey("groupId");
         String code;
+        RoomKeys.Ids ids;
         String userId;
         String role;
         String name;
+        String view;
         if (pass != null) {
-            code = pass.code();
+            ids = pass.ids();
+            code = pass.roomKey() != null ? pass.roomKey() : ids.roomKey();
             userId = pass.userId();
             role = pass.role();
             name = pass.name();
-        } else {
-            code = legacy ? q.get("room") : q.get("rtsCode");
-            userId = q.getOrDefault("userId", q.getOrDefault("clientId", "unknown"));
+            view = pass.view();
+        } else if (legacy) {
+            ids = null;
+            code = q.get("room");
+            userId = q.getOrDefault("clientId", "unknown");
             role = q.getOrDefault("role", "PARTICIPANT");
+            name = userId;
+            view = AuthStore.DECK;
+        } else {
+            ids = new RoomKeys.Ids(q.get("programId"), q.get("batchId"), q.get("sessionId"), q.get("groupId"));
+            // rtsCode=: older load tools (scripts/k6-rts-load.js, loadgen) name the room directly
+            code = q.containsKey("roomKey") ? q.get("roomKey")
+                    : q.containsKey("rtsCode") ? q.get("rtsCode") : ids.roomKey();
+            userId = q.getOrDefault("userId", "unknown");
+            role = q.getOrDefault("role", AuthStore.PARTICIPANT);
             name = q.getOrDefault("name", userId);
+            view = q.getOrDefault("view", AuthStore.DECK);
         }
-        boolean coordinator = role.equalsIgnoreCase("COORDINATOR") || role.equalsIgnoreCase("trainer");
+        boolean coordinator = role.equalsIgnoreCase(AuthStore.COORDINATOR) || role.equalsIgnoreCase("trainer");
+        boolean stage = coordinator && AuthStore.STAGE.equalsIgnoreCase(view);
         if (code == null || code.isBlank()) {
             stats.rejected.increment();
-            return session.send(Mono.just(session.textMessage(
-                    new String(frames.error(null, "BAD_MESSAGE", "rtsCode is required")))))
+            return session.send(Mono.just(session.textMessage(new String(frames.error(null, "BAD_MESSAGE",
+                    "programId, batchId, sessionId and groupId (or roomKey) are required")))))
                     .then(session.close(CloseStatus.POLICY_VIOLATION));
         }
 
-        Conn c = new Conn(session, code, userId, name, coordinator, legacy, ws.sendQueue(), stats);
+        Conn c = new Conn(session, code, ids, userId, name, coordinator, stage, legacy, ws.sendQueue(), stats);
         return manager.join(c)
                 .onErrorResume(e -> {
                     log.warn("Join of {} to {} failed", userId, code, e);
@@ -129,8 +147,8 @@ public class RtsWebSocketHandler implements WebSocketHandler {
         stats.connected(c.coordinator);
         boolean logIt = c.legacy || ws.logConnections();
         if (logIt) {
-            log.info("CONNECT pod={} client={} name={} role={} room={} sessionId={}", pod, c.userId, c.name, role,
-                    c.code, session.getId());
+            log.info("CONNECT pod={} client={} name={} role={} view={} room={} sessionId={}", pod, c.userId, c.name,
+                    role, c.stage ? AuthStore.STAGE : AuthStore.DECK, c.code, session.getId());
         }
 
         AtomicReference<CloseStatus> closeStatus = new AtomicReference<>();

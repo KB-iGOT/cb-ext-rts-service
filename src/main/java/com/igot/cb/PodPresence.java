@@ -17,7 +17,7 @@ import reactor.util.function.Tuple2;
 public interface PodPresence {
 
     /** A socket of a dead pod, claimed by this pod to run its leave. */
-    record Orphan(String connId, String code, String userId, String name, boolean coordinator) {
+    record Orphan(String connId, String code, String userId, String name, boolean coordinator, boolean stage) {
     }
 
     /** Records a socket of this pod (before it is counted in the survey). */

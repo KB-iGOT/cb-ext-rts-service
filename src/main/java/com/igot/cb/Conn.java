@@ -20,10 +20,15 @@ public final class Conn {
     /** Unique per socket (PC sockets are counted by id across pods). */
     final String connId = UUID.randomUUID().toString();
     final WebSocketSession ws;
+    /** The room's key (roomKey from the pass); every Redis key of the room carries it. */
     final String code;
+    /** The room's ids from the pass (null for legacy room= clients). */
+    final RoomKeys.Ids ids;
     final String userId;
     final String name;
     final boolean coordinator;
+    /** Stage View (view = STAGE): a read-only coordinator screen; doesn't count as a PC being present. */
+    final boolean stage;
     /** Old room=/clientId= client (scripts/poc_test.py, pod_load_test.py): gets the plain QUESTION relay. */
     final boolean legacy;
     private final Stats stats;
@@ -44,10 +49,12 @@ public final class Conn {
     private boolean done;
     private boolean completed;
 
-    Conn(WebSocketSession ws, String code, String userId, String name, boolean coordinator, boolean legacy,
-            int queueSize, Stats stats) {
+    Conn(WebSocketSession ws, String code, RoomKeys.Ids ids, String userId, String name, boolean coordinator,
+            boolean stage, boolean legacy, int queueSize, Stats stats) {
         this.ws = ws;
         this.code = code;
+        this.ids = ids;
+        this.stage = stage;
         this.userId = userId;
         this.name = name;
         this.coordinator = coordinator;

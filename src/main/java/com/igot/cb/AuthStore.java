@@ -1,34 +1,33 @@
 package com.igot.cb;
 
 import java.time.Duration;
-import java.util.Set;
 import reactor.core.publisher.Mono;
 
-/**
- * Join passes and session rosters, in Redis, so a pass issued by one pod opens a socket on any pod.
- */
+/** One-time passes in Redis: written by #14 validate (any pod), read once by the WebSocket module (any pod). */
 public interface AuthStore {
 
-    /** Who a socket is, decided by the server when the pass was issued (LLD §3.1). role: COORDINATOR or PARTICIPANT. */
-    record Pass(String userId, String name, String code, String role) {
-
-        boolean coordinator() {
-            return "COORDINATOR".equals(role);
-        }
-    }
+    String COORDINATOR = "COORDINATOR";
+    String PARTICIPANT = "PARTICIPANT";
+    String DECK = "DECK";
+    String STAGE = "STAGE";
 
     /**
-     * Who may join a session: the PCs, and the learners (anyLearner: anyone with a valid identity). Stands in for
-     * the join API's checks in the LLD (code exists and RTS is on; enrolled in the batch, or PC of the batch).
+     * Who a socket is, decided by #14 validate (Tech Design 4.4): role COORDINATOR or PARTICIPANT; view DECK (the PC's
+     * controls, and every learner) or STAGE (read-only Stage View of a coordinator); the room's ids and roomKey.
      */
-    record Roster(Set<String> coordinators, Set<String> participants, boolean anyLearner) {
+    record Pass(String userId, String name, String role, String view, String programId, String batchId,
+            String sessionId, String groupId, String roomKey) {
 
-        boolean mayCoordinate(String userId) {
-            return coordinators.contains(userId);
+        boolean coordinator() {
+            return COORDINATOR.equals(role);
         }
 
-        boolean mayParticipate(String userId) {
-            return anyLearner || participants.contains(userId);
+        boolean stage() {
+            return STAGE.equals(view);
+        }
+
+        RoomKeys.Ids ids() {
+            return new RoomKeys.Ids(programId, batchId, sessionId, groupId);
         }
     }
 
@@ -36,12 +35,4 @@ public interface AuthStore {
 
     /** The pass, removed in the same step (single use); empty if unknown, used or expired. */
     Mono<Pass> takePass(String id);
-
-    /** Empty if the session has no roster. */
-    Mono<Roster> roster(String code);
-
-    Mono<Void> putRoster(String code, Roster roster);
-
-    /** Demo: creates the roster with userId as PC and anyone as learner, if the code has none. Returns the roster. */
-    Mono<Roster> claimRoster(String code, String userId);
 }

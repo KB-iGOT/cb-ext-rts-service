@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.WsClient.Client;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
@@ -56,8 +57,9 @@ class RedisTwoPodsTest {
         assertEquals("WAITING", l0.next("SESSION_STATE").at("/data/status").asText());
         Client pc = connect(portA, code, "pc", "COORDINATOR");
         JsonNode pcState = pc.next("SESSION_STATE");
-        assertEquals("LIVE", pcState.at("/data/status").asText());
+        assertEquals("WAITING", pcState.at("/data/status").asText(), "the lobby until Start");
         assertEquals(1, pcState.at("/data/connected").asInt(), "L0 on pod B is counted");
+        pc.send("START_SESSION", Map.of());
         l0.next("SESSION_STARTED");
 
         // learners on both pods; the PC hears about each, with the pod each is on
@@ -73,8 +75,9 @@ class RedisTwoPodsTest {
         assertEquals("PARTICIPANT_LIMIT_REACHED", extra.next("ERROR").at("/error/code").asText());
 
         // a question reaches every learner on both pods; delivery is summed over pods
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("type", "SINGLE", "text", "Pick",
-                "options", new String[] {"A", "B"}, "correct", new int[] {0})));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "SINGLE", "text", "Pick",
+                "options", List.of(Map.of("id", "o1", "text", "A"), Map.of("id", "o2", "text", "B")),
+                "correctOptionIds", List.of("o1"))));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         for (Client l : new Client[] {l0, l1, l2}) {
             assertEquals(pushId, l.next("QUESTION_PUSHED").at("/data/pushId").asText());
@@ -82,11 +85,11 @@ class RedisTwoPodsTest {
         assertEquals(3, pc.next("PUSH_DELIVERY").at("/data/delivered").asInt());
 
         // answers from both pods counted once, in Redis
-        l1.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {0}));
+        l1.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
         assertEquals("RECORDED", l1.next("SUBMIT_ANSWER_RESULT").path("status").asText());
-        l2.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {1}));
+        l2.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
         assertEquals("RECORDED", l2.next("SUBMIT_ANSWER_RESULT").path("status").asText());
-        l2.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", new int[] {0}));
+        l2.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
         assertEquals("ALREADY_ANSWERED", l2.next("SUBMIT_ANSWER_RESULT").at("/error/code").asText());
 
         // pod A goes away (PC and L1 were on it): what a stopping pod does, close its sockets with 1001.
@@ -111,8 +114,8 @@ class RedisTwoPodsTest {
         pc2.send("SHOW_RESULTS", Map.of("pushId", pushId));
         JsonNode results = l0.next("RESULTS_SHOWN");
         assertEquals(2, results.at("/data/total").asInt());
-        assertEquals(1, results.at("/data/counts/0").asInt());
-        assertEquals(1, results.at("/data/counts/1").asInt());
+        assertEquals(1, results.at("/data/counts/o1").asInt());
+        assertEquals(1, results.at("/data/counts/o2").asInt());
 
         // end: everyone left (all on pod B now) gets SESSION_ENDED and is disconnected
         pc2.send("END_SESSION", Map.of());
@@ -130,7 +133,7 @@ class RedisTwoPodsTest {
     }
 
     private Client connect(int port, String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?rtsCode=" + code + "&userId=" + user + "&role=" + role,
+        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
                 mapper);
     }
 
