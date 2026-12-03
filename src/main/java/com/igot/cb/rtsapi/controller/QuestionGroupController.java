@@ -14,6 +14,7 @@ import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
 import com.igot.cb.rtsapi.support.RateLimiter;
 import java.nio.charset.StandardCharsets;
@@ -25,9 +26,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -36,9 +39,10 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * #1 Create question group: {@code POST /rts/v1/question-group}. The caller comes only from
- * x-authenticated-user-token. The body is read with a size limit and parsed strictly (unknown fields, trailing data,
- * deep nesting and type coercion are refused).
+ * Question groups: #1 Create {@code POST /rts/v1/question-group}; #2 Read, #3 Update, #4 Delete on
+ * {@code /rts/v1/program/{programId}/question-group/{groupId}} (GET / PUT / DELETE). The caller comes only from
+ * x-authenticated-user-token. Request bodies are read with a size limit and parsed strictly (unknown fields, trailing
+ * data, deep nesting and type coercion are refused). Writes (create, update, delete) are rate limited per user.
  */
 @RestController
 public class QuestionGroupController {
@@ -47,6 +51,8 @@ public class QuestionGroupController {
     private static final java.util.regex.Pattern FIELD_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9_]{1,50}");
     static final String API_CREATE = Constants.API_ID_GROUP_CREATE;
     static final String API_READ = Constants.API_ID_GROUP_READ;
+    static final String API_UPDATE = Constants.API_ID_GROUP_UPDATE;
+    static final String API_DELETE = Constants.API_ID_GROUP_DELETE;
 
     private final RequestUserResolver users;
     private final RateLimiter rateLimiter;
@@ -84,7 +90,7 @@ public class QuestionGroupController {
                 .flatMap(user -> requireJson(httpRequest)
                         .then(rateLimiter.checkWrite(user.userId()))
                         .then(read(body))
-                        .map(this::parse)
+                        .map(json -> parse(json, CreateGroupBody.class))
                         .flatMap(parsed -> service.create(user, parsed.request())))
                 .map(result -> ApiResponses.ok(API_CREATE, msgId, result))
                 .onErrorResume(e -> Mono.just(ApiResponses.error(API_CREATE, msgId, e)));
@@ -106,6 +112,48 @@ public class QuestionGroupController {
                 .flatMap(user -> service.read(user, programId, sessionId, groupId))
                 .map(result -> ApiResponses.ok(API_READ, msgId, result))
                 .onErrorResume(e -> Mono.just(ApiResponses.error(API_READ, msgId, e)));
+    }
+
+    /**
+     * #3 Update interaction (full question list): {@code PUT /rts/v1/program/{programId}/question-group/{groupId}}
+     * with {@code {"request": {sessionId, updatedOn, title, description, questions}}}.
+     */
+    @PutMapping(Constants.PATH_PROGRAM_QUESTION_GROUP)
+    public Mono<ResponseEntity<Map<String, Object>>> update(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            @PathVariable(Constants.KEY_PROGRAM_ID) String programId,
+            @PathVariable(Constants.KEY_GROUP_ID) String groupId,
+            ServerHttpRequest httpRequest,
+            @RequestBody(required = false) Flux<DataBuffer> body) {
+        String msgId = ApiResponses.msgId(requestId);
+        return users.resolve(token)
+                .flatMap(user -> requireJson(httpRequest)
+                        .then(rateLimiter.checkWrite(user.userId()))
+                        .then(read(body))
+                        .map(json -> parse(json, UpdateGroupBody.class))
+                        .flatMap(parsed -> service.update(user, programId, groupId, parsed.request())))
+                .map(result -> ApiResponses.ok(API_UPDATE, msgId, result))
+                .onErrorResume(e -> Mono.just(ApiResponses.error(API_UPDATE, msgId, e)));
+    }
+
+    /**
+     * #4 Delete interaction (soft): {@code DELETE /rts/v1/program/{programId}/question-group/{groupId}?sessionId=}.
+     * sessionId is not marked required here so that a missing one is reported in the RTS envelope by the service.
+     */
+    @DeleteMapping(Constants.PATH_PROGRAM_QUESTION_GROUP)
+    public Mono<ResponseEntity<Map<String, Object>>> delete(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            @PathVariable(Constants.KEY_PROGRAM_ID) String programId,
+            @PathVariable(Constants.KEY_GROUP_ID) String groupId,
+            @RequestParam(name = Constants.KEY_SESSION_ID, required = false) String sessionId) {
+        String msgId = ApiResponses.msgId(requestId);
+        return users.resolve(token)
+                .flatMap(user -> rateLimiter.checkWrite(user.userId())
+                        .then(service.delete(user, programId, sessionId, groupId)))
+                .map(result -> ApiResponses.ok(API_DELETE, msgId, result))
+                .onErrorResume(e -> Mono.just(ApiResponses.error(API_DELETE, msgId, e)));
     }
 
     private static Mono<Void> requireJson(ServerHttpRequest request) {
@@ -132,9 +180,9 @@ public class QuestionGroupController {
                         ErrorCodes.PAYLOAD_TOO_LARGE, String.format(Constants.MSG_BODY_TOO_LARGE, maxRequestBytes)));
     }
 
-    private CreateGroupBody parse(String json) {
+    private <T> T parse(String json, Class<T> type) {
         try {
-            CreateGroupBody b = strict.readValue(json, CreateGroupBody.class);
+            T b = strict.readValue(json, type);
             if (b == null) {
                 throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
             }

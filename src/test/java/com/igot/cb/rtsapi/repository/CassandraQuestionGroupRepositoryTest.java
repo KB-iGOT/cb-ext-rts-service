@@ -34,6 +34,10 @@ class CassandraQuestionGroupRepositoryTest {
                 return Mono.empty();
             }
 
+            public Mono<Void> updateAndInsertRecords(List<CassandraOperation.TableUpdate> u, List<TableRecord> i) {
+                throw new AssertionError("not used");
+            }
+
             public Flux<Map<String, Object>> getRecordsByProperties(String k, String t, Map<String, Object> p,
                     List<String> f, Integer l) {
                 throw new AssertionError("not used");
@@ -91,6 +95,9 @@ class CassandraQuestionGroupRepositoryTest {
         final List<Map<String, Object>> keys = new ArrayList<>();
         final List<List<String>> fields = new ArrayList<>();
         final Map<String, List<Map<String, Object>>> rows = new java.util.HashMap<>();
+        final List<List<CassandraOperation.TableUpdate>> batchUpdates = new ArrayList<>();
+        final List<List<TableRecord>> batchInserts = new ArrayList<>();
+        final List<CassandraOperation.TableUpdate> singleUpdates = new ArrayList<>();
 
         public Mono<Void> insertRecord(String k, String t, Map<String, Object> r) {
             throw new AssertionError("not used");
@@ -98,6 +105,12 @@ class CassandraQuestionGroupRepositoryTest {
 
         public Mono<Void> insertRecords(List<TableRecord> records) {
             throw new AssertionError("not used");
+        }
+
+        public Mono<Void> updateAndInsertRecords(List<CassandraOperation.TableUpdate> u, List<TableRecord> i) {
+            batchUpdates.add(u);
+            batchInserts.add(i);
+            return Mono.empty();
         }
 
         public Flux<Map<String, Object>> getRecordsByProperties(String k, String t, Map<String, Object> p,
@@ -111,12 +124,67 @@ class CassandraQuestionGroupRepositoryTest {
 
         public Mono<Map<String, Object>> updateRecord(String k, String t, Map<String, Object> u,
                 Map<String, Object> c) {
-            throw new AssertionError("not used");
+            singleUpdates.add(new CassandraOperation.TableUpdate(k, t, u, c));
+            return Mono.just(u);
         }
 
         public Mono<Void> deleteRecord(String k, String t, Map<String, Object> c) {
             throw new AssertionError("not used");
         }
+    }
+
+    @Test
+    void updateWritesGroupRetiredAndNewQuestionsInOneBatch() {
+        ReadingCassandra c = new ReadingCassandra();
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        Instant t = Instant.parse("2026-12-03T10:00:00.001Z");
+        UUID old1 = UUID.randomUUID();
+        UUID old2 = UUID.randomUUID();
+        UUID n1 = UUID.randomUUID();
+        repo.update(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "New title", null, "cc1", t),
+                List.of(old1, old2), List.of(new QuestionGroupRepository.QuestionRow(n1, "TEXT", null,
+                        "{\"text\":\"Q\"}", 100))).block(Duration.ofSeconds(5));
+
+        assertEquals(1, c.batchUpdates.size(), "one batch");
+        List<CassandraOperation.TableUpdate> updates = c.batchUpdates.get(0);
+        assertEquals(3, updates.size());
+        CassandraOperation.TableUpdate group = updates.get(0);
+        assertEquals("rts_question_group", group.table());
+        assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), group.compositeKey());
+        assertEquals(List.of("title", "description", "updated_by", "updated_on"),
+                new ArrayList<>(group.updateAttributes().keySet()));
+        assertTrue(group.updateAttributes().containsKey("description") && group.updateAttributes().get("description") == null,
+                "a cleared description is written as null");
+        assertEquals(t, group.updateAttributes().get("updated_on"));
+        CassandraOperation.TableUpdate retired = updates.get(1);
+        assertEquals("rts_question", retired.table());
+        assertEquals(Map.of("program_id", "do_100", "group_id", "do_g1", "question_id", old1), retired.compositeKey());
+        assertEquals("DELETED", retired.updateAttributes().get("status"));
+        assertEquals(old2, updates.get(2).compositeKey().get("question_id"));
+
+        List<TableRecord> inserts = c.batchInserts.get(0);
+        assertEquals(1, inserts.size());
+        Map<String, Object> q = inserts.get(0).values();
+        assertEquals("rts_question", inserts.get(0).table());
+        assertEquals(n1, q.get("question_id"));
+        assertEquals("ACTIVE", q.get("status"));
+        assertEquals("cc1", q.get("created_by"));
+        assertEquals(t, q.get("created_on"));
+        assertEquals(100, q.get("max_chars"));
+    }
+
+    @Test
+    void markDeletedSetsTheStatusOnTheGroupRow() {
+        ReadingCassandra c = new ReadingCassandra();
+        Instant t = Instant.parse("2026-12-03T10:00:00.001Z");
+        new CassandraQuestionGroupRepository(c, TestSettings.settings())
+                .markDeleted("do_100", "do_300", "do_g1", "cc1", t).block(Duration.ofSeconds(5));
+        assertEquals(1, c.singleUpdates.size());
+        CassandraOperation.TableUpdate u = c.singleUpdates.get(0);
+        assertEquals("sunbird_courses", u.keyspace());
+        assertEquals("rts_question_group", u.table());
+        assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), u.compositeKey());
+        assertEquals(Map.of("status", "DELETED", "updated_by", "cc1", "updated_on", t), u.updateAttributes());
     }
 
     @Test

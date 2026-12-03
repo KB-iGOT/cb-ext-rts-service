@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -23,6 +24,11 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     public final Set<String> launched = new HashSet<>();
     /** When set, every read fails with it (store down). */
     public RuntimeException readError;
+    /** What update / markDeleted return (e.g. Mono.error(RtsApiException.tryAgain())); applied to the store only when empty. */
+    public Mono<Void> writeResult = Mono.empty();
+    public final List<GroupChange> updates = new ArrayList<>();
+    public final List<List<UUID>> replaced = new ArrayList<>();
+    public final List<String> deletes = new ArrayList<>();
 
     public void store(StoredGroup g, List<StoredQuestion> qs) {
         groups.put(g.programId() + "|" + g.sessionId() + "|" + g.groupId(), g);
@@ -46,6 +52,39 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     public Flux<StoredQuestion> findQuestions(String programId, String groupId) {
         return readError != null ? Flux.error(readError)
                 : Flux.fromIterable(questions.getOrDefault(programId + "|" + groupId, List.of()));
+    }
+
+    @Override
+    public Mono<Void> update(GroupChange c, List<UUID> replacedQuestionIds, List<QuestionRow> rows) {
+        updates.add(c);
+        replaced.add(replacedQuestionIds);
+        return writeResult.doOnSuccess(v -> {
+            String key = c.programId() + "|" + c.sessionId() + "|" + c.groupId();
+            StoredGroup g = groups.get(key);
+            groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), c.title(),
+                    c.description(), g.sourceGroupId(), g.status(), g.createdBy(), g.createdOn(), c.updatedBy(),
+                    c.updatedOn()));
+            List<StoredQuestion> next = new ArrayList<>();
+            for (StoredQuestion q : questions.getOrDefault(c.programId() + "|" + c.groupId(), List.of())) {
+                next.add(replacedQuestionIds.contains(q.questionId()) ? new StoredQuestion(q.questionId(), q.type(),
+                        q.mode(), q.body(), q.maxChars(), "DELETED") : q);
+            }
+            rows.forEach(r -> next.add(new StoredQuestion(r.questionId(), r.type(), r.mode(), r.body(), r.maxChars(),
+                    "ACTIVE")));
+            questions.put(c.programId() + "|" + c.groupId(), next);
+        });
+    }
+
+    @Override
+    public Mono<Void> markDeleted(String programId, String sessionId, String groupId, String by,
+            java.time.Instant at) {
+        String key = programId + "|" + sessionId + "|" + groupId;
+        deletes.add(key);
+        return writeResult.doOnSuccess(v -> {
+            StoredGroup g = groups.get(key);
+            groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), g.title(),
+                    g.description(), g.sourceGroupId(), "DELETED", g.createdBy(), g.createdOn(), by, at));
+        });
     }
 
     @Override

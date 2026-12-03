@@ -11,9 +11,12 @@ import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
+import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupChange;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.QuestionRow;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
@@ -37,9 +40,10 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Question groups: #1 Create (Content Creator, program session). The group and its questions are saved together (one
- * logged batch); the portal then adds the group to the session's sessionResources (content update). No
- * rts_session_link row is written at create: that row is created only at Launch.
+ * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete (Content Creator, program session). The group and its
+ * questions are saved together (one logged batch); the portal then adds the group to the session's sessionResources
+ * (content update). No rts_session_link row is written here: that row is created only at Launch, and from then on the
+ * interaction is locked (no update or delete; it can still be read and copied).
  */
 @Service
 public class QuestionGroupService {
@@ -87,8 +91,7 @@ public class QuestionGroupService {
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                 .flatMap(group -> {
                     if (Constants.STATUS_DELETED.equals(group.status())) {
-                        return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_DELETED,
-                                Constants.MSG_GROUP_DELETED));
+                        return Mono.error(deleted());
                     }
                     return Mono.zip(
                             repository.findQuestions(programId, groupId)
@@ -97,6 +100,140 @@ public class QuestionGroupService {
                             repository.isLaunched(programId, sessionId, groupId))
                             .map(t -> groupView(group, t.getT1(), t.getT2()));
                 });
+    }
+
+    /**
+     * #3 Update (full question list): the list sent replaces the questions, which get new questionIds. Checks, in order:
+     * ids and body (same question rules as create) → Content Creator of the program → interaction exists (404), is
+     * not deleted (409 RTS_GROUP_DELETED), not launched (409 RTS_GROUP_LOCKED), and unchanged since the caller's read
+     * (updatedOn; 409 RTS_CONFLICT). Then one logged batch: the group row, the old questions DELETED, the new ones
+     * ACTIVE.
+     */
+    public Mono<Map<String, Object>> update(RequestUser user, String programId, String groupId,
+            UpdateGroupBody.Request request) {
+        return Mono.fromCallable(() -> validator.validateUpdate(programId, groupId, request))
+                .flatMap(change -> findForChange(user, change.programId(), change.sessionId(), change.groupId())
+                        .flatMap(group -> {
+                            if (Constants.STATUS_DELETED.equals(group.status())) {
+                                return Mono.error(deleted());
+                            }
+                            return requireNotLaunched(group).then(Mono.defer(() -> {
+                                if (!change.expectedUpdatedOn().equals(group.updatedOn())) {
+                                    return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT,
+                                            Constants.MSG_GROUP_CHANGED));
+                                }
+                                return replace(user, group, change);
+                            }));
+                        }));
+    }
+
+    private Mono<Map<String, Object>> replace(RequestUser user, StoredGroup group, GroupUpdate change) {
+        Instant now = nextVersion(group.updatedOn());
+        List<QuestionRow> rows = new ArrayList<>();
+        List<Map<String, Object>> questions = new ArrayList<>();
+        for (NewQuestion q : change.questions()) {
+            UUID questionId = ids.questionId();
+            rows.add(new QuestionRow(questionId, q.type().name(), q.mode(), body(q), q.maxChars()));
+            questions.add(view(questionId, q));
+        }
+        GroupChange row = new GroupChange(group.programId(), group.sessionId(), group.groupId(), change.title(),
+                change.description(), user.userId(), now);
+        GroupDocument doc = new GroupDocument(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
+                change.title(), change.description(), Constants.STATUS_ACTIVE, group.createdBy(), group.createdOn(),
+                now);
+        return repository.findQuestions(group.programId(), group.groupId())
+                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                .map(StoredQuestion::questionId)
+                .collectList()
+                .flatMap(replaced -> repository.update(row, replaced, rows)
+                        .doOnSuccess(v -> indexer.index(doc).subscribe())
+                        .then(Mono.fromSupplier(() -> {
+                            log.info("Question group updated: group={} program={} session={} questions={} "
+                                    + "replaced={} by={}", group.groupId(), group.programId(), group.sessionId(),
+                                    rows.size(), replaced.size(), user.userId());
+                            return result(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
+                                    now, questions);
+                        })));
+    }
+
+    /**
+     * #4 Delete (soft): status DELETED; questions and past results stay. Deleting an already deleted interaction
+     * returns the same result (safe to retry). Checks: ids → Content Creator of the program → exists (404) → not
+     * launched (409 RTS_GROUP_LOCKED). The portal removes it from the session's sessionResources itself.
+     */
+    public Mono<Map<String, Object>> delete(RequestUser user, String programId, String sessionId, String groupId) {
+        return Mono.fromRunnable(() -> validator.validateGroupKey(programId, sessionId, groupId))
+                .then(Mono.defer(() -> findForChange(user, programId, sessionId, groupId)))
+                .flatMap(group -> {
+                    if (Constants.STATUS_DELETED.equals(group.status())) {
+                        return Mono.just(deletedResult(groupId));
+                    }
+                    Instant now = nextVersion(group.updatedOn());
+                    GroupDocument doc = new GroupDocument(groupId, programId, sessionId, group.batchId(),
+                            group.title(), group.description(), Constants.STATUS_DELETED, group.createdBy(),
+                            group.createdOn(), now);
+                    return requireNotLaunched(group)
+                            .then(Mono.defer(() -> repository.markDeleted(programId, sessionId, groupId,
+                                    user.userId(), now)))
+                            .doOnSuccess(v -> indexer.index(doc).subscribe())
+                            .then(Mono.fromSupplier(() -> {
+                                log.info("Question group deleted: group={} program={} session={} by={}", groupId,
+                                        programId, sessionId, user.userId());
+                                return deletedResult(groupId);
+                            }));
+                });
+    }
+
+    /**
+     * Program access first (so nothing is revealed to others), then the interaction (404 if there is none). Called
+     * only after the ids are validated; defer: the program read is built when this step is reached.
+     */
+    private Mono<StoredGroup> findForChange(RequestUser user, String programId, String sessionId, String groupId) {
+        return Mono.defer(() -> programs.readDraftHierarchy(programId))
+                .flatMap(program -> {
+                    access.requireContentCreator(user, program);
+                    return repository.findGroup(programId, sessionId, groupId);
+                })
+                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)));
+    }
+
+    private Mono<Void> requireNotLaunched(StoredGroup g) {
+        return repository.isLaunched(g.programId(), g.sessionId(), g.groupId())
+                .flatMap(launched -> launched
+                        ? Mono.<Void>error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_LOCKED,
+                                Constants.MSG_GROUP_LOCKED))
+                        : Mono.<Void>empty());
+    }
+
+    private static RtsApiException deleted() {
+        return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_DELETED, Constants.MSG_GROUP_DELETED);
+    }
+
+    /** The new updated_on (also the version a later update must send): now, and always later than the current one. */
+    private static Instant nextVersion(Instant current) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        return current != null && !now.isAfter(current) ? current.plusMillis(1) : now;
+    }
+
+    private static Map<String, Object> deletedResult(String groupId) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(Constants.KEY_GROUP_ID, groupId);
+        m.put(Constants.KEY_STATUS, Constants.STATUS_DELETED);
+        return m;
+    }
+
+    /** The create / update result: groupId, programId, sessionId, batchId, questionCount, updatedOn, questions. */
+    private Map<String, Object> result(String groupId, String programId, String sessionId, String batchId,
+            Instant updatedOn, List<Map<String, Object>> questions) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put(Constants.KEY_GROUP_ID, groupId);
+        result.put(Constants.KEY_PROGRAM_ID, programId);
+        result.put(Constants.KEY_SESSION_ID, sessionId);
+        result.put(Constants.KEY_BATCH_ID, batchId);
+        result.put(Constants.KEY_QUESTION_COUNT, questions.size());
+        result.put(Constants.KEY_UPDATED_ON, timestamps.format(updatedOn));
+        result.put(Constants.KEY_QUESTIONS, questions);
+        return result;
     }
 
     private Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
@@ -191,15 +328,7 @@ public class QuestionGroupService {
                 .then(Mono.fromSupplier(() -> {
                     log.info("Question group created: group={} program={} session={} questions={} by={}", groupId,
                             group.programId(), group.sessionId(), rows.size(), user.userId());
-                    Map<String, Object> result = new LinkedHashMap<>();
-                    result.put(Constants.KEY_GROUP_ID, groupId);
-                    result.put(Constants.KEY_PROGRAM_ID, group.programId());
-                    result.put(Constants.KEY_SESSION_ID, group.sessionId());
-                    result.put(Constants.KEY_BATCH_ID, group.batchId());
-                    result.put(Constants.KEY_QUESTION_COUNT, questions.size());
-                    result.put(Constants.KEY_UPDATED_ON, timestamps.format(now));
-                    result.put(Constants.KEY_QUESTIONS, questions);
-                    return result;
+                    return result(groupId, group.programId(), group.sessionId(), group.batchId(), now, questions);
                 }));
     }
 

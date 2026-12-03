@@ -22,6 +22,14 @@ public interface CassandraOperation {
     record TableRecord(String keyspace, String table, Map<String, Object> values) {
     }
 
+    /**
+     * One UPDATE for {@link #updateAndInsertRecords}: the columns to set (a null value clears the column) of the row
+     * with this primary key.
+     */
+    record TableUpdate(String keyspace, String table, Map<String, Object> updateAttributes,
+            Map<String, Object> compositeKey) {
+    }
+
     /** INSERT one row. Null values are left out (no tombstones). */
     Mono<Void> insertRecord(String keyspace, String table, Map<String, Object> request);
 
@@ -30,6 +38,12 @@ public interface CassandraOperation {
      * For small, related writes only (e.g. an interaction and its questions, at most 11 rows).
      */
     Mono<Void> insertRecords(List<TableRecord> records);
+
+    /**
+     * The UPDATEs, then the INSERTs, in one LOGGED batch, possibly across tables: Cassandra applies all of them or none.
+     * For small, related writes only (e.g. an interaction edit: its row, the replaced questions and the new ones).
+     */
+    Mono<Void> updateAndInsertRecords(List<TableUpdate> updates, List<TableRecord> inserts);
 
     /**
      * SELECT the given fields (all when fields is null or empty) of the rows matching every entry of propertyMap

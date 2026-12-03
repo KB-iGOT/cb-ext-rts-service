@@ -615,4 +615,260 @@ class QuestionGroupControllerTest {
         redisCount.set(1000L);
         get(cc(), readPath("do_100", GROUP, "do_300"), 200);
     }
+
+    // ── #3 Update ──────────
+
+    static final String UPDATE = """
+            { "request": { "sessionId": "do_300", "updatedOn": "2026-12-02T10:00:00.123Z",
+              "title": "Design Understanding v2",
+              "questions": [
+                { "type": "MULTI", "mode": "GRADED", "text": "Which apply?",
+                  "options": [ { "id": "a", "text": "A" }, { "id": "b", "text": "B" }, { "id": "c", "text": "C" } ],
+                  "correctOptionIds": ["a", "c"] },
+                { "type": "TEXT", "text": "What will you apply at work?" },
+                { "type": "SINGLE", "mode": "POLL", "text": "Field visit?",
+                  "questionImageUrl": "https://bucket.example/rts/visit.png",
+                  "options": [ { "id": "y", "text": "Yes" }, { "id": "n", "text": "No" } ] } ] } }
+            """;
+
+    JsonNode put(String token, String path, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.put().uri(path).contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    JsonNode delete(String token, String path, int status) throws Exception {
+        WebTestClient.RequestHeadersSpec<?> spec = client.delete().uri(path);
+        if (token != null) {
+            spec = spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.exchange().expectStatus().isEqualTo(status).expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    static String groupPath(String program, String group) {
+        return "/rts/v1/program/" + program + "/question-group/" + group;
+    }
+
+    static void assertApiError(JsonNode r, String api, String code) {
+        assertEquals("FAILED", r.at("/params/status").asText());
+        assertEquals(code, r.at("/params/err").asText(), r.toString());
+        assertEquals(api, r.at("/id").asText());
+    }
+
+    @Test
+    void updateReplacesTheQuestionsAndReturnsTheNewOnes() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = put(cc(), groupPath("do_100", GROUP), UPDATE, 200);
+        assertEquals("api.rts.group.update", r.at("/id").asText());
+        assertEquals("SUCCESSFUL", r.at("/params/status").asText());
+        JsonNode g = r.at("/result");
+        assertEquals(GROUP, g.at("/groupId").asText());
+        assertEquals("do_300", g.at("/sessionId").asText());
+        assertEquals(3, g.at("/questionCount").asInt());
+        assertEquals(List.of("MULTI", "TEXT", "SINGLE"), List.of(g.at("/questions/0/type").asText(),
+                g.at("/questions/1/type").asText(), g.at("/questions/2/type").asText()));
+        assertEquals(100, g.at("/questions/1/maxChars").asInt(), "default maxChars applied");
+        assertEquals("https://bucket.example/rts/visit.png", g.at("/questions/2/questionImageUrl").asText());
+        java.time.Instant updatedOn = java.time.Instant.parse(g.at("/updatedOn").asText());
+        assertTrue(updatedOn.isAfter(T0));
+        java.util.Set<String> oldIds = java.util.Set.of("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01",
+                "8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01");
+        g.at("/questions").forEach(q -> assertFalse(oldIds.contains(q.at("/questionId").asText()), "new ids"));
+
+        // the ACTIVE questions were replaced (the already DELETED one is left alone), one write
+        assertEquals(1, repo.updates.size());
+        assertEquals(List.of(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                UUID.fromString("8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01")), repo.replaced.get(0));
+        QuestionGroupRepository.GroupChange c = repo.updates.get(0);
+        assertEquals("Design Understanding v2", c.title());
+        assertNull(c.description(), "description not sent = cleared");
+        assertEquals("cc1", c.updatedBy());
+        assertEquals(updatedOn, c.updatedOn());
+
+        // the library index gets the new title; created fields kept
+        QuestionGroupIndexer.GroupDocument d = indexed.get(indexed.size() - 1);
+        assertEquals("Design Understanding v2", d.title());
+        assertEquals("ACTIVE", d.status());
+        assertEquals(T0, d.createdOn());
+        assertEquals(updatedOn, d.updatedOn());
+
+        // read now returns the new questions in the order sent, with the new version
+        JsonNode read = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals(3, read.at("/questionCount").asInt());
+        assertEquals(g.at("/questions/0/questionId").asText(), read.at("/questions/0/questionId").asText());
+        assertEquals(g.at("/updatedOn").asText(), read.at("/updatedOn").asText());
+        assertTrue(read.at("/description").isNull());
+    }
+
+    @Test
+    void secondUpdateWithTheOldVersionIs409Conflict() throws Exception {
+        storeGroup("ACTIVE");
+        put(cc(), groupPath("do_100", GROUP), UPDATE, 200);
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_CONFLICT");
+        assertEquals(1, repo.updates.size(), "nothing written for the stale save");
+    }
+
+    @Test
+    void updateWithTheNewVersionWorks() throws Exception {
+        storeGroup("ACTIVE");
+        String v2 = put(cc(), groupPath("do_100", GROUP), UPDATE, 200).at("/result/updatedOn").asText();
+        put(cc(), groupPath("do_100", GROUP), UPDATE.replace("2026-12-02T10:00:00.123Z", v2), 200);
+        assertEquals(2, repo.updates.size());
+    }
+
+    @Test
+    void updateNeedsUpdatedOnAndSessionId() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("\"updatedOn\": \"2026-12-02T10:00:00.123Z\",", ""), 400);
+        assertApiError(r, "api.rts.group.update", "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("updatedOn"), r.toString());
+        r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("2026-12-02T10:00:00.123Z", "yesterday"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("updatedOn"), r.toString());
+        r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("\"sessionId\": \"do_300\",", ""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("sessionId"), r.toString());
+        assertApiError(put(cc(), groupPath("prog1", GROUP), UPDATE, 400), "api.rts.group.update", "RTS_INVALID_REQUEST");
+        assertTrue(repo.updates.isEmpty());
+    }
+
+    @Test
+    void updateUsesTheCreateQuestionRules() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("\"correctOptionIds\": [\"a\", \"c\"]",
+                "\"correctOptionIds\": [\"z\"]"), 400);
+        assertTrue(r.at("/params/errmsg").asText().startsWith("questions[0].correctOptionIds"), r.toString());
+        r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("https://bucket.example/rts/visit.png",
+                "https://evil.example/x.png"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("questionImageUrl"), r.toString());
+        assertApiError(put(cc(), groupPath("do_100", GROUP),
+                "{ \"request\": { \"sessionId\": \"do_300\", \"updatedOn\": \"2026-12-02T10:00:00.123Z\", "
+                        + "\"title\": \"T\", \"questions\": [] } }", 400), "api.rts.group.update", "RTS_INVALID_REQUEST");
+        assertTrue(repo.updates.isEmpty());
+    }
+
+    @Test
+    void updateRefusesServerOwnedFields() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("\"title\":", "\"createdBy\": \"cc9\", \"title\":"), 400);
+        assertEquals("Unknown field: createdBy", r.at("/params/errmsg").asText());
+        r = put(cc(), groupPath("do_100", GROUP), UPDATE.replace("{ \"type\": \"TEXT\"",
+                "{ \"questionId\": \"8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01\", \"type\": \"TEXT\""), 400);
+        assertEquals("Unknown field: questionId", r.at("/params/errmsg").asText());
+    }
+
+    @Test
+    void updateOfALaunchedGroupIs409Locked() throws Exception {
+        storeGroup("ACTIVE");
+        repo.launched.add("do_100|do_300|" + GROUP);
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_GROUP_LOCKED");
+        assertTrue(repo.updates.isEmpty());
+    }
+
+    @Test
+    void updateOfADeletedGroupIs409() throws Exception {
+        storeGroup("DELETED");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_GROUP_DELETED");
+    }
+
+    @Test
+    void updateIsOnlyForContentCreatorsOfTheProgram() throws Exception {
+        storeGroup("ACTIVE");
+        assertApiError(put(token("cc9", List.of("CONTENT_CREATOR")), groupPath("do_100", GROUP), UPDATE, 403),
+                "api.rts.group.update", "RTS_FORBIDDEN");
+        assertApiError(put(token("cc1", List.of("PUBLIC")), groupPath("do_100", GROUP), UPDATE, 403),
+                "api.rts.group.update", "RTS_FORBIDDEN");
+        assertApiError(put(null, groupPath("do_100", GROUP), UPDATE, 401), "api.rts.group.update", "RTS_UNAUTHORIZED");
+        assertTrue(repo.updates.isEmpty());
+    }
+
+    @Test
+    void updateOfAnUnknownGroupOrWrongSessionIs404() throws Exception {
+        storeGroup("ACTIVE");
+        assertApiError(put(cc(), groupPath("do_100", "do_901"), UPDATE, 404), "api.rts.group.update", "RTS_NOT_FOUND");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE.replace("do_300", "do_301"), 404),
+                "api.rts.group.update", "RTS_NOT_FOUND");
+    }
+
+    @Test
+    void updateIsRateLimitedAndNeedsJson() throws Exception {
+        storeGroup("ACTIVE");
+        WebTestClient.RequestBodySpec spec = client.put().uri(groupPath("do_100", GROUP))
+                .contentType(MediaType.TEXT_PLAIN).header("x-authenticated-user-token", cc());
+        spec.bodyValue(UPDATE).exchange().expectStatus().isEqualTo(415);
+        redisCount.set(1000L);
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 429), "api.rts.group.update", "RTS_TOO_MANY_REQUESTS");
+        assertTrue(repo.updates.isEmpty());
+    }
+
+    @Test
+    void updateStoreDownIs503AndNothingIsIndexed() throws Exception {
+        storeGroup("ACTIVE");
+        repo.writeResult = Mono.error(RtsApiException.tryAgain());
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 503), "api.rts.group.update", "RTS_TRY_AGAIN");
+        assertTrue(indexed.isEmpty());
+        assertEquals(T0, repo.groups.get("do_100|do_300|" + GROUP).updatedOn(), "old version kept");
+    }
+
+    // ── #4 Delete ──────────
+
+    @Test
+    void deleteMarksTheGroupDeleted() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        assertEquals("api.rts.group.delete", r.at("/id").asText());
+        assertEquals(GROUP, r.at("/result/groupId").asText());
+        assertEquals("DELETED", r.at("/result/status").asText());
+        assertEquals(List.of("do_100|do_300|" + GROUP), repo.deletes);
+        QuestionGroupIndexer.GroupDocument d = indexed.get(indexed.size() - 1);
+        assertEquals("DELETED", d.status());
+        assertEquals("Design Understanding", d.title());
+        assertTrue(d.updatedOn().isAfter(T0));
+        assertReadError(get(cc(), readPath("do_100", GROUP, "do_300"), 409), "RTS_GROUP_DELETED");
+    }
+
+    @Test
+    void deletingAgainReturnsTheSameResultWithoutWriting() throws Exception {
+        storeGroup("ACTIVE");
+        delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        assertEquals("DELETED", r.at("/result/status").asText());
+        assertEquals(1, repo.deletes.size());
+    }
+
+    @Test
+    void deleteOfALaunchedGroupIs409Locked() throws Exception {
+        storeGroup("ACTIVE");
+        repo.launched.add("do_100|do_300|" + GROUP);
+        assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 409), "api.rts.group.delete", "RTS_GROUP_LOCKED");
+        assertTrue(repo.deletes.isEmpty());
+    }
+
+    @Test
+    void deleteChecksIdsAccessAndExistence() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = delete(cc(), readPath("do_100", GROUP, null), 400);
+        assertApiError(r, "api.rts.group.delete", "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("sessionId"), r.toString());
+        assertApiError(delete(null, readPath("do_100", GROUP, "do_300"), 401), "api.rts.group.delete", "RTS_UNAUTHORIZED");
+        assertApiError(delete(token("cc9", List.of("CONTENT_CREATOR")), readPath("do_100", GROUP, "do_300"), 403),
+                "api.rts.group.delete", "RTS_FORBIDDEN");
+        assertApiError(delete(cc(), readPath("do_100", "do_901", "do_300"), 404), "api.rts.group.delete", "RTS_NOT_FOUND");
+        assertTrue(repo.deletes.isEmpty());
+    }
+
+    @Test
+    void deleteIsRateLimitedAndStoreDownIs503() throws Exception {
+        storeGroup("ACTIVE");
+        repo.writeResult = Mono.error(RtsApiException.tryAgain());
+        assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 503), "api.rts.group.delete", "RTS_TRY_AGAIN");
+        assertTrue(indexed.isEmpty());
+        assertEquals("ACTIVE", repo.groups.get("do_100|do_300|" + GROUP).status());
+        redisCount.set(1000L);
+        assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 429), "api.rts.group.delete",
+                "RTS_TOO_MANY_REQUESTS");
+    }
 }

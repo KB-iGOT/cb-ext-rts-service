@@ -27,7 +27,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 class CassandraQuestionGroupRepositoryIT {
 
     @Test
-    void writesGroupAndQuestionsReadBackInOrder() {
+    void createReadUpdateDeleteAgainstTheRealTables() {
         String dc = System.getenv().getOrDefault("RTS_IT_CASSANDRA_DC", "datacenter1");
         String ks = System.getenv().getOrDefault("RTS_IT_CASSANDRA_KEYSPACE", "sunbird_courses");
         RtsApiSettings s = new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
@@ -61,17 +61,45 @@ class CassandraQuestionGroupRepositoryIT {
         assertEquals(Boolean.FALSE, repo.isLaunched("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20)));
         assertTrue(repo.findGroup("do_rtsit", "do_rtsit_s", "do_nothere").blockOptional(Duration.ofSeconds(20)).isEmpty());
 
+        // #3 Update: one logged batch across both tables; the old questions become DELETED, the new one ACTIVE
+        Instant later = now.plusMillis(5);
+        java.util.UUID replacement = ids.questionId();
+        repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s", groupId, "IT group v2", null,
+                "it-user-2", later), qs.stream().map(QuestionGroupRepository.QuestionRow::questionId).toList(),
+                List.of(new QuestionGroupRepository.QuestionRow(replacement, "TEXT", null, "{\"text\":\"Q4\"}", 50)))
+                .block(Duration.ofSeconds(20));
+        QuestionGroupRepository.StoredGroup v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+                .block(Duration.ofSeconds(20)).orElseThrow();
+        assertEquals("IT group v2", v2.title());
+        assertEquals(later, v2.updatedOn());
+        assertEquals("it-user-2", v2.updatedBy());
+        assertEquals(now, v2.createdOn(), "created fields kept");
+        List<QuestionGroupRepository.StoredQuestion> afterUpdate = repo.findQuestions("do_rtsit", groupId)
+                .collectList().block(Duration.ofSeconds(20));
+        assertEquals(List.of(replacement), afterUpdate.stream().filter(q -> "ACTIVE".equals(q.status()))
+                .map(QuestionGroupRepository.StoredQuestion::questionId).toList());
+        assertEquals(3, afterUpdate.stream().filter(q -> "DELETED".equals(q.status())).count());
+
+        // #4 Delete (soft)
+        repo.markDeleted("do_rtsit", "do_rtsit_s", groupId, "it-user-2", later.plusMillis(1))
+                .block(Duration.ofSeconds(20));
+        assertEquals("DELETED", repo.findGroup("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20))
+                .orElseThrow().status());
+
         CqlSession session = sessions.session().block(Duration.ofSeconds(20));
         try {
-            Row g = session.execute("SELECT title, batch_id, created_on, status FROM rts_question_group "
+            Row g = session.execute("SELECT title, description, batch_id, created_on, status FROM rts_question_group "
                     + "WHERE program_id = ? AND session_id = ? AND group_id = ?", "do_rtsit", "do_rtsit_s", groupId)
                     .one();
-            assertEquals("IT group", g.getString("title"));
+            assertEquals("IT group v2", g.getString("title"));
+            assertNull(g.getString("description"));
             assertNull(g.getString("batch_id"));
             assertEquals(now, g.getInstant("created_on"));
+            assertEquals("DELETED", g.getString("status"));
             List<Row> rows = session.execute("SELECT question_id, type FROM rts_question WHERE program_id = ? "
                     + "AND group_id = ?", "do_rtsit", groupId).all();
-            assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD"), rows.stream().map(r -> r.getString("type")).toList());
+            assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD", "TEXT"),
+                    rows.stream().map(r -> r.getString("type")).toList());
             assertEquals(qs.get(0).questionId(), rows.get(0).getUuid("question_id"));
         } finally {
             session.execute("DELETE FROM rts_question WHERE program_id = ? AND group_id = ?", "do_rtsit", groupId);
