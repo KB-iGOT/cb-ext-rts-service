@@ -1,5 +1,6 @@
 package com.igot.cb;
 
+import com.igot.cb.websocket.common.RtsError;
 import com.nimbusds.jwt.JWTClaimsSet;
 import java.util.ArrayList;
 import java.util.Collection;
