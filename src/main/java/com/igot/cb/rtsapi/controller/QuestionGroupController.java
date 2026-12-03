@@ -73,7 +73,7 @@ public class QuestionGroupController {
                 .build();
     }
 
-    @PostMapping(Constants.BASE_PATH_QUESTION_GROUP)
+    @PostMapping(Constants.PATH_QUESTION_GROUP)
     public Mono<ResponseEntity<Map<String, Object>>> create(
             @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
             @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
@@ -94,13 +94,13 @@ public class QuestionGroupController {
      * #2 Read interaction: {@code GET /rts/v1/program/{programId}/question-group/{groupId}?sessionId=}. Read only, so no
      * write rate limit; ids are validated before use.
      */
-    @GetMapping(Constants.PATH_GROUP_BY_ID)
+    @GetMapping(Constants.PATH_PROGRAM_QUESTION_GROUP)
     public Mono<ResponseEntity<Map<String, Object>>> read(
             @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
             @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
-            @PathVariable(Constants.PATH_VAR_PROGRAM_ID) String programId,
-            @PathVariable(Constants.PATH_VAR_GROUP_ID) String groupId,
-            @RequestParam(name = Constants.PARAM_SESSION_ID, required = false) String sessionId) {
+            @PathVariable(Constants.KEY_PROGRAM_ID) String programId,
+            @PathVariable(Constants.KEY_GROUP_ID) String groupId,
+            @RequestParam(name = Constants.KEY_SESSION_ID, required = false) String sessionId) {
         String msgId = ApiResponses.msgId(requestId);
         return users.resolve(token)
                 .flatMap(user -> service.read(user, programId, sessionId, groupId))

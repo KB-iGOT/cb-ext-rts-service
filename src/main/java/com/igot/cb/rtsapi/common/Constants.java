@@ -174,14 +174,16 @@ public final class Constants {
     public static final String RESPONSE_CODE_SERVER_ERROR = "SERVER_ERROR";
 
     // ── HTTP ──────────
-    public static final String BASE_PATH_QUESTION_GROUP = "/rts/v1/question-group";
+    // paths as in the API contract (base path /rts/v1); path variables / query param use the KEY_* names
+    // (programId, groupId, sessionId), the same names as in the request and response JSON
+    public static final String API_BASE_PATH = "/rts/v1";
+    /** #1 Create: POST /rts/v1/question-group */
+    public static final String PATH_QUESTION_GROUP = API_BASE_PATH + "/question-group";
+    /** #2 Read (GET), #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{groupId} */
+    public static final String PATH_PROGRAM_QUESTION_GROUP = API_BASE_PATH + "/program/{" + KEY_PROGRAM_ID
+            + "}/question-group/{" + KEY_GROUP_ID + "}";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
     public static final String API_ID_GROUP_READ = "api.rts.group.read";
-    /** #2 Read / #3 Update / #4 Delete: one interaction of a program. */
-    public static final String PATH_GROUP_BY_ID = "/rts/v1/program/{programId}/question-group/{groupId}";
-    public static final String PATH_VAR_PROGRAM_ID = "programId";
-    public static final String PATH_VAR_GROUP_ID = "groupId";
-    public static final String PARAM_SESSION_ID = "sessionId";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";
