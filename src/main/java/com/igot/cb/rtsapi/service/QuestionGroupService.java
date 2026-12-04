@@ -10,7 +10,9 @@ import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
+import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupCopy;
 import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
@@ -43,7 +45,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete (Content Creator, program session). The group and its
+ * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete, #5 Copy, #6 Search (Content Creator, program session). The group and its
  * questions are saved together (one logged batch); the portal then adds the group to the session's sessionResources
  * (content update). No rts_session_link row is written here: that row is created only at Launch, and from then on the
  * interaction is locked (no update or delete; it can still be read and copied).
@@ -62,6 +64,7 @@ public class QuestionGroupService {
     private final IdGenerator ids;
     private final ObjectMapper mapper;
     private final int maxResourcesPerSession;
+    private final int maxTitleLength;
     private final Timestamps timestamps;
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
@@ -76,6 +79,7 @@ public class QuestionGroupService {
         this.ids = ids;
         this.mapper = mapper;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
+        this.maxTitleLength = settings.limits().maxTitleLength();
         this.timestamps = new Timestamps(settings.timestampFormat());
     }
 
@@ -213,11 +217,13 @@ public class QuestionGroupService {
      * #6 Search (library): the program's ACTIVE program-level interactions, newest first, from Elasticsearch. Only a
      * Content Creator of the program may list them (checked against the program's draft hierarchy before the index is
      * queried, so another program's interactions can't be listed by changing programId). filters.createdBy narrows
-     * the list to one user's interactions; it reveals nothing more, as the caller may already list them all. Errors: 400, 403, 404 program, 503 (content-service or Elasticsearch unavailable).
+     * the list to one user's interactions; it reveals nothing more, as the caller may already list them all. Without
+     * programId: the caller's own interactions in all programs (see searchOwn). Each item carries its programId, as
+     * #5 Copy needs it. Errors: 400, 403, 404 program, 503 (content-service or Elasticsearch unavailable).
      */
     public Mono<Map<String, Object>> search(RequestUser user, SearchGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateSearch(request))
-                .flatMap(q -> programs.readDraftHierarchy(q.programId())
+                .flatMap(q -> q.programId() == null ? searchOwn(user, q) : programs.readDraftHierarchy(q.programId())
                         .flatMap(program -> {
                             access.requireContentCreator(user, program);
                             log.debug("Search: program={} createdBy={} page={} limit={}", q.programId(), q.createdBy(), q.page(),
@@ -227,12 +233,30 @@ public class QuestionGroupService {
                         .map(page -> searchResult(page, q)));
     }
 
+    /**
+     * #6 without programId ("Use existing"): the caller's own ACTIVE program-level interactions in all programs.
+     * createdBy always comes from the token; a filters.createdBy naming someone else is rejected (400), so no other
+     * user's interactions can be listed. Needs a content creator role only, as nothing beyond the caller's own work is
+     * returned.
+     */
+    private Mono<Map<String, Object>> searchOwn(RequestUser user, GroupSearch q) {
+        access.requireContentCreatorRole(user);
+        if (q.createdBy() != null && !q.createdBy().equals(user.userId())) {
+            return Mono.error(RtsApiException.invalid(String.format(Constants.VAL_CREATED_BY_SELF,
+                    String.format(Constants.FIELD_CHILD, Constants.KEY_FILTERS, Constants.KEY_CREATED_BY))));
+        }
+        log.debug("Search: own interactions in all programs: user={} page={} limit={}", user.userId(), q.page(),
+                q.limit());
+        return library.search(null, user.userId(), q.from(), q.limit()).map(page -> searchResult(page, q));
+    }
+
     private Map<String, Object> searchResult(QuestionGroupSearch.Page page, GroupSearch q) {
         List<Map<String, Object>> items = new ArrayList<>();
         for (QuestionGroupSearch.Hit h : page.items()) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put(Constants.KEY_GROUP_ID, h.groupId());
             m.put(Constants.KEY_TITLE, h.title());
+            m.put(Constants.KEY_PROGRAM_ID, h.programId());
             m.put(Constants.KEY_SESSION_ID, h.sessionId());
             m.put(Constants.KEY_CREATED_BY, h.createdBy());
             m.put(Constants.KEY_CREATED_ON, timestamps.format(h.createdOn()));
@@ -285,6 +309,18 @@ public class QuestionGroupService {
         return result;
     }
 
+    /** The #5 copy result: the create result with sourceGroupId right after groupId (as in the contract). */
+    private static Map<String, Object> withSource(Map<String, Object> result, String sourceGroupId) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        result.forEach((k, v) -> {
+            m.put(k, v);
+            if (Constants.KEY_GROUP_ID.equals(k)) {
+                m.put(Constants.KEY_SOURCE_GROUP_ID, sourceGroupId);
+            }
+        });
+        return m;
+    }
+
     private Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put(Constants.KEY_GROUP_ID, g.groupId());
@@ -310,14 +346,7 @@ public class QuestionGroupService {
      */
     @SuppressWarnings("unchecked")
     private Map<String, Object> storedView(StoredGroup group, StoredQuestion q) {
-        Map<String, Object> body;
-        try {
-            body = mapper.readValue(q.body(), Map.class);
-        } catch (JsonProcessingException e) {
-            log.error("Stored question body could not be parsed: program={} group={} question={} error={}",
-                    group.programId(), group.groupId(), q.questionId(), e.getOriginalMessage());
-            throw RtsApiException.serverError(Constants.MSG_BODY_NOT_READ);
-        }
+        Map<String, Object> body = storedBody(group, q);
         List<Map<String, Object>> options = new ArrayList<>();
         Object stored = body.get(Constants.KEY_OPTIONS);
         if (stored instanceof List<?> list) {
@@ -333,6 +362,120 @@ public class QuestionGroupService {
                 correct instanceof List<?> c ? (List<String>) c : List.of(), q.maxChars());
     }
 
+    /** A stored question's body JSON. Bad stored data is logged with its keys (not its content) and becomes a 500. */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> storedBody(StoredGroup group, StoredQuestion q) {
+        try {
+            return mapper.readValue(q.body(), Map.class);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            log.error("Stored question body could not be parsed: program={} group={} question={} error={}",
+                    group.programId(), group.groupId(), q.questionId(), e.getClass().getSimpleName());
+            throw RtsApiException.serverError(Constants.MSG_BODY_NOT_READ);
+        }
+    }
+
+    /**
+     * #5 Copy (Content Creator, "Use existing"): a new interaction in a session of the same program, or of another
+     * program the caller is a content creator of (then only the caller's own program-level interaction, else 404), with the
+     * source's title (or the given one), description and ACTIVE questions; new groupId and questionIds, sourceGroupId
+     * = the source. The source is not changed, and it may be launched (copying is how a launched interaction is
+     * reused). Checks, in order: ids and body → (batch copy not available yet, 403) → Content Creator of the target
+     * program → source exists (404; from another program: created by the caller and program-level), not deleted (409 RTS_GROUP_DELETED) → its questions still meet today's rules (400) →
+     * target session in the target program (404) with room (409 RTS_RESOURCE_LIMIT_REACHED). Written like #1 Create.
+     */
+    public Mono<Map<String, Object>> copy(RequestUser user, CopyGroupBody.Request request) {
+        return Mono.fromCallable(() -> validator.validateCopy(request))
+                .flatMap(copy -> {
+                    if (copy.targetBatchId() != null) {
+                        // needs the batch-coordinator check (KB-16471)
+                        return Mono.error(RtsApiException.forbidden(Constants.MSG_BATCH_COPY_NOT_AVAILABLE));
+                    }
+                    // the target program: the caller must be its content creator (same program: also the source's)
+                    return programs.readDraftHierarchy(copy.targetProgramId())
+                            .flatMap(program -> {
+                                access.requireContentCreator(user, program);
+                                log.debug("Copy: content creator check passed: program={} user={} crossProgram={}",
+                                        copy.targetProgramId(), user.userId(), copy.crossProgram());
+                                return repository.findGroup(copy.programId(), copy.sessionId(), copy.groupId())
+                                        .filter(source -> !copy.crossProgram() || ownProgramLevel(user, source))
+                                        .switchIfEmpty(Mono.error(() ->
+                                                RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                                        .flatMap(source -> copyFrom(user, copy, source, program));
+                            });
+                });
+    }
+
+    /**
+     * From another program only the caller's own program-level interactions can be copied (as #6 lists them without
+     * programId). Anything else is reported as not found, so other creators' interactions are not revealed.
+     */
+    private static boolean ownProgramLevel(RequestUser user, StoredGroup source) {
+        boolean own = user.userId().equals(source.createdBy()) && source.batchId() == null;
+        if (!own) {
+            log.debug("Copy: source in another program is not the caller's own: group={} user={}", source.groupId(),
+                    user.userId());
+        }
+        return own;
+    }
+
+    private Mono<Map<String, Object>> copyFrom(RequestUser user, GroupCopy copy, StoredGroup source,
+            ProgramView program) {
+        log.debug("Copy: source found: group={} status={}", source.groupId(), source.status());
+        if (Constants.STATUS_DELETED.equals(source.status())) {
+            return Mono.error(deleted());
+        }
+        return repository.findQuestions(source.programId(), source.groupId())
+                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                .map(q -> copiedQuestion(source, q))
+                .collectList()
+                .flatMap(questions -> {
+                    NewGroup group = validator.validateCopySource(new CreateGroupBody.Request(copy.targetProgramId(),
+                            copy.targetSessionId(), null, copyTitle(copy, source), source.description(), questions));
+                    return save(user, group, program, source.groupId());
+                });
+    }
+
+    /** The given title, else "source title (Copy)", shortening the source title so the whole fits the title limit. */
+    private String copyTitle(GroupCopy copy, StoredGroup source) {
+        if (copy.title() != null) {
+            return copy.title();
+        }
+        String base = source.title() == null ? Constants.EMPTY : source.title().strip();
+        int room = Math.max(0, maxTitleLength - Constants.COPY_TITLE_SUFFIX.length());
+        if (base.length() > room) {
+            base = base.substring(0, room).strip();
+        }
+        return base + Constants.COPY_TITLE_SUFFIX;
+    }
+
+    /** A stored question as a create-request question, so the copy goes through the same rules as #1 Create. */
+    private CreateGroupBody.Question copiedQuestion(StoredGroup source, StoredQuestion q) {
+        Map<String, Object> body = storedBody(source, q);
+        List<CreateGroupBody.Option> options = null;
+        if (body.get(Constants.KEY_OPTIONS) instanceof List<?> list) {
+            options = new ArrayList<>();
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> om) {
+                    options.add(new CreateGroupBody.Option(text(om.get(Constants.KEY_ID)),
+                            text(om.get(Constants.KEY_TEXT)), text(om.get(Constants.KEY_IMAGE_URL))));
+                }
+            }
+        }
+        List<String> correct = null;
+        if (body.get(Constants.KEY_CORRECT_OPTION_IDS) instanceof List<?> ids) {
+            correct = new ArrayList<>();
+            for (Object id : ids) {
+                correct.add(text(id));
+            }
+        }
+        return new CreateGroupBody.Question(q.type(), q.mode(), text(body.get(Constants.KEY_TEXT)),
+                text(body.get(Constants.KEY_QUESTION_IMAGE_URL)), options, correct, q.maxChars());
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : String.valueOf(value);
+    }
+
     /**
      * Result fields as in the contract: groupId, programId, sessionId, batchId, questionCount, updatedOn and questions
      * (with their new questionIds, so the editor can send a partial update straight away).
@@ -346,11 +489,13 @@ public class QuestionGroupService {
                                 Constants.MSG_BATCH_CREATE_NOT_AVAILABLE));
                     }
                     return programs.readDraftHierarchy(group.programId())
-                            .flatMap(program -> save(user, group, program));
+                            .flatMap(program -> save(user, group, program, null));
                 });
     }
 
-    private Mono<Map<String, Object>> save(RequestUser user, NewGroup group, ProgramView program) {
+    /** sourceGroupId: the interaction this one was copied from (#5), null for #1 Create. */
+    private Mono<Map<String, Object>> save(RequestUser user, NewGroup group, ProgramView program,
+            String sourceGroupId) {
         access.requireContentCreator(user, program);
         ProgramView.Session session = program.findOfflineSession(group.sessionId())
                 .orElseThrow(() -> RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND));
@@ -361,7 +506,7 @@ public class QuestionGroupService {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         String groupId = ids.groupId();
         GroupRow row = new GroupRow(group.programId(), group.sessionId(), groupId, group.batchId(), group.title(),
-                group.description(), null, Constants.STATUS_ACTIVE, user.userId(), now);
+                group.description(), sourceGroupId, Constants.STATUS_ACTIVE, user.userId(), now);
         List<QuestionRow> rows = new ArrayList<>();
         List<Map<String, Object>> questions = new ArrayList<>();
         for (NewQuestion q : group.questions()) {
@@ -375,9 +520,11 @@ public class QuestionGroupService {
         return repository.create(row, rows)
                 .doOnSuccess(v -> indexer.index(doc).subscribe())
                 .then(Mono.fromSupplier(() -> {
-                    log.info("Question group created: group={} program={} session={} questions={} by={}", groupId,
-                            group.programId(), group.sessionId(), rows.size(), user.userId());
-                    return result(groupId, group.programId(), group.sessionId(), group.batchId(), now, questions);
+                    log.info("Question group created: group={} program={} session={} questions={} source={} by={}",
+                            groupId, group.programId(), group.sessionId(), rows.size(), sourceGroupId, user.userId());
+                    Map<String, Object> result = result(groupId, group.programId(), group.sessionId(),
+                            group.batchId(), now, questions);
+                    return sourceGroupId == null ? result : withSource(result, sourceGroupId);
                 }));
     }
 

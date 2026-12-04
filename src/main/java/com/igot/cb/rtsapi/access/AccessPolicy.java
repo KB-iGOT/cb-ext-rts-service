@@ -29,4 +29,14 @@ public class AccessPolicy {
             throw RtsApiException.forbidden(Constants.MSG_CONTENT_CREATOR_ONLY);
         }
     }
+
+    /**
+     * A content creator role (token user_roles), without a program. Only for reads of the caller's own data, such as
+     * #6 search of their own interactions in all their programs.
+     */
+    public void requireContentCreatorRole(RequestUser user) {
+        if (!user.hasAnyRole(settings.contentCreatorRoles())) {
+            throw RtsApiException.forbidden(Constants.MSG_CONTENT_CREATOR_ROLE_ONLY);
+        }
+    }
 }

@@ -107,6 +107,8 @@ public final class Constants {
 
     // ── Caller-facing messages (params.errmsg) ──────────
     public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
+    public static final String MSG_BATCH_COPY_NOT_AVAILABLE = "Copying an interaction to a batch is not available yet";
+    public static final String MSG_COPY_SOURCE_INVALID = "The interaction being copied no longer meets the current rules: %s";
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
     public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
     public static final String MSG_GROUP_DELETED = "This interaction has been deleted";
@@ -116,11 +118,13 @@ public final class Constants {
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
     public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
     public static final String VAL_CREATED_BY_FILTER = "%s: must be a user id (leave it out for all)";
+    public static final String VAL_CREATED_BY_SELF = "%s: must be your own user id when programId is left out";
     public static final String VAL_MIN = "%s: must be %d or more";
     public static final String VAL_RANGE = "%s: must be %d-%d";
     public static final String VAL_PAGE_WINDOW = "page: (page + 1) x limit must be %d or less";
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
     public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
+    public static final String MSG_CONTENT_CREATOR_ROLE_ONLY = "Only a content creator can do this";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
@@ -232,6 +236,13 @@ public final class Constants {
     public static final String KEY_LIMIT = "limit";
     public static final String KEY_TOTAL_COUNT = "totalCount";
     public static final String KEY_ITEMS = "items";
+    /** #5 Copy interaction: POST /rts/v1/question-group/copy */
+    public static final String PATH_QUESTION_GROUP_COPY = PATH_QUESTION_GROUP + "/copy";
+    public static final String API_ID_GROUP_COPY = "api.rts.group.copy";
+    // #5 copy request
+    public static final String KEY_TARGET = "target";
+    /** Added to the source title when the copy request has no title. */
+    public static final String COPY_TITLE_SUFFIX = " (Copy)";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";

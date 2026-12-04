@@ -422,9 +422,18 @@ class QuestionGroupValidatorTest {
     }
 
     @Test
+    void searchWithoutProgramIdIsAllPrograms() {
+        com.igot.cb.rtsapi.model.GroupSearch q = validator.validateSearch(searchReq(null, null, 1, 10));
+        assertNull(q.programId(), "left out = all programs (the service limits it to the caller's own)");
+        assertEquals(10, q.from());
+        assertTrue(searchError(searchReq(null, "cc1' OR 1", null, null)).contains("filters.createdBy"));
+    }
+
+    @Test
     void searchRejectsBadValues() {
         assertThrows(RtsApiException.class, () -> validator.validateSearch(null));
-        assertTrue(searchError(searchReq(null, null, null, null)).contains("programId"));
+        assertTrue(searchError(searchReq("prog", null, null, null)).contains("programId: must be a content id"));
+        assertTrue(searchError(searchReq("", null, null, null)).contains("programId"), "empty is not left out");
         assertTrue(searchError(searchReq("do_100", "  ", null, null)).contains("filters.createdBy: must be a user id"));
         assertTrue(searchError(searchReq("do_100", "cc1\" OR \"1", null, null)).contains("filters.createdBy"));
         assertTrue(searchError(searchReq("do_100", "a".repeat(65), null, null)).contains("filters.createdBy"));
@@ -434,5 +443,69 @@ class QuestionGroupValidatorTest {
         assertTrue(searchError(searchReq("do_100", null, 20, 50)).contains("1000"));
         validator.validateSearch(searchReq("do_100", null, 19, 50));
         assertTrue(searchError(searchReq("do_100", null, Integer.MAX_VALUE, 50)).contains("1000"), "no overflow");
+    }
+
+    // ── #5 Copy ──────────
+
+    static com.igot.cb.rtsapi.model.CopyGroupBody.Request copyReq(String targetProgram, String targetSession,
+            String batchId, String title) {
+        return new com.igot.cb.rtsapi.model.CopyGroupBody.Request("do_100", "do_300", "do_900",
+                new com.igot.cb.rtsapi.model.CopyGroupBody.Target(targetProgram, targetSession, batchId), title);
+    }
+
+    String copyError(com.igot.cb.rtsapi.model.CopyGroupBody.Request r) {
+        return assertThrows(RtsApiException.class, () -> validator.validateCopy(r)).getMessage();
+    }
+
+    @Test
+    void copyTakesSourceTargetAndOptionalTitle() {
+        com.igot.cb.rtsapi.model.GroupCopy c = validator.validateCopy(copyReq("do_100", "do_301", null, null));
+        assertEquals("do_100", c.programId());
+        assertEquals("do_300", c.sessionId());
+        assertEquals("do_900", c.groupId());
+        assertEquals("do_301", c.targetSessionId());
+        assertNull(c.targetBatchId());
+        assertNull(c.title(), "no title = named from the source");
+        assertEquals("Mine", validator.validateCopy(copyReq("do_100", "do_301", "", "  Mine ")).title());
+        assertEquals("b-1", validator.validateCopy(copyReq("do_100", "do_301", "b-1", null)).targetBatchId());
+        assertEquals("do_100", c.targetProgramId());
+        assertFalse(c.crossProgram());
+    }
+
+    @Test
+    void copyToAnotherProgramIsAccepted() {
+        com.igot.cb.rtsapi.model.GroupCopy c = validator.validateCopy(copyReq("do_500", "do_600", null, null));
+        assertEquals("do_100", c.programId(), "the source's program");
+        assertEquals("do_500", c.targetProgramId());
+        assertEquals("do_600", c.targetSessionId());
+        assertTrue(c.crossProgram());
+    }
+
+    @Test
+    void copyRejectsBadValues() {
+        assertThrows(RtsApiException.class, () -> validator.validateCopy(null));
+        assertTrue(copyError(new com.igot.cb.rtsapi.model.CopyGroupBody.Request("do_100", "do_300", "do_900", null,
+                null)).contains("target: is required"));
+        assertTrue(copyError(copyReq(null, "do_301", null, null)).contains("target.programId: must be a content id"));
+        assertTrue(copyError(copyReq("do_100", "s1", null, null)).contains("target.sessionId"));
+        assertTrue(copyError(copyReq("do_100", "do_301", "b 1", null)).contains("target.batchId"));
+        assertTrue(copyError(copyReq("do_100", "do_301", null, "x".repeat(201))).contains("title: at most 200"));
+        String both = copyError(new com.igot.cb.rtsapi.model.CopyGroupBody.Request("do_100", null, "g1",
+                new com.igot.cb.rtsapi.model.CopyGroupBody.Target("do_100", "do_301", null), null));
+        assertTrue(both.contains("sessionId: must be a content id") && both.contains("groupId: must be a content id"),
+                "all problems reported together: " + both);
+    }
+
+    @Test
+    void copiedContentMustMeetTheCurrentRules() {
+        Request ok = new Request("do_100", "do_301", null, "T (Copy)", null, List.of(
+                new Question("TEXT", null, "Q", null, null, null, 100)));
+        assertEquals("do_301", validator.validateCopySource(ok).sessionId());
+        Request stale = new Request("do_100", "do_301", null, "T (Copy)", null, List.of(
+                new Question("TEXT", null, "Q", null, null, null, 500)));
+        RtsApiException e = assertThrows(RtsApiException.class, () -> validator.validateCopySource(stale));
+        assertEquals(ErrorCodes.INVALID_REQUEST, e.code());
+        assertTrue(e.getMessage().startsWith("The interaction being copied no longer meets the current rules: "
+                + "questions[0].maxChars"), e.getMessage());
     }
 }

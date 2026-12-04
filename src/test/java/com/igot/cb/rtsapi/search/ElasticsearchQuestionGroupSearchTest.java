@@ -27,7 +27,7 @@ class ElasticsearchQuestionGroupSearchTest {
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final String HITS = """
             { "hits": { "total": 7, "hits": [
-              { "_source": { "groupId": "do_1", "title": "T1", "sessionId": "do_300", "createdBy": "cc1",
+              { "_source": { "groupId": "do_1", "title": "T1", "programId": "do_100", "sessionId": "do_300", "createdBy": "cc1",
                              "createdOn": "2026-12-01T10:00:00.123Z" } },
               { "_source": { "groupId": "do_2", "title": "T2", "sessionId": "do_301", "createdBy": "cc3",
                              "createdOn": "not-a-date" } } ] } }
@@ -84,11 +84,12 @@ class ElasticsearchQuestionGroupSearchTest {
         assertEquals("batchId", q.at("/query/bool/must_not/0/exists/field").asText());
         assertEquals("desc", q.at("/sort/0/createdOn").asText());
         assertEquals("asc", q.at("/sort/1/groupId").asText());
-        assertEquals("[\"groupId\",\"title\",\"sessionId\",\"createdBy\",\"createdOn\"]", q.at("/_source").toString());
+        assertEquals("[\"groupId\",\"title\",\"programId\",\"sessionId\",\"createdBy\",\"createdOn\"]",
+                q.at("/_source").toString());
 
         assertEquals(7, page.totalCount());
         assertEquals(2, page.items().size());
-        assertEquals(new QuestionGroupSearch.Hit("do_1", "T1", "do_300", "cc1",
+        assertEquals(new QuestionGroupSearch.Hit("do_1", "T1", "do_100", "do_300", "cc1",
                 Instant.parse("2026-12-01T10:00:00.123Z")), page.items().get(0));
         assertNull(page.items().get(1).createdOn(), "one bad date does not fail the page");
     }
@@ -99,6 +100,18 @@ class ElasticsearchQuestionGroupSearchTest {
         JsonNode filter = MAPPER.readTree(bodies.get(0)).at("/query/bool/filter");
         assertEquals(2, filter.size());
         assertTrue(!filter.toString().contains("createdBy"), filter.toString());
+    }
+
+    @Test
+    void withoutProgramIdOnlyTheUsersOwnAreSearchedInAllPrograms() throws Exception {
+        search(200, HITS, 0).search(null, "cc1", 0, 20).block(Duration.ofSeconds(5));
+        JsonNode q = MAPPER.readTree(bodies.get(0));
+        JsonNode filter = q.at("/query/bool/filter");
+        assertEquals(2, filter.size());
+        assertTrue(!filter.toString().contains("programId"), filter.toString());
+        assertEquals("ACTIVE", filter.at("/0/term/status").asText());
+        assertEquals("cc1", filter.at("/1/term/createdBy").asText());
+        assertEquals("batchId", q.at("/query/bool/must_not/0/exists/field").asText(), "program-level only");
     }
 
     @Test
