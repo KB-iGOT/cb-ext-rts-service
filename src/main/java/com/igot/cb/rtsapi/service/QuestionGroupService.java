@@ -8,6 +8,7 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.integration.CoordinatorClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.model.CopyGroupBody;
@@ -19,6 +20,8 @@ import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
+import com.igot.cb.rtsapi.repository.BatchRepository;
+import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupChange;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
@@ -45,7 +48,9 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
 /**
- * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete, #5 Copy, #6 Search (Content Creator, program session). The group and its
+ * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete, #5 Copy, #6 Search. Content Creators work on program-level
+ * interactions (no batchId); a Program Coordinator or trainer works on interactions of the batches they manage
+ * (batchId set; see AccessPolicy.requireBatchRights) and may read the program-level ones. The group and its
  * questions are saved together (one logged batch); the portal then adds the group to the session's sessionResources
  * (content update). No rts_session_link row is written here: that row is created only at Launch, and from then on the
  * interaction is locked (no update or delete; it can still be read and copied).
@@ -63,13 +68,16 @@ public class QuestionGroupService {
     private final QuestionGroupSearch library;
     private final IdGenerator ids;
     private final ObjectMapper mapper;
+    private final CoordinatorClient coordinators;
+    private final BatchRepository batches;
     private final int maxResourcesPerSession;
+    private final int maxResourcesPerBatchSession;
     private final int maxTitleLength;
     private final Timestamps timestamps;
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
             QuestionGroupRepository repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
-            ObjectMapper mapper, RtsApiSettings settings) {
+            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepository batches) {
         this.validator = validator;
         this.programs = programs;
         this.access = access;
@@ -78,27 +86,26 @@ public class QuestionGroupService {
         this.library = library;
         this.ids = ids;
         this.mapper = mapper;
+        this.coordinators = coordinators;
+        this.batches = batches;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
+        this.maxResourcesPerBatchSession = settings.coordination().maxResourcesPerBatchSession();
         this.maxTitleLength = settings.limits().maxTitleLength();
         this.timestamps = new Timestamps(settings.timestampFormat());
     }
 
     /**
-     * #2 Read: one interaction with its ACTIVE questions in creation order. Only a Content Creator of the program may
-     * read it (checked against the program's draft hierarchy first, so nothing is revealed to others). locked = the
-     * interaction has been launched in a batch of this session (then it can no longer be edited, only copied).
-     * Errors: 400 ids, 403 not a creator, 404 program / interaction not found, 409 RTS_GROUP_DELETED, 503.
+     * #2 Read: one interaction with its ACTIVE questions in creation order. Program access is checked first (Content
+     * Creator, or coordinator / trainer of the program), so nothing is revealed to others. Then by the interaction: a
+     * program-level one may be read by both (read-only for coordinators); a batch one by every coordinator / trainer of
+     * the program (also after the batch has ended), not by Content Creators. locked = launched in a batch of this session (then it can no
+     * longer be edited, only copied). Errors: 400 ids, 403, 404 program / interaction / batch, 409 RTS_GROUP_DELETED,
+     * 503.
      */
     public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String groupId) {
         // ids are checked before anything is called with them (defer: the program read is built only after that)
         return Mono.fromRunnable(() -> validator.validateGroupKey(programId, sessionId, groupId))
-                .then(Mono.defer(() -> programs.readDraftHierarchy(programId)))
-                .flatMap(program -> {
-                    access.requireContentCreator(user, program);
-                    log.debug("Read: content creator check passed: program={} user={}", programId, user.userId());
-                    return repository.findGroup(programId, sessionId, groupId);
-                })
-                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                .then(Mono.defer(() -> findAllowed(user, programId, sessionId, groupId, false)))
                 .flatMap(group -> {
                     log.debug("Read: interaction found: group={} status={}", groupId, group.status());
                     if (Constants.STATUS_DELETED.equals(group.status())) {
@@ -197,20 +204,97 @@ public class QuestionGroupService {
                 });
     }
 
-    /**
-     * Program access first (so nothing is revealed to others), then the interaction (404 if there is none). Called
-     * only after the ids are validated; defer: the program read is built when this step is reached.
-     */
+    /** #3 / #4: the interaction, if the caller may change it (see findAllowed). */
     private Mono<StoredGroup> findForChange(RequestUser user, String programId, String sessionId, String groupId) {
-        return Mono.defer(() -> programs.readDraftHierarchy(programId))
-                .flatMap(program -> {
-                    access.requireContentCreator(user, program);
-                    log.debug("Change: content creator check passed: program={} user={}", programId, user.userId());
-                    return repository.findGroup(programId, sessionId, groupId);
-                })
+        return findAllowed(user, programId, sessionId, groupId, true)
                 .doOnNext(g -> log.debug("Change: interaction found: group={} status={} updatedOn={}", groupId,
-                        g.status(), g.updatedOn()))
-                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)));
+                        g.status(), g.updatedOn()));
+    }
+
+    /**
+     * Program access first (so nothing is revealed to others), then the interaction (404 if there is none), then the
+     * rule for that interaction:
+     * <ul>
+     * <li>program-level (no batchId): read by its Content Creators and the program's coordinators / trainers; changed
+     * only by its Content Creators (403 for coordinators).</li>
+     * <li>batch (batchId): read by every coordinator / trainer of the program (as in the portal, other coordinators'
+     * batches can be viewed); changed only by those with rights on that batch (AccessPolicy.requireBatchManager: 403,
+     * or 409 RTS_BATCH_CLOSED once the batch has ended).</li>
+     * </ul>
+     * Called only after the ids are validated; defer: the program read is built when this step is reached.
+     */
+    private Mono<StoredGroup> findAllowed(RequestUser user, String programId, String sessionId, String groupId,
+            boolean change) {
+        return Mono.defer(() -> programs.readDraftHierarchy(programId))
+                .flatMap(program -> caller(user, programId, program)
+                        .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
+                                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                                .flatMap(group -> allow(user, caller, group, change).thenReturn(group))));
+    }
+
+    /**
+     * Who the caller is in this program: a Content Creator (coordinators not read), else a coordinator / trainer of it
+     * (read from cb-ext). Anyone else: 403, with the content creator message when the token has no coordinator role
+     * (as before coordinators were supported).
+     */
+    private Mono<Caller> caller(RequestUser user, String programId, ProgramView program) {
+        if (access.isContentCreator(user, program)) {
+            log.debug("Access: content creator: program={} user={}", programId, user.userId());
+            return Mono.just(new Caller(programId, program, true, null));
+        }
+        if (!access.hasCoordinatorRole(user)) {
+            return Mono.error(RtsApiException.forbidden(Constants.MSG_CONTENT_CREATOR_ONLY));
+        }
+        return members(user, programId).map(members -> new Caller(programId, program, false, members));
+    }
+
+    /**
+     * The program's coordinators (userId -> role code), when the caller is one of them; else 403. No cb-ext call for a
+     * token without a coordinator role.
+     */
+    private Mono<Map<String, String>> members(RequestUser user, String programId) {
+        if (!access.hasCoordinatorRole(user)) {
+            return Mono.error(RtsApiException.forbidden(Constants.MSG_COORDINATOR_ONLY));
+        }
+        return coordinators.coordinators(programId, user.token())
+                .doOnNext(members -> {
+                    String role = access.requireProgramMember(user, members);
+                    log.debug("Access: program member: program={} user={} role={}", programId, user.userId(), role);
+                });
+    }
+
+    /** The rule for one interaction (see findAllowed). */
+    private Mono<Void> allow(RequestUser user, Caller caller, StoredGroup group, boolean change) {
+        if (group.batchId() == null) {
+            if (change && !caller.contentCreator()) {
+                return Mono.error(RtsApiException.forbidden(Constants.MSG_CONTENT_CREATOR_ONLY));
+            }
+            return Mono.empty();
+        }
+        Mono<Map<String, String>> members = caller.coordinators() != null ? Mono.just(caller.coordinators())
+                : members(user, caller.programId());
+        // the batch must be in the program for a read too; viewing needs program membership only (as in the portal,
+        // a coordinator sees other coordinators' batches), changing needs rights on the batch
+        return members.flatMap(m -> batch(caller.programId(), group.batchId())
+                .doOnNext(batch -> {
+                    if (change) {
+                        access.requireBatchManager(user, caller.program(), m, batch);
+                    }
+                    log.debug("Access: batch check passed: group={} batch={} user={} change={}", group.groupId(),
+                            batch.batchId(), user.userId(), change);
+                }))
+                .then();
+    }
+
+    /** The batch in this program; 404 when the program has no such batch. */
+    private Mono<BatchView> batch(String programId, String batchId) {
+        return batches.findBatch(programId, batchId)
+                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_BATCH_NOT_FOUND)));
+    }
+
+    /** The caller in one program: Content Creator, or a coordinator / trainer with their program's coordinators. */
+    private record Caller(String programId, ProgramView program, boolean contentCreator,
+            Map<String, String> coordinators) {
     }
 
     /**
@@ -482,14 +566,37 @@ public class QuestionGroupService {
      */
     public Mono<Map<String, Object>> create(RequestUser user, CreateGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateCreate(request))
-                .flatMap(group -> {
-                    if (group.batchId() != null) {
-                        // needs the batch-coordinator check (KB-16471)
-                        return Mono.error(RtsApiException.forbidden(
-                                Constants.MSG_BATCH_CREATE_NOT_AVAILABLE));
+                .flatMap(group -> programs.readDraftHierarchy(group.programId())
+                        .flatMap(program -> group.batchId() == null ? save(user, group, program, null)
+                                : saveForBatch(user, group, program, null)));
+    }
+
+    /**
+     * A batch interaction (#1 with batchId): checks, in order: coordinator / trainer of the program (403) → batch in
+     * the program (404) → may manage it and it is running (403, 409 RTS_BATCH_CLOSED) → offline session of the program
+     * (404) → fewer than rtsapi.coordination.max-resources-per-batch-session ACTIVE interactions of this batch in the
+     * session (409 RTS_RESOURCE_LIMIT_REACHED). The session's own sessionResources (Content Creator's) don't count.
+     */
+    private Mono<Map<String, Object>> saveForBatch(RequestUser user, NewGroup group, ProgramView program,
+            String sourceGroupId) {
+        return members(user, group.programId())
+                .flatMap(members -> batch(group.programId(), group.batchId())
+                        .flatMap(batch -> {
+                            access.requireBatchManager(user, program, members, batch);
+                            program.findOfflineSession(group.sessionId())
+                                    .orElseThrow(() -> RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND));
+                            return repository.countActiveBatchGroups(group.programId(), group.sessionId(),
+                                    group.batchId());
+                        }))
+                .flatMap(count -> {
+                    log.debug("Create: batch session count: program={} session={} batch={} count={}",
+                            group.programId(), group.sessionId(), group.batchId(), count);
+                    if (count >= maxResourcesPerBatchSession) {
+                        return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.RESOURCE_LIMIT_REACHED,
+                                String.format(Constants.MSG_BATCH_SESSION_RESOURCE_LIMIT,
+                                        maxResourcesPerBatchSession)));
                     }
-                    return programs.readDraftHierarchy(group.programId())
-                            .flatMap(program -> save(user, group, program, null));
+                    return write(user, group, sourceGroupId);
                 });
     }
 
@@ -503,6 +610,11 @@ public class QuestionGroupService {
             throw new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.RESOURCE_LIMIT_REACHED,
                     String.format(Constants.MSG_SESSION_RESOURCE_LIMIT, maxResourcesPerSession));
         }
+        return write(user, group, sourceGroupId);
+    }
+
+    /** Writes the checked interaction and its questions, then indexes it (after the response). */
+    private Mono<Map<String, Object>> write(RequestUser user, NewGroup group, String sourceGroupId) {
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         String groupId = ids.groupId();
         GroupRow row = new GroupRow(group.programId(), group.sessionId(), groupId, group.batchId(), group.title(),
@@ -520,8 +632,9 @@ public class QuestionGroupService {
         return repository.create(row, rows)
                 .doOnSuccess(v -> indexer.index(doc).subscribe())
                 .then(Mono.fromSupplier(() -> {
-                    log.info("Question group created: group={} program={} session={} questions={} source={} by={}",
-                            groupId, group.programId(), group.sessionId(), rows.size(), sourceGroupId, user.userId());
+                    log.info("Question group created: group={} program={} session={} batch={} questions={} source={} "
+                            + "by={}", groupId, group.programId(), group.sessionId(), group.batchId(), rows.size(),
+                            sourceGroupId, user.userId());
                     Map<String, Object> result = result(groupId, group.programId(), group.sessionId(),
                             group.batchId(), now, questions);
                     return sourceGroupId == null ? result : withSource(result, sourceGroupId);

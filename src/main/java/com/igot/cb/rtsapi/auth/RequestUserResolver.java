@@ -43,11 +43,12 @@ public class RequestUserResolver {
             return Mono.error(RtsApiException.unauthorized());
         }
         String raw = IdentityVerifier.bearer(token);
-        String bearer = Constants.BEARER_PREFIX + (raw != null ? raw : token.trim());
+        String plain = raw != null ? raw : token.trim();
+        String bearer = Constants.BEARER_PREFIX + plain;
         return Mono.defer(() -> verifier.verify(bearer))
                 .switchIfEmpty(Mono.error(RtsApiException::unauthorized))
                 .map(id -> new RequestUser(id.userId(), id.name(),
-                        List.copyOf(IdentityVerifier.rolesAt(id.claims(), settings.roleClaim()))))
+                        List.copyOf(IdentityVerifier.rolesAt(id.claims(), settings.roleClaim())), plain))
                 .onErrorMap(e -> !(e instanceof RtsApiException), e -> RtsApiException.unauthorized());
     }
 }

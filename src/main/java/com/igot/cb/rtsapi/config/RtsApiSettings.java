@@ -21,14 +21,46 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
 @ConfigurationProperties(prefix = "rtsapi")
 public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
         Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
-        RateLimit rateLimit, Images images, String timestampFormat, Search search) {
+        RateLimit rateLimit, Images images, String timestampFormat, Search search, Coordination coordination) {
 
     /** timestampFormat: createdOn / updatedOn in responses (UTC); checked at start-up. */
+    @ConstructorBinding
     public RtsApiSettings {
         timestampFormat = timestampFormat == null || timestampFormat.isBlank() ? Constants.DEFAULT_TIMESTAMP_FORMAT
                 : timestampFormat;
         DateTimeFormatter.ofPattern(timestampFormat);
         search = search == null ? new Search(0, 0, 0) : search;
+        coordination = coordination == null ? new Coordination(null, null, null, null, null, 0) : coordination;
+    }
+
+    /** Without coordination settings (all defaults). */
+    public RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
+            Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
+            RateLimit rateLimit, Images images, String timestampFormat, Search search) {
+        this(roleClaim, contentCreatorRoles, allowDemoIdentity, cassandra, contentService, elasticsearch, limits,
+                rateLimit, images, timestampFormat, search, null);
+    }
+
+    /**
+     * Program Coordinators and trainers (NLT / SLT / SMT) on batch interactions. roles: token roles that may act as one
+     * (each caller must also be an active coordinator of the program in cb-ext). cbExtBaseUrl + coordinatorsPath: cb-ext's
+     * GET /v1/program/{id}/coordinators. cacheTtl: how long a program's coordinators are kept in Redis.
+     * maxResourcesPerBatchSession: interactions a batch may add to one session.
+     */
+    public record Coordination(List<String> roles, String cbExtBaseUrl, String coordinatorsPath, Duration timeout,
+            Duration cacheTtl, int maxResourcesPerBatchSession) {
+
+        public Coordination {
+            roles = roles == null || roles.isEmpty() ? Constants.DEFAULT_COORDINATOR_ROLES : List.copyOf(roles);
+            cbExtBaseUrl = cbExtBaseUrl == null || cbExtBaseUrl.isBlank() ? Constants.DEFAULT_CB_EXT_BASE_URL
+                    : cbExtBaseUrl;
+            coordinatorsPath = coordinatorsPath == null || coordinatorsPath.isBlank()
+                    ? Constants.DEFAULT_COORDINATORS_PATH : coordinatorsPath;
+            timeout = timeout == null ? Duration.ofSeconds(Constants.DEFAULT_CB_EXT_TIMEOUT_SECONDS) : timeout;
+            cacheTtl = cacheTtl == null ? Duration.ofMinutes(Constants.DEFAULT_COORDINATOR_CACHE_MINUTES) : cacheTtl;
+            maxResourcesPerBatchSession = maxResourcesPerBatchSession <= 0
+                    ? Constants.DEFAULT_MAX_RESOURCES_PER_BATCH_SESSION : maxResourcesPerBatchSession;
+        }
     }
 
     /**

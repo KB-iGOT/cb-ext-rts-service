@@ -88,6 +88,13 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     }
 
     @Override
+    public Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId) {
+        return Mono.just(groups.values().stream().filter(g -> g.programId().equals(programId)
+                && g.sessionId().equals(sessionId) && batchId.equals(g.batchId()) && "ACTIVE".equals(g.status()))
+                .count());
+    }
+
+    @Override
     public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
         return Mono.just(launched.contains(programId + "|" + sessionId + "|" + groupId));
     }
