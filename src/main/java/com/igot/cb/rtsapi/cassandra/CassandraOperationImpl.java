@@ -66,6 +66,30 @@ public class CassandraOperationImpl implements CassandraOperation {
     }
 
     @Override
+    public Mono<Void> updateAndInsertRecords(List<TableUpdate> updates, List<TableRecord> inserts) {
+        Flux<BoundStatement> updateStatements = Flux.defer(() -> Flux.fromIterable(updates))
+                .concatMap(u -> {
+                    List<Object> values = new ArrayList<>(u.updateAttributes().values());
+                    values.addAll(u.compositeKey().values());
+                    return bind(CassandraUtil.getUpdateStatement(u.keyspace(), u.table(), u.updateAttributes(),
+                            u.compositeKey()), values);
+                });
+        Flux<BoundStatement> insertStatements = Flux.defer(() -> Flux.fromIterable(inserts))
+                .concatMap(r -> {
+                    Map<String, Object> values = withoutNulls(r.values());
+                    return bind(CassandraUtil.getPreparedStatement(r.keyspace(), r.table(), values), values.values());
+                });
+        return Flux.concat(updateStatements, insertStatements)
+                .collectList()
+                .flatMap(statements -> {
+                    BatchStatementBuilder batch = BatchStatement.builder(DefaultBatchType.LOGGED);
+                    statements.forEach(batch::addStatement);
+                    return execute(batch.build());
+                })
+                .then().onErrorMap(e -> failure(Constants.OP_BATCH_WRITE, e));
+    }
+
+    @Override
     public Flux<Map<String, Object>> getRecordsByProperties(String keyspace, String table,
             Map<String, Object> propertyMap, List<String> fields, Integer limit) {
         return Mono.defer(() -> bind(CassandraUtil.getSelectStatement(keyspace, table, propertyMap, fields, limit),

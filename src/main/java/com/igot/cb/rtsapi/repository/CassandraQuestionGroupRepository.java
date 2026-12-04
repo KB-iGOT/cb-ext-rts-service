@@ -2,6 +2,7 @@ package com.igot.cb.rtsapi.repository;
 
 import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.cassandra.CassandraOperation.TableRecord;
+import com.igot.cb.rtsapi.cassandra.CassandraOperation.TableUpdate;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import java.time.Instant;
@@ -34,7 +35,8 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         // questions and group in one logged batch: Cassandra applies all of it or none (at most 10 + 1 rows)
         List<TableRecord> rows = new ArrayList<>();
         for (QuestionRow q : questions) {
-            rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION, questionRow(g, q)));
+            rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION,
+                    questionRow(g.programId(), g.groupId(), q, g.status(), g.createdBy(), g.createdOn())));
         }
         rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, groupRow(g)));
         return cassandra.insertRecords(rows);
@@ -42,11 +44,8 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
 
     @Override
     public Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId) {
-        Map<String, Object> key = new LinkedHashMap<>();
-        key.put(Constants.PROGRAM_ID, programId);
-        key.put(Constants.SESSION_ID, sessionId);
-        key.put(Constants.GROUP_ID, groupId);
-        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, key, null, 1)
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                        groupKey(programId, sessionId, groupId), null, 1)
                 .next()
                 .map(CassandraQuestionGroupRepository::toGroup);
     }
@@ -58,6 +57,56 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         key.put(Constants.GROUP_ID, groupId);
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION, key, QUESTION_FIELDS, null)
                 .map(CassandraQuestionGroupRepository::toQuestion);
+    }
+
+    @Override
+    public Mono<Void> update(GroupChange c, List<UUID> replacedQuestionIds, List<QuestionRow> questions) {
+        // one logged batch across both tables: the edit is applied completely or not at all. Within the question
+        // partition the batch is also isolated, so a reader sees either all the old questions or all the new ones.
+        List<TableUpdate> updates = new ArrayList<>();
+        Map<String, Object> group = new LinkedHashMap<>();
+        group.put(Constants.TITLE, c.title());
+        group.put(Constants.DESCRIPTION, c.description());
+        group.put(Constants.UPDATED_BY, c.updatedBy());
+        group.put(Constants.UPDATED_ON, c.updatedOn());
+        updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, group,
+                groupKey(c.programId(), c.sessionId(), c.groupId())));
+        for (UUID id : replacedQuestionIds) {
+            Map<String, Object> retired = new LinkedHashMap<>();
+            retired.put(Constants.STATUS, Constants.STATUS_DELETED);
+            retired.put(Constants.UPDATED_BY, c.updatedBy());
+            retired.put(Constants.UPDATED_ON, c.updatedOn());
+            Map<String, Object> key = new LinkedHashMap<>();
+            key.put(Constants.PROGRAM_ID, c.programId());
+            key.put(Constants.GROUP_ID, c.groupId());
+            key.put(Constants.QUESTION_ID, id);
+            updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION, retired, key));
+        }
+        List<TableRecord> inserts = new ArrayList<>();
+        for (QuestionRow q : questions) {
+            inserts.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION, questionRow(c.programId(),
+                    c.groupId(), q, Constants.STATUS_ACTIVE, c.updatedBy(), c.updatedOn())));
+        }
+        return cassandra.updateAndInsertRecords(updates, inserts);
+    }
+
+    @Override
+    public Mono<Void> markDeleted(String programId, String sessionId, String groupId, String deletedBy,
+            Instant deletedOn) {
+        Map<String, Object> set = new LinkedHashMap<>();
+        set.put(Constants.STATUS, Constants.STATUS_DELETED);
+        set.put(Constants.UPDATED_BY, deletedBy);
+        set.put(Constants.UPDATED_ON, deletedOn);
+        return cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
+                groupKey(programId, sessionId, groupId)).then();
+    }
+
+    private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.SESSION_ID, sessionId);
+        key.put(Constants.GROUP_ID, groupId);
+        return key;
     }
 
     @Override
@@ -106,20 +155,21 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         return m;
     }
 
-    static Map<String, Object> questionRow(GroupRow g, QuestionRow q) {
+    static Map<String, Object> questionRow(String programId, String groupId, QuestionRow q, String status, String by,
+            Instant at) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put(Constants.PROGRAM_ID, g.programId());
-        m.put(Constants.GROUP_ID, g.groupId());
+        m.put(Constants.PROGRAM_ID, programId);
+        m.put(Constants.GROUP_ID, groupId);
         m.put(Constants.QUESTION_ID, q.questionId());
         m.put(Constants.TYPE, q.type());
         m.put(Constants.MODE, q.mode());
         m.put(Constants.BODY, q.body());
         m.put(Constants.MAX_CHARS, q.maxChars());
-        m.put(Constants.STATUS, g.status());
-        m.put(Constants.CREATED_BY, g.createdBy());
-        m.put(Constants.CREATED_ON, g.createdOn());
-        m.put(Constants.UPDATED_BY, g.createdBy());
-        m.put(Constants.UPDATED_ON, g.createdOn());
+        m.put(Constants.STATUS, status);
+        m.put(Constants.CREATED_BY, by);
+        m.put(Constants.CREATED_ON, at);
+        m.put(Constants.UPDATED_BY, by);
+        m.put(Constants.UPDATED_ON, at);
         return m;
     }
 }

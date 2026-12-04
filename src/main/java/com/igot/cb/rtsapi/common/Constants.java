@@ -93,6 +93,8 @@ public final class Constants {
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
     public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
     public static final String MSG_GROUP_DELETED = "This interaction has been deleted";
+    public static final String MSG_GROUP_CHANGED = "This interaction was changed after you opened it; reload and try again";
+    public static final String MSG_GROUP_LOCKED = "This interaction has been launched and can no longer be changed";
     public static final String MSG_BODY_NOT_READ = "Stored question data could not be read, please contact support";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
     public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
@@ -118,6 +120,7 @@ public final class Constants {
     /** What failed, for the log line of a Cassandra error. */
     public static final String OP_INSERT = "insert into ";
     public static final String OP_BATCH_INSERT = "batch insert";
+    public static final String OP_BATCH_WRITE = "batch write";
     public static final String OP_READ = "read from ";
     public static final String OP_UPDATE = "update of ";
     public static final String OP_DELETE = "delete from ";
@@ -142,6 +145,7 @@ public final class Constants {
     public static final String VAL_AT_MOST = "%s: at most %d characters";
     public static final String VAL_IMAGE_URL = "%s: must be an https URL from the image upload";
     public static final String VAL_CONTENT_ID = "%s: must be a content id (do_...)";
+    public static final String VAL_TIMESTAMP = "%s: must be the updatedOn returned by the last read, unchanged";
     public static final String VAL_CONTROL_CHARACTERS = "%s: contains control characters";
     public static final String VAL_SEPARATOR = "; ";
     /** Field paths in validation messages: questions[0], questions[0].options[1].text ... */
@@ -184,6 +188,8 @@ public final class Constants {
             + "}/question-group/{" + KEY_GROUP_ID + "}";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
     public static final String API_ID_GROUP_READ = "api.rts.group.read";
+    public static final String API_ID_GROUP_UPDATE = "api.rts.group.update";
+    public static final String API_ID_GROUP_DELETE = "api.rts.group.delete";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";

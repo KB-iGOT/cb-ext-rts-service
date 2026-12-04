@@ -47,7 +47,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * The #1 Create path must not block: request threads are the Netty event-loop threads shared with every live
+ * The question-group paths (#1 Create, #2 Read, #3 Update, #4 Delete) must not block: request threads are the Netty event-loop threads shared with every live
  * WebSocket. Runs the real token check, rate limiter, validator, access rules, id generation and JSON building on a
  * non-blocking (parallel) thread with BlockHound installed; any blocking call fails the test. Cassandra, content-service
  * and Elasticsearch are fakes here (their real non-blocking clients are covered by the IT and by ReactiveCqlTemplate /
@@ -166,5 +166,29 @@ class QuestionGroupCreateBlockHoundTest {
         assertEquals("do_100", result.get("programId"));
         assertEquals(2, result.get("questionCount"));
         assertEquals(2, ((List<?>) result.get("questions")).size());
+    }
+
+    @Test
+    void updateAndDeletePathsDoNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
+        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g2", null, "T", null, null,
+                "ACTIVE", "cc1", t0, "cc1", t0), List.of(
+                new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
+                        "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        com.igot.cb.rtsapi.model.UpdateGroupBody.Request update = new com.igot.cb.rtsapi.model.UpdateGroupBody.Request(
+                "do_300", t0.toString(), "T2", null, request().questions());
+        Map<String, Object> updated = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> rateLimiter.checkWrite(u.userId())
+                                .then(service.update(u, "do_100", "do_g2", update))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals(2, updated.get("questionCount"));
+        Map<String, Object> deleted = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> rateLimiter.checkWrite(u.userId())
+                                .then(service.delete(u, "do_100", "do_300", "do_g2"))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals("DELETED", deleted.get("status"));
     }
 }

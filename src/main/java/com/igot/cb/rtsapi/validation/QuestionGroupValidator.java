@@ -4,11 +4,16 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
 import com.igot.cb.rtsapi.model.QuestionType;
+import com.igot.cb.rtsapi.model.UpdateGroupBody;
+import com.igot.cb.rtsapi.support.Timestamps;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -37,10 +42,12 @@ public class QuestionGroupValidator {
 
     private final RtsApiSettings.Limits limits;
     private final RtsApiSettings.Images images;
+    private final Timestamps timestamps;
 
     public QuestionGroupValidator(RtsApiSettings settings) {
         this.limits = settings.limits();
         this.images = settings.images();
+        this.timestamps = new Timestamps(settings.timestampFormat());
     }
 
     public NewGroup validateCreate(CreateGroupBody.Request r) {
@@ -53,19 +60,59 @@ public class QuestionGroupValidator {
         String batchId = batchId(errors, r.batchId());
         String title = text(errors, Constants.KEY_TITLE, r.title(), limits.maxTitleLength(), true);
         String description = text(errors, Constants.KEY_DESCRIPTION, r.description(), limits.maxDescriptionLength(), false);
+        List<NewQuestion> questions = questions(errors, r.questions());
+        errors.throwIfAny();
+        return new NewGroup(programId, sessionId, batchId, title, description, questions);
+    }
+
+    /**
+     * #3 Update: ids from the path and body, updatedOn from the caller's last read, and the complete new question
+     * list under the same rules as #1 Create.
+     */
+    public GroupUpdate validateUpdate(String programId, String groupId, UpdateGroupBody.Request r) {
+        Errors errors = new Errors();
+        if (r == null) {
+            throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
+        }
+        contentId(errors, Constants.KEY_PROGRAM_ID, programId);
+        contentId(errors, Constants.KEY_GROUP_ID, groupId);
+        String sessionId = contentId(errors, Constants.KEY_SESSION_ID, r.sessionId());
+        Instant updatedOn = timestamp(errors, Constants.KEY_UPDATED_ON, r.updatedOn());
+        String title = text(errors, Constants.KEY_TITLE, r.title(), limits.maxTitleLength(), true);
+        String description = text(errors, Constants.KEY_DESCRIPTION, r.description(), limits.maxDescriptionLength(), false);
+        List<NewQuestion> questions = questions(errors, r.questions());
+        errors.throwIfAny();
+        return new GroupUpdate(programId, sessionId, groupId, updatedOn, title, description, questions);
+    }
+
+    /** 1 to the maximum number of questions, each valid; the same rules for create and update. */
+    private List<NewQuestion> questions(Errors errors, List<CreateGroupBody.Question> list) {
         List<NewQuestion> questions = new ArrayList<>();
-        if (r.questions() == null || r.questions().isEmpty() || r.questions().size() > limits.maxQuestions()) {
+        if (list == null || list.isEmpty() || list.size() > limits.maxQuestions()) {
             errors.add(String.format(Constants.VAL_QUESTIONS_COUNT, Constants.KEY_QUESTIONS, limits.maxQuestions()));
-        } else {
-            for (int i = 0; i < r.questions().size(); i++) {
-                NewQuestion q = question(errors, String.format(Constants.FIELD_INDEX, Constants.KEY_QUESTIONS, i), r.questions().get(i));
-                if (q != null) {
-                    questions.add(q);
-                }
+            return questions;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            NewQuestion q = question(errors, String.format(Constants.FIELD_INDEX, Constants.KEY_QUESTIONS, i), list.get(i));
+            if (q != null) {
+                questions.add(q);
             }
         }
-        errors.throwIfAny();
-        return new NewGroup(programId, sessionId, batchId, title, description, List.copyOf(questions));
+        return List.copyOf(questions);
+    }
+
+    /** A time in rtsapi.timestamp-format (UTC), as returned in updatedOn by create / read / update. */
+    private Instant timestamp(Errors errors, String field, String value) {
+        if (value == null || value.isBlank()) {
+            errors.add(String.format(Constants.VAL_REQUIRED, field));
+            return null;
+        }
+        try {
+            return timestamps.parse(value.strip());
+        } catch (DateTimeParseException e) {
+            errors.add(String.format(Constants.VAL_TIMESTAMP, field));
+            return null;
+        }
     }
 
     /**

@@ -21,6 +21,14 @@ public interface QuestionGroupRepository {
     record QuestionRow(UUID questionId, String type, String mode, String body, Integer maxChars) {
     }
 
+    /**
+     * A #3 Update of an interaction's row: new title / description (null clears it) and who changed it when (also the
+     * new version).
+     */
+    record GroupChange(String programId, String sessionId, String groupId, String title, String description,
+            String updatedBy, Instant updatedOn) {
+    }
+
     /** A stored rts_question_group row, as read back. */
     record StoredGroup(String programId, String sessionId, String groupId, String batchId, String title,
             String description, String sourceGroupId, String status, String createdBy, Instant createdOn,
@@ -39,6 +47,15 @@ public interface QuestionGroupRepository {
 
     /** The group's questions in creation order (all statuses; the caller filters). Errors: RTS_TRY_AGAIN. */
     Flux<StoredQuestion> findQuestions(String programId, String groupId);
+
+    /**
+     * #3 Update, in one logged batch (applied completely or not at all): the group row, the replaced questions marked
+     * DELETED and the new questions written ACTIVE. Errors: RTS_TRY_AGAIN.
+     */
+    Mono<Void> update(GroupChange change, List<UUID> replacedQuestionIds, List<QuestionRow> questions);
+
+    /** #4 Delete (soft): status DELETED on the group row; questions and past results stay. Errors: RTS_TRY_AGAIN. */
+    Mono<Void> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
 
     /** True when the group has been launched in any batch of this session (a rts_session_link row exists). */
     Mono<Boolean> isLaunched(String programId, String sessionId, String groupId);

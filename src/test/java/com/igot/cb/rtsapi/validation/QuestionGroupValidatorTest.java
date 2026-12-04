@@ -325,4 +325,71 @@ class QuestionGroupValidatorTest {
         assertThrows(RtsApiException.class, () -> validator.validateGroupKey("../etc", "do_2", "do_3"));
         assertThrows(RtsApiException.class, () -> validator.validateGroupKey("do_1", "do_2' OR 1=1", "do_3"));
     }
+
+    // ── #3 Update ──────────
+
+    static com.igot.cb.rtsapi.model.UpdateGroupBody.Request update(String sessionId, String updatedOn,
+            List<Question> questions) {
+        return new com.igot.cb.rtsapi.model.UpdateGroupBody.Request(sessionId, updatedOn, "  New title  ", null,
+                questions);
+    }
+
+    private String updateError(String programId, String groupId, com.igot.cb.rtsapi.model.UpdateGroupBody.Request r) {
+        RtsApiException e = assertThrows(RtsApiException.class, () -> validator.validateUpdate(programId, groupId, r));
+        assertEquals(ErrorCodes.INVALID_REQUEST, e.code());
+        return e.getMessage();
+    }
+
+    @Test
+    void validUpdateIsTrimmedWithDefaults() {
+        com.igot.cb.rtsapi.model.GroupUpdate u = validator.validateUpdate("do_100", "do_g1", update("do_300",
+                "2026-12-02T10:00:00.123Z", List.of(single(), q("TEXT", null, "Free", null, null, null))));
+        assertEquals("do_100", u.programId());
+        assertEquals("do_g1", u.groupId());
+        assertEquals("do_300", u.sessionId());
+        assertEquals(java.time.Instant.parse("2026-12-02T10:00:00.123Z"), u.expectedUpdatedOn());
+        assertEquals("New title", u.title());
+        assertNull(u.description());
+        assertEquals(2, u.questions().size());
+        assertEquals(100, u.questions().get(1).maxChars());
+    }
+
+    @Test
+    void updateNeedsTheRequestIdsAndAValidVersion() {
+        assertThrows(RtsApiException.class, () -> validator.validateUpdate("do_100", "do_g1", null));
+        assertTrue(updateError("do_100", "do_g1", update("do_300", null, List.of(single())))
+                .contains("updatedOn: is required"));
+        assertTrue(updateError("do_100", "do_g1", update("do_300", "2026-12-02", List.of(single())))
+                .contains("updatedOn: must be the updatedOn"));
+        assertTrue(updateError("do_100", "do_g1", update(null, "2026-12-02T10:00:00.000Z", List.of(single())))
+                .contains("sessionId"));
+        String e = updateError("prog", "g1", update("do_300", "2026-12-02T10:00:00.000Z", List.of(single())));
+        assertTrue(e.contains("programId") && e.contains("groupId"), e);
+    }
+
+    @Test
+    void updatedOnIsReadInTheConfiguredTimestampFormat() {
+        QuestionGroupValidator custom = new QuestionGroupValidator(
+                com.igot.cb.rtsapi.TestSettings.withTimestampFormat("dd-MM-yyyy HH:mm:ss.SSS"));
+        assertEquals(java.time.Instant.parse("2026-12-02T10:00:00.123Z"), custom.validateUpdate("do_100", "do_g1",
+                update("do_300", "02-12-2026 10:00:00.123", List.of(single()))).expectedUpdatedOn());
+        RtsApiException e = assertThrows(RtsApiException.class, () -> custom.validateUpdate("do_100", "do_g1",
+                update("do_300", "2026-12-02T10:00:00.123Z", List.of(single()))));
+        assertTrue(e.getMessage().contains("updatedOn: must be the updatedOn"), e.getMessage());
+    }
+
+    @Test
+    void updateAppliesTheCreateQuestionRules() {
+        assertTrue(updateError("do_100", "do_g1", update("do_300", "2026-12-02T10:00:00.000Z", List.of()))
+                .contains("questions: 1-10 questions are required"));
+        List<Question> eleven = new ArrayList<>();
+        for (int i = 0; i < 11; i++) {
+            eleven.add(single());
+        }
+        assertTrue(updateError("do_100", "do_g1", update("do_300", "2026-12-02T10:00:00.000Z", eleven))
+                .contains("questions: 1-10"));
+        assertTrue(updateError("do_100", "do_g1", update("do_300", "2026-12-02T10:00:00.000Z",
+                List.of(q("SINGLE", "POLL", "Q", options(2), List.of("o1"), null))))
+                .startsWith("questions[0]"));
+    }
 }
