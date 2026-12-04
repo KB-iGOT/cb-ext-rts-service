@@ -902,15 +902,16 @@ class QuestionGroupControllerTest {
     @Test
     void searchReturnsThePageInTheContractShape() throws Exception {
         libraryResult = Mono.just(new QuestionGroupSearch.Page(2, List.of(
-                new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_300", "cc1", T0),
-                new QuestionGroupSearch.Hit("do_902", "Quick poll", "do_301", "cc3", null))));
+                new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_100", "do_300", "cc1", T0),
+                new QuestionGroupSearch.Hit("do_902", "Quick poll", "do_100", "do_301", "cc3", null))));
         JsonNode r = search(cc(), "{\"request\": {\"programId\": \"do_100\", \"page\": 1, \"limit\": 5}}", 200);
         assertEquals("api.rts.group.search", r.at("/id").asText());
         assertEquals(2, r.at("/result/totalCount").asInt());
         JsonNode i0 = r.at("/result/items/0");
         List<String> fields = new ArrayList<>();
         i0.fieldNames().forEachRemaining(fields::add);
-        assertEquals(List.of("groupId", "title", "sessionId", "createdBy", "createdOn"), fields);
+        assertEquals(List.of("groupId", "title", "programId", "sessionId", "createdBy", "createdOn"), fields);
+        assertEquals("do_100", i0.at("/programId").asText(), "Copy needs the source program");
         assertEquals("do_901", i0.at("/groupId").asText());
         assertEquals("2026-12-02T10:00:00.123Z", i0.at("/createdOn").asText());
         assertTrue(r.at("/result/items/1/createdOn").isNull());
@@ -952,6 +953,29 @@ class QuestionGroupControllerTest {
     }
 
     @Test
+    void searchWithoutProgramIdListsOnlyTheCallersOwnInAllPrograms() throws Exception {
+        libraryResult = Mono.just(new QuestionGroupSearch.Page(1, List.of(
+                new QuestionGroupSearch.Hit("do_951", "From another program", "do_500", "do_600", "cc1", T0))));
+        JsonNode r = search(cc(), "{\"request\": {\"page\": 1, \"limit\": 10}}", 200);
+        assertEquals("do_500", r.at("/result/items/0/programId").asText());
+        assertEquals(List.of(java.util.Arrays.asList(null, "cc1", 10, 10)), searches, "createdBy from the token");
+        search(cc(), "{\"request\": {\"filters\": {\"createdBy\": \"cc1\"}}}", 200);
+        assertEquals(java.util.Arrays.asList(null, "cc1", 0, 20), searches.get(1), "own id in the filter is fine");
+        assertEquals(0, programCalls.get(), "no program to check");
+    }
+
+    @Test
+    void searchWithoutProgramIdNeverListsSomeoneElses() throws Exception {
+        String body = "{\"request\": {\"filters\": {\"createdBy\": \"cc3\"}}}";
+        JsonNode r = search(cc(), body, 400);
+        assertSearchError(r, "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.createdBy: must be your own user id"), r.toString());
+        assertSearchError(search(token("cc1", List.of("PUBLIC")), "{\"request\": {}}", 403), "RTS_FORBIDDEN");
+        assertSearchError(search(null, "{\"request\": {}}", 401), "RTS_UNAUTHORIZED");
+        assertTrue(searches.isEmpty());
+    }
+
+    @Test
     void searchWhenTheIndexIsDownIs503() throws Exception {
         libraryResult = Mono.error(RtsApiException.tryAgain());
         assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\"}}", 503), "RTS_TRY_AGAIN");
@@ -961,5 +985,261 @@ class QuestionGroupControllerTest {
     void searchIsNotRateLimited() throws Exception {
         redisCount.set(1000L);
         search(cc(), "{\"request\": {\"programId\": \"do_100\"}}", 200);
+    }
+
+    // ── #5 Copy ──────────
+
+    static final String COPY = """
+            { "request": { "programId": "do_100", "sessionId": "do_300", "groupId": "do_900",
+              "target": { "programId": "do_100", "sessionId": "do_300", "batchId": null } } }
+            """;
+
+    JsonNode copy(String token, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.post().uri("/rts/v1/question-group/copy")
+                .contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    static void assertCopyError(JsonNode r, String code) {
+        assertApiError(r, "api.rts.group.copy", code);
+    }
+
+    @Test
+    void copyCreatesANewInteractionFromTheSourceWithNewQuestionIds() throws Exception {
+        storeGroup("ACTIVE");
+        // cc3 is a creator of the program (creatorContacts) but not the source's author: the copy is cc3's
+        JsonNode r = copy(token("cc3", List.of("CONTENT_CREATOR")), COPY, 200);
+        assertEquals("api.rts.group.copy", r.at("/id").asText());
+        JsonNode g = r.at("/result");
+        List<String> fields = new ArrayList<>();
+        g.fieldNames().forEachRemaining(fields::add);
+        assertEquals(List.of("groupId", "sourceGroupId", "programId", "sessionId", "batchId", "questionCount",
+                "updatedOn", "questions"), fields, "contract order");
+        String newId = g.at("/groupId").asText();
+        assertTrue(newId.matches("do_\\d{19}") && !newId.equals(GROUP), newId);
+        assertEquals(GROUP, g.at("/sourceGroupId").asText());
+        assertEquals("do_100", g.at("/programId").asText());
+        assertEquals("do_300", g.at("/sessionId").asText());
+        assertTrue(g.at("/batchId").isNull());
+        assertEquals(2, g.at("/questionCount").asInt(), "the source's DELETED question is not copied");
+        JsonNode q0 = g.at("/questions/0");
+        assertFalse(q0.at("/questionId").asText().equals("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"), "new questionId");
+        assertEquals("SINGLE", q0.at("/type").asText());
+        assertEquals("GRADED", q0.at("/mode").asText());
+        assertEquals("Which principle?", q0.at("/text").asText());
+        assertEquals("https://bucket.example/q1.png", q0.at("/questionImageUrl").asText());
+        assertEquals("https://bucket.example/o1.png", q0.at("/options/0/imageUrl").asText());
+        assertEquals("o1", q0.at("/correctOptionIds/0").asText());
+        assertEquals("WORD_CLOUD", g.at("/questions/1/type").asText());
+        assertEquals(20, g.at("/questions/1/maxChars").asInt());
+
+        QuestionGroupRepository.GroupRow saved = savedGroups.get(0);
+        assertEquals(newId, saved.groupId());
+        assertEquals(GROUP, saved.sourceGroupId());
+        assertEquals("Design Understanding (Copy)", saved.title());
+        assertEquals("Session check-in", saved.description());
+        assertEquals("cc3", saved.createdBy(), "the copier, from the token");
+        assertEquals("ACTIVE", saved.status());
+        assertEquals(2, savedQuestions.get(0).size());
+        assertEquals(1, indexed.size());
+        assertEquals(newId, indexed.get(0).groupId());
+        assertTrue(repo.updates.isEmpty() && repo.deletes.isEmpty(), "the source is not changed");
+    }
+
+    @Test
+    void copyUsesTheGivenTitleOrShortensTheDefaultToFit() throws Exception {
+        storeGroup("ACTIVE");
+        copy(cc(), COPY.replace("\"target\"", "\"title\": \"  My version  \", \"target\""), 200);
+        assertEquals("My version", savedGroups.get(0).title());
+
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_901", null, "T".repeat(200), null,
+                null, "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(
+                UUID.randomUUID(), "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        copy(cc(), COPY.replace("\"groupId\": \"do_900\"", "\"groupId\": \"do_901\""), 200);
+        String title = savedGroups.get(1).title();
+        assertEquals(200, title.length());
+        assertTrue(title.endsWith(" (Copy)"), title);
+    }
+
+    @Test
+    void aLaunchedInteractionCanBeCopied() throws Exception {
+        storeGroup("ACTIVE");
+        repo.launched.add("do_100|do_300|" + GROUP);
+        assertEquals(GROUP, copy(cc(), COPY, 200).at("/result/sourceGroupId").asText());
+    }
+
+    @Test
+    void copyOfAMissingOrDeletedSourceFails() throws Exception {
+        assertCopyError(copy(cc(), COPY, 404), "RTS_NOT_FOUND");
+        storeGroup("ACTIVE");
+        assertCopyError(copy(cc(), COPY.replace("\"sessionId\": \"do_300\", \"groupId\"",
+                "\"sessionId\": \"do_301\", \"groupId\""), 404), "RTS_NOT_FOUND");
+        storeGroup("DELETED");
+        assertCopyError(copy(cc(), COPY, 409), "RTS_GROUP_DELETED");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyChecksTheTargetSession() throws Exception {
+        storeGroup("ACTIVE");
+        String full = COPY.replace("\"sessionId\": \"do_300\", \"batchId\"", "\"sessionId\": \"do_301\", \"batchId\"");
+        assertCopyError(copy(cc(), full, 409), "RTS_RESOURCE_LIMIT_REACHED");
+        String unknown = COPY.replace("\"sessionId\": \"do_300\", \"batchId\"", "\"sessionId\": \"do_399\", \"batchId\"");
+        assertCopyError(copy(cc(), unknown, 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyIsOnlyForContentCreatorsOfTheProgram() throws Exception {
+        storeGroup("ACTIVE");
+        assertCopyError(copy(null, COPY, 401), "RTS_UNAUTHORIZED");
+        assertCopyError(copy(token("cc9", List.of("CONTENT_CREATOR")), COPY, 403), "RTS_FORBIDDEN");
+        assertCopyError(copy(token("cc1", List.of("PUBLIC")), COPY, 403), "RTS_FORBIDDEN");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyValidatesTheBody() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = copy(cc(), "{\"request\": {\"programId\": \"do_100\", \"sessionId\": \"do_300\", "
+                + "\"groupId\": \"do_900\"}}", 400);
+        assertEquals("target: is required", r.at("/params/errmsg").asText());
+        r = copy(cc(), COPY.replace("\"target\": { \"programId\": \"do_100\"", "\"target\": { \"programId\": \"p 1\""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("target.programId: must be a content id"), r.toString());
+        r = copy(cc(), COPY.replace("\"groupId\": \"do_900\"", "\"groupId\": \"x' OR 1=1\""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("groupId: must be a content id"), r.toString());
+        r = copy(cc(), COPY.replace("\"target\"", "\"title\": \"" + "x".repeat(201) + "\", \"target\""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("title: at most 200"), r.toString());
+        r = copy(cc(), COPY.replace("\"target\"", "\"createdBy\": \"cc9\", \"target\""), 400);
+        assertEquals("Unknown field: createdBy", r.at("/params/errmsg").asText());
+        r = copy(cc(), COPY.replace("\"batchId\": null", "\"batchId\": \"b 1\""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("target.batchId"), r.toString());
+        assertCopyError(copy(cc(), "{}", 400), "RTS_INVALID_REQUEST");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    // ── #5 Copy into another program ("Use existing" from the creator's other programs) ──────────
+
+    static final String COPY_TO_OTHER = COPY.replace("\"target\": { \"programId\": \"do_100\", \"sessionId\": \"do_300\"",
+            "\"target\": { \"programId\": \"do_500\", \"sessionId\": \"do_600\"");
+
+    /** A second program do_500 (offline session do_600, no resources yet) with the given creator. */
+    void otherProgram(String creator) throws Exception {
+        ProgramView first = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
+        ProgramView second = ProgramView.of(MAPPER.readTree("""
+                { "identifier": "do_500", "status": "Draft", "channel": "org1", "createdBy": "%s",
+                  "children": [ { "identifier": "do_600", "primaryCategory": "Offline Session", "sessionResources": [] } ] }
+                """.formatted(creator)), MAPPER);
+        programs.set(id -> Mono.just("do_500".equals(id) ? second : first));
+    }
+
+    @Test
+    void copyIntoAnotherOfTheCallersProgramsSavesItThere() throws Exception {
+        otherProgram("cc1");
+        storeGroup("ACTIVE"); // created by cc1 in do_100
+        JsonNode g = copy(cc(), COPY_TO_OTHER, 200).at("/result");
+        String newId = g.at("/groupId").asText();
+        assertTrue(!newId.equals(GROUP), newId);
+        assertEquals(GROUP, g.at("/sourceGroupId").asText());
+        assertEquals("do_500", g.at("/programId").asText());
+        assertEquals("do_600", g.at("/sessionId").asText());
+        assertEquals(2, g.at("/questionCount").asInt());
+        QuestionGroupRepository.GroupRow saved = savedGroups.get(0);
+        assertEquals("do_500", saved.programId(), "the copy belongs to the target program");
+        assertEquals("do_600", saved.sessionId());
+        assertEquals(GROUP, saved.sourceGroupId());
+        assertEquals("cc1", saved.createdBy());
+        assertEquals("do_500", indexed.get(0).programId());
+        assertTrue(repo.updates.isEmpty() && repo.deletes.isEmpty(), "the source is not changed");
+    }
+
+    @Test
+    void fromAnotherProgramOnlyTheCallersOwnInteractionCanBeCopied() throws Exception {
+        otherProgram("cc3");
+        storeGroup("ACTIVE"); // created by cc1; cc3 is a creator of both programs, but not the source's author
+        assertCopyError(copy(token("cc3", List.of("CONTENT_CREATOR")), COPY_TO_OTHER, 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void aBatchInteractionIsNotCopiedFromAnotherProgram() throws Exception {
+        otherProgram("cc1");
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, "b1", "Batch one", null, null,
+                "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(UUID.randomUUID(),
+                "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        assertCopyError(copy(cc(), COPY_TO_OTHER, 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyIntoAnotherProgramNeedsItsContentCreator() throws Exception {
+        otherProgram("cc5");
+        storeGroup("ACTIVE");
+        assertCopyError(copy(cc(), COPY_TO_OTHER, 403), "RTS_FORBIDDEN");
+        otherProgram("cc1");
+        assertCopyError(copy(cc(), COPY_TO_OTHER.replace("do_600", "do_699"), 404), "RTS_NOT_FOUND");
+        assertCopyError(copy(cc(), COPY_TO_OTHER.replace("\"groupId\": \"do_900\"", "\"groupId\": \"do_999\""), 404),
+                "RTS_NOT_FOUND");
+        storeGroup("DELETED");
+        assertCopyError(copy(cc(), COPY_TO_OTHER, 409), "RTS_GROUP_DELETED");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyToABatchIsNotAvailableYet() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = copy(cc(), COPY.replace("\"batchId\": null", "\"batchId\": \"b1\""), 403);
+        assertCopyError(r, "RTS_FORBIDDEN");
+        assertEquals("Copying an interaction to a batch is not available yet", r.at("/params/errmsg").asText());
+        assertEquals(0, programCalls.get(), "refused before anything is read");
+    }
+
+    @Test
+    void aSourceThatNoLongerMeetsTheRulesIsNotCopied() throws Exception {
+        client = client(TestSettings.settings(60, List.of()), "jwt"); // image domains no longer allowed
+        storeGroup("ACTIVE");
+        JsonNode r = copy(cc(), COPY, 400);
+        assertCopyError(r, "RTS_INVALID_REQUEST");
+        String msg = r.at("/params/errmsg").asText();
+        assertTrue(msg.startsWith("The interaction being copied no longer meets the current rules:"), msg);
+        assertTrue(msg.contains("questions[0].questionImageUrl"), msg);
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyIsRateLimitedAndNeedsJson() throws Exception {
+        storeGroup("ACTIVE");
+        WebTestClient.RequestBodySpec spec = client.post().uri("/rts/v1/question-group/copy")
+                .contentType(MediaType.TEXT_PLAIN);
+        spec.header("x-authenticated-user-token", cc());
+        spec.bodyValue(COPY).exchange().expectStatus().isEqualTo(415);
+        redisCount.set(1000L);
+        assertCopyError(copy(cc(), COPY, 429), "RTS_TOO_MANY_REQUESTS");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyWhenTheStoreIsDownIs503() throws Exception {
+        storeGroup("ACTIVE");
+        repo.readError = RtsApiException.tryAgain();
+        assertCopyError(copy(cc(), COPY, 503), "RTS_TRY_AGAIN");
+        repo.readError = null;
+        repo.createResult = Mono.error(RtsApiException.tryAgain());
+        assertCopyError(copy(cc(), COPY, 503), "RTS_TRY_AGAIN");
+        assertTrue(indexed.isEmpty(), "nothing is indexed when the write fails");
+    }
+
+    @Test
+    void unreadableStoredQuestionIs500() throws Exception {
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "T", null, null,
+                "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(UUID.randomUUID(),
+                "TEXT", null, "not json", 100, "ACTIVE")));
+        assertCopyError(copy(cc(), COPY, 500), "RTS_SERVER_ERROR");
+        assertTrue(savedGroups.isEmpty());
     }
 }

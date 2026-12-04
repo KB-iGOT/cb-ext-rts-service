@@ -3,7 +3,9 @@ package com.igot.cb.rtsapi.validation;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.GroupCopy;
 import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
@@ -90,6 +92,48 @@ public class QuestionGroupValidator {
         return new GroupUpdate(programId, sessionId, groupId, updatedOn, title, description, questions);
     }
 
+    /**
+     * #5 Copy: source ids (programId, sessionId, groupId) and target (a program, a session, an optional batchId)
+     * must be ids; title is optional (same rule as create when given).
+     */
+    public GroupCopy validateCopy(CopyGroupBody.Request r) {
+        if (r == null) {
+            throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
+        }
+        Errors errors = new Errors();
+        String programId = contentId(errors, Constants.KEY_PROGRAM_ID, r.programId());
+        String sessionId = contentId(errors, Constants.KEY_SESSION_ID, r.sessionId());
+        String groupId = contentId(errors, Constants.KEY_GROUP_ID, r.groupId());
+        String targetProgramId = null;
+        String targetSessionId = null;
+        String targetBatchId = null;
+        if (r.target() == null) {
+            errors.add(String.format(Constants.VAL_REQUIRED, Constants.KEY_TARGET));
+        } else {
+            // another program is allowed; who may copy into it (and from where) is checked by the service
+            targetProgramId = contentId(errors, child(Constants.KEY_TARGET, Constants.KEY_PROGRAM_ID),
+                    r.target().programId());
+            targetSessionId = contentId(errors, child(Constants.KEY_TARGET, Constants.KEY_SESSION_ID),
+                    r.target().sessionId());
+            targetBatchId = batchId(errors, child(Constants.KEY_TARGET, Constants.KEY_BATCH_ID), r.target().batchId());
+        }
+        String title = text(errors, Constants.KEY_TITLE, r.title(), limits.maxTitleLength(), false);
+        errors.throwIfAny();
+        return new GroupCopy(programId, sessionId, groupId, targetProgramId, targetSessionId, targetBatchId, title);
+    }
+
+    /**
+     * #5 Copy: the copied interaction must still meet today's rules (limits or allowed image domains may have changed
+     * since it was saved). Problems are reported as RTS_INVALID_REQUEST naming the source's fields.
+     */
+    public NewGroup validateCopySource(CreateGroupBody.Request copied) {
+        try {
+            return validateCreate(copied);
+        } catch (RtsApiException e) {
+            throw RtsApiException.invalid(String.format(Constants.MSG_COPY_SOURCE_INVALID, e.getMessage()));
+        }
+    }
+
     /** 1 to the maximum number of questions, each valid; the same rules for create and update. */
     private List<NewQuestion> questions(Errors errors, List<CreateGroupBody.Question> list) {
         List<NewQuestion> questions = new ArrayList<>();
@@ -133,7 +177,7 @@ public class QuestionGroupValidator {
     }
 
     /**
-     * #6 library search: programId a content id; filters.createdBy a user id (or left out); page 0 or more; limit
+     * #6 library search: programId a content id or left out (all programs); filters.createdBy a user id (or left out); page 0 or more; limit
      * 1-maxLimit (default defaultLimit); and (page + 1) x limit within the index's result window, so deep paging can't
      * load Elasticsearch.
      */
@@ -142,7 +186,8 @@ public class QuestionGroupValidator {
             throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
         }
         Errors errors = new Errors();
-        String programId = contentId(errors, Constants.KEY_PROGRAM_ID, r.programId());
+        // left out = the caller's own interactions in all programs (the service sets createdBy from the token)
+        String programId = r.programId() == null ? null : contentId(errors, Constants.KEY_PROGRAM_ID, r.programId());
         String createdBy = null;
         if (r.filters() != null && r.filters().createdBy() != null) {
             createdBy = r.filters().createdBy().strip();
@@ -254,11 +299,15 @@ public class QuestionGroupValidator {
 
     /** Optional: null or empty means a Content Creator's interaction (no batch). */
     private static String batchId(Errors errors, String value) {
+        return batchId(errors, Constants.KEY_BATCH_ID, value);
+    }
+
+    private static String batchId(Errors errors, String field, String value) {
         if (value == null || value.isEmpty()) {
             return null;
         }
         if (!BATCH_ID.matcher(value).matches()) {
-            errors.add(String.format(Constants.VAL_BATCH_ID, Constants.KEY_BATCH_ID));
+            errors.add(String.format(Constants.VAL_BATCH_ID, field));
             return null;
         }
         return value;

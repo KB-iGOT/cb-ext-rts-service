@@ -8,7 +8,7 @@ import reactor.core.publisher.Mono;
 public interface QuestionGroupSearch {
 
     /** One library item: the fields the contract returns. */
-    record Hit(String groupId, String title, String sessionId, String createdBy, Instant createdOn) {
+    record Hit(String groupId, String title, String programId, String sessionId, String createdBy, Instant createdOn) {
     }
 
     /** totalCount: all matching interactions; items: the requested page. */
@@ -16,8 +16,9 @@ public interface QuestionGroupSearch {
     }
 
     /**
-     * ACTIVE program-level interactions (no batchId) of the program, newest first. createdBy: only this user's when
-     * not null. Errors: RTS_TRY_AGAIN when Elasticsearch can't answer.
+     * ACTIVE program-level interactions (no batchId), newest first. programId: only that program's; null = all
+     * programs (callers then always pass createdBy). createdBy: only this user's when not null. Errors: RTS_TRY_AGAIN
+     * when Elasticsearch can't answer.
      */
     Mono<Page> search(String programId, String createdBy, int from, int size);
 }

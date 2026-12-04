@@ -21,7 +21,7 @@ import reactor.util.retry.Retry;
 
 /**
  * #6 over the Elasticsearch 6.8 REST API ({@code POST /{alias}/_search}). The query is built as a JSON object: caller
- * values only ever go into term filters (no query_string, no scripts), and only the five returned fields are read.
+ * values only ever go into term filters (no query_string, no scripts), and only the six returned fields are read.
  * Server errors and timeouts are retried; a 4xx (a bad query) is not. Either way the caller gets RTS_TRY_AGAIN and the
  * detail stays in the log.
  */
@@ -31,7 +31,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchQuestionGroupSearch.class);
     private static final int ERROR_BODY_LOG_CHARS = 300;
     static final List<String> SOURCE_FIELDS = List.of(Constants.KEY_GROUP_ID, Constants.KEY_TITLE,
-            Constants.KEY_SESSION_ID, Constants.KEY_CREATED_BY, Constants.KEY_CREATED_ON);
+            Constants.KEY_PROGRAM_ID, Constants.KEY_SESSION_ID, Constants.KEY_CREATED_BY, Constants.KEY_CREATED_ON);
 
     private final WebClient client;
     private final RtsApiSettings.Elasticsearch cfg;
@@ -65,12 +65,15 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
     }
 
     /**
-     * {from, size, query: {bool: {filter: [programId, status ACTIVE, createdBy?], must_not: [exists batchId]}},
-     * sort: [createdOn desc, groupId asc], _source: the five fields}. groupId breaks createdOn ties, so pages are stable.
+     * {from, size, query: {bool: {filter: [programId?, status ACTIVE, createdBy?], must_not: [exists batchId]}},
+     * sort: [createdOn desc, groupId asc], _source: the six fields}. groupId breaks createdOn ties, so pages are stable.
+     * programId null = all programs (the service then always sets createdBy).
      */
     static Map<String, Object> query(String programId, String createdBy, int from, int size) {
         List<Object> filter = new ArrayList<>();
-        filter.add(term(Constants.KEY_PROGRAM_ID, programId));
+        if (programId != null) {
+            filter.add(term(Constants.KEY_PROGRAM_ID, programId));
+        }
         filter.add(term(Constants.KEY_STATUS, Constants.STATUS_ACTIVE));
         if (createdBy != null) {
             filter.add(term(Constants.KEY_CREATED_BY, createdBy));
@@ -103,7 +106,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
             JsonNode s = h.path(Constants.ES_SOURCE);
             String createdOn = text(s, Constants.KEY_CREATED_ON);
             items.add(new Hit(text(s, Constants.KEY_GROUP_ID), text(s, Constants.KEY_TITLE),
-                    text(s, Constants.KEY_SESSION_ID), text(s, Constants.KEY_CREATED_BY),
+                    text(s, Constants.KEY_PROGRAM_ID), text(s, Constants.KEY_SESSION_ID), text(s, Constants.KEY_CREATED_BY),
                     instant(createdOn)));
         }
         return new Page(totalCount, items);

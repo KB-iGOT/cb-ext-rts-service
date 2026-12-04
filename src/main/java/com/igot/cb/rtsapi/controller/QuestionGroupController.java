@@ -14,6 +14,7 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
@@ -42,10 +43,10 @@ import reactor.core.publisher.Mono;
 
 /**
  * Question groups: #1 Create {@code POST /rts/v1/question-group}; #2 Read, #3 Update, #4 Delete on
- * {@code /rts/v1/program/{programId}/question-group/{groupId}} (GET / PUT / DELETE); #6 Search
- * {@code POST /rts/v1/question-group/search}. Every call writes one log line (ApiCallLog). The caller comes only from
+ * {@code /rts/v1/program/{programId}/question-group/{groupId}} (GET / PUT / DELETE); #5 Copy
+ * {@code POST /rts/v1/question-group/copy}; #6 Search {@code POST /rts/v1/question-group/search}. Every call writes one log line (ApiCallLog). The caller comes only from
  * x-authenticated-user-token. Request bodies are read with a size limit and parsed strictly (unknown fields, trailing
- * data, deep nesting and type coercion are refused). Writes (create, update, delete) are rate limited per user.
+ * data, deep nesting and type coercion are refused). Writes (create, update, delete, copy) are rate limited per user.
  */
 @RestController
 public class QuestionGroupController {
@@ -57,6 +58,7 @@ public class QuestionGroupController {
     static final String API_UPDATE = Constants.API_ID_GROUP_UPDATE;
     static final String API_DELETE = Constants.API_ID_GROUP_DELETE;
     static final String API_SEARCH = Constants.API_ID_GROUP_SEARCH;
+    static final String API_COPY = Constants.API_ID_GROUP_COPY;
 
     private final RequestUserResolver users;
     private final RateLimiter rateLimiter;
@@ -175,6 +177,34 @@ public class QuestionGroupController {
                 .map(json -> parse(json, SearchGroupBody.class))
                 .doOnNext(parsed -> logIds(ids, parsed.request() == null ? null : parsed.request().programId(), null))
                 .flatMap(parsed -> service.search(user, parsed.request())));
+    }
+
+    /**
+     * #5 Copy interaction: {@code POST /rts/v1/question-group/copy} with
+     * {@code {"request": {programId, sessionId, groupId, target: {programId, sessionId, batchId}, title}}}. A write, so
+     * rate limited like create. The log line names the source as sourceGroupId; the new groupId comes from the result.
+     */
+    @PostMapping(Constants.PATH_QUESTION_GROUP_COPY)
+    public Mono<ResponseEntity<Map<String, Object>>> copy(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            ServerHttpRequest httpRequest,
+            @RequestBody(required = false) Flux<DataBuffer> body) {
+        String msgId = ApiResponses.msgId(requestId);
+        Map<String, Object> ids = ApiCallLog.ids();
+        return ApiCallLog.run(API_COPY, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(rateLimiter.checkWrite(user.userId()))
+                .then(read(body))
+                .map(json -> parse(json, CopyGroupBody.class))
+                .doOnNext(parsed -> {
+                    if (parsed.request() != null) {
+                        logIds(ids, parsed.request().programId(), null);
+                        if (parsed.request().groupId() != null) {
+                            ids.put(Constants.KEY_SOURCE_GROUP_ID, parsed.request().groupId());
+                        }
+                    }
+                })
+                .flatMap(parsed -> service.copy(user, parsed.request())));
     }
 
     /** Ids from a request body for the request log line (ApiCallLog logs only values that look like ids). */

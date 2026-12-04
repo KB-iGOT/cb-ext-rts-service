@@ -48,7 +48,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * The question-group paths (#1 Create, #2 Read, #3 Update, #4 Delete) must not block: request threads are the Netty event-loop threads shared with every live
+ * The question-group paths (#1 Create, #2 Read, #3 Update, #4 Delete, #5 Copy, #6 Search) must not block: request threads are the Netty event-loop threads shared with every live
  * WebSocket. Runs the real token check, rate limiter, validator, access rules, id generation and JSON building on a
  * non-blocking (parallel) thread with BlockHound installed; any blocking call fails the test. Cassandra, content-service
  * and Elasticsearch are fakes here (their real non-blocking clients are covered by the IT and by ReactiveCqlTemplate /
@@ -71,7 +71,7 @@ class QuestionGroupCreateBlockHoundTest {
     static QuestionGroupService service;
     static final FakeQuestionGroupRepository FAKE = new FakeQuestionGroupRepository();
     static final QuestionGroupSearch LIBRARY = (p, c, from, size) -> Mono.just(new QuestionGroupSearch.Page(1, List.of(
-            new QuestionGroupSearch.Hit("do_g1", "T", "do_300", "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
+            new QuestionGroupSearch.Hit("do_g1", "T", "do_100", "do_300", "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -180,6 +180,53 @@ class QuestionGroupCreateBlockHoundTest {
                 .subscribeOn(Schedulers.parallel())
                 .block(Duration.ofSeconds(10));
         assertEquals(1L, result.get("totalCount"));
+    }
+
+    @Test
+    void copyPathDoesNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
+        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g3", null, "T", null, null,
+                "ACTIVE", "cc1", t0, "cc1", t0), List.of(
+                new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "SINGLE", "POLL",
+                        "{\"text\":\"Q\",\"options\":[{\"id\":\"a\",\"text\":\"A\"},{\"id\":\"b\",\"text\":\"B\"}],"
+                                + "\"correctOptionIds\":[]}", null, "ACTIVE")));
+        com.igot.cb.rtsapi.model.CopyGroupBody.Request copy = new com.igot.cb.rtsapi.model.CopyGroupBody.Request(
+                "do_100", "do_300", "do_g3", new com.igot.cb.rtsapi.model.CopyGroupBody.Target("do_100", "do_300", null),
+                null);
+        Map<String, Object> result = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> rateLimiter.checkWrite(u.userId()).then(service.copy(u, copy))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals("do_g3", result.get("sourceGroupId"));
+        assertEquals(1, result.get("questionCount"));
+    }
+
+    @Test
+    void ownSearchAndCrossProgramCopyDoNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        Map<String, Object> found = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> service.search(u, new com.igot.cb.rtsapi.model.SearchGroupBody.Request(null,
+                                null, 0, 20))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals(1L, found.get("totalCount"));
+
+        java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
+        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g4", null, "T", null, null,
+                "ACTIVE", "cc1", t0, "cc1", t0), List.of(
+                new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
+                        "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        // the fake content-service answers every program id with the same hierarchy (cc1 is its creator)
+        com.igot.cb.rtsapi.model.CopyGroupBody.Request copy = new com.igot.cb.rtsapi.model.CopyGroupBody.Request(
+                "do_100", "do_300", "do_g4", new com.igot.cb.rtsapi.model.CopyGroupBody.Target("do_500", "do_300", null),
+                null);
+        Map<String, Object> copied = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> rateLimiter.checkWrite(u.userId()).then(service.copy(u, copy))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals("do_g4", copied.get("sourceGroupId"));
+        assertEquals("do_500", copied.get("programId"));
     }
 
     @Test

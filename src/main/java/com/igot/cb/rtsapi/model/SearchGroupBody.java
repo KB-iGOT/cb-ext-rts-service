@@ -8,7 +8,10 @@ import com.fasterxml.jackson.databind.JsonNode;
  */
 public record SearchGroupBody(String id, String ver, JsonNode ts, JsonNode params, Request request) {
 
-    /** page: 0-based, default 0. limit: items per page, default rtsapi.search.default-limit. */
+    /**
+     * programId: that program's interactions; left out = the caller's own interactions in all their programs.
+     * page: 0-based, default 0. limit: items per page, default rtsapi.search.default-limit.
+     */
     public record Request(String programId, Filters filters, Integer page, Integer limit) {
     }
 
