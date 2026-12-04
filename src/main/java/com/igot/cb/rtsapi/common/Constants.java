@@ -124,6 +124,18 @@ public final class Constants {
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
+    // #6 search paging defaults, used when rtsapi.search.* is not set (or 0)
+    public static final int DEFAULT_SEARCH_LIMIT = 20;
+    public static final int DEFAULT_SEARCH_MAX_LIMIT = 50;
+    /** (page + 1) x limit at most; well below Elasticsearch's index.max_result_window (10000). */
+    public static final int DEFAULT_SEARCH_MAX_RESULT_WINDOW = 1000;
+    public static final String MSG_SEARCH_LIMITS_INVALID =
+            "rtsapi.search.default-limit (%d) must not be more than rtsapi.search.max-limit (%d)";
+    // one log line per API call (ApiCallLog) and library search (Elasticsearch)
+    public static final String LOG_ERR_DETAIL = " err=%s errmsg=\"%s\"";
+    public static final String LOG_ERR_CODE = " err=%s";
+    public static final int ES_RETRY_BACKOFF_MILLIS = 200;
+    public static final int MAX_LOGGED_VALUE_CHARS = 40;
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";

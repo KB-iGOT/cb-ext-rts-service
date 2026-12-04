@@ -38,12 +38,12 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
     public record Search(int defaultLimit, int maxLimit, int maxResultWindow) {
 
         public Search {
-            defaultLimit = defaultLimit <= 0 ? 20 : defaultLimit;
-            maxLimit = maxLimit <= 0 ? 50 : maxLimit;
-            maxResultWindow = maxResultWindow <= 0 ? 10000 : maxResultWindow;
+            defaultLimit = defaultLimit <= 0 ? Constants.DEFAULT_SEARCH_LIMIT : defaultLimit;
+            maxLimit = maxLimit <= 0 ? Constants.DEFAULT_SEARCH_MAX_LIMIT : maxLimit;
+            maxResultWindow = maxResultWindow <= 0 ? Constants.DEFAULT_SEARCH_MAX_RESULT_WINDOW : maxResultWindow;
             if (defaultLimit > maxLimit) {
-                throw new IllegalArgumentException("rtsapi.search.default-limit (" + defaultLimit
-                        + ") must not be more than rtsapi.search.max-limit (" + maxLimit + ")");
+                throw new IllegalArgumentException(
+                        String.format(Constants.MSG_SEARCH_LIMITS_INVALID, defaultLimit, maxLimit));
             }
         }
     }

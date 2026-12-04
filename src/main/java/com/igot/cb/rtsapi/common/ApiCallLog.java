@@ -8,6 +8,7 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import reactor.core.publisher.Mono;
 
@@ -52,16 +53,17 @@ public final class ApiCallLog {
                                 ids.putIfAbsent(f, v);
                             }
                         }
-                        log.info(LINE, apiId, msgId, safe(userId.get()), fields(ids), 200, "", millis(start));
+                        log.info(LINE, apiId, msgId, safe(userId.get()), fields(ids), HttpStatus.OK.value(),
+                                Constants.EMPTY, millis(start));
                         return ApiResponses.ok(apiId, msgId, result);
                     })
                     .onErrorResume(e -> {
                         ResponseEntity<Map<String, Object>> response = ApiResponses.error(apiId, msgId, e);
                         int status = response.getStatusCode().value();
                         String detail = e instanceof RtsApiException r
-                                ? " err=" + r.code() + " errmsg=\"" + oneLine(r.getMessage()) + "\""
-                                : " err=" + ErrorCodes.SERVER_ERROR;
-                        if (status >= 500) {
+                                ? String.format(Constants.LOG_ERR_DETAIL, r.code(), oneLine(r.getMessage()))
+                                : String.format(Constants.LOG_ERR_CODE, ErrorCodes.SERVER_ERROR);
+                        if (response.getStatusCode().is5xxServerError()) {
                             log.error(LINE, apiId, msgId, safe(userId.get()), fields(ids), status, detail,
                                     millis(start));
                         } else {
@@ -100,7 +102,7 @@ public final class ApiCallLog {
 
     /** errmsg is built from our own messages; line breaks are removed anyway so one call stays one log line. */
     private static String oneLine(String message) {
-        return message == null ? "" : message.replace('\r', ' ').replace('\n', ' ');
+        return message == null ? Constants.EMPTY : message.replace('\r', ' ').replace('\n', ' ');
     }
 
     private static long millis(long start) {

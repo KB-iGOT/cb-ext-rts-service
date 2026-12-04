@@ -47,7 +47,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(query(programId, createdBy, from, size))
                 .retrieve().bodyToMono(JsonNode.class)
                 .timeout(cfg.timeout())
-                .retryWhen(Retry.backoff(cfg.retries(), Duration.ofMillis(200))
+                .retryWhen(Retry.backoff(cfg.retries(), Duration.ofMillis(Constants.ES_RETRY_BACKOFF_MILLIS))
                         .filter(e -> !(e instanceof WebClientResponseException w && w.getStatusCode().is4xxClientError()))
                         .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
                 .map(ElasticsearchQuestionGroupSearch::page)
@@ -117,7 +117,8 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
         try {
             return Instant.parse(value);
         } catch (java.time.format.DateTimeParseException e) {
-            log.warn("Library document has an unreadable createdOn: {}", value.length() > 40 ? value.substring(0, 40) : value);
+            log.warn("Library document has an unreadable createdOn: {}", value.length() > Constants.MAX_LOGGED_VALUE_CHARS
+                    ? value.substring(0, Constants.MAX_LOGGED_VALUE_CHARS) : value);
             return null;
         }
     }

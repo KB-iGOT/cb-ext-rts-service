@@ -431,8 +431,8 @@ class QuestionGroupValidatorTest {
         assertTrue(searchError(searchReq("do_100", null, -1, null)).contains("page"));
         assertTrue(searchError(searchReq("do_100", null, null, 0)).contains("limit: must be 1-50"));
         assertTrue(searchError(searchReq("do_100", null, null, 51)).contains("limit: must be 1-50"));
-        assertTrue(searchError(searchReq("do_100", null, 200, 50)).contains("10000"));
-        validator.validateSearch(searchReq("do_100", null, 199, 50));
-        assertTrue(searchError(searchReq("do_100", null, Integer.MAX_VALUE, 50)).contains("10000"), "no overflow");
+        assertTrue(searchError(searchReq("do_100", null, 20, 50)).contains("1000"));
+        validator.validateSearch(searchReq("do_100", null, 19, 50));
+        assertTrue(searchError(searchReq("do_100", null, Integer.MAX_VALUE, 50)).contains("1000"), "no overflow");
     }
 }
