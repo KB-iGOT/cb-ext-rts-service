@@ -27,11 +27,7 @@ public class ElasticsearchQuestionGroupIndexer implements QuestionGroupIndexer {
 
     public ElasticsearchQuestionGroupIndexer(RtsApiSettings settings) {
         this.cfg = settings.elasticsearch();
-        WebClient.Builder b = WebClient.builder().baseUrl(cfg.baseUrl());
-        if (cfg.username() != null && !cfg.username().isBlank()) {
-            b.defaultHeaders(h -> h.setBasicAuth(cfg.username(), cfg.password() == null ? Constants.EMPTY : cfg.password()));
-        }
-        this.client = b.build();
+        this.client = ElasticsearchClients.webClient(cfg);
     }
 
     @Override

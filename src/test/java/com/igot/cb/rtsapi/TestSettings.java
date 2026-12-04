@@ -27,7 +27,7 @@ public final class TestSettings {
     public static RtsApiSettings withTimestampFormat(String format) {
         RtsApiSettings s = settings();
         return new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.allowDemoIdentity(), s.cassandra(),
-                s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(), format);
+                s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(), format, s.search());
     }
 
     /** imageDomains: rtsapi.images.allowed-domains (empty = no image URL allowed). */
@@ -42,6 +42,6 @@ public final class TestSettings {
                 new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of("TEXT", 100, "WORD_CLOUD", 20), 3,
                         65536, 10),
                 new RtsApiSettings.RateLimit(writesPerMinute),
-                new RtsApiSettings.Images(imageDomains, 2048), null);
+                new RtsApiSettings.Images(imageDomains, 2048), null, null);
     }
 }

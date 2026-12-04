@@ -24,6 +24,7 @@ import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
+import com.igot.cb.rtsapi.search.QuestionGroupSearch;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import com.igot.cb.rtsapi.support.RateLimiter;
@@ -89,6 +90,13 @@ class QuestionGroupControllerTest {
     final AtomicReference<Long> redisCount = new AtomicReference<>(1L);
     /** Calls to ProgramClient.readDraftHierarchy (counted when called, before anything subscribes). */
     final AtomicInteger programCalls = new AtomicInteger();
+    /** #6 library: records each search call and answers with libraryResult. */
+    final List<List<Object>> searches = new ArrayList<>();
+    Mono<QuestionGroupSearch.Page> libraryResult = Mono.just(new QuestionGroupSearch.Page(0, List.of()));
+    final QuestionGroupSearch library = (programId, createdBy, from, size) -> {
+        searches.add(java.util.Arrays.asList(programId, createdBy, from, size));
+        return libraryResult;
+    };
     WebTestClient client;
 
     @BeforeAll
@@ -129,7 +137,7 @@ class QuestionGroupControllerTest {
             return Mono.empty();
         };
         QuestionGroupService service = new QuestionGroupService(new QuestionGroupValidator(settings), programClient,
-                new AccessPolicy(settings), repo, indexer, new IdGenerator(), MAPPER, settings);
+                new AccessPolicy(settings), repo, indexer, library, new IdGenerator(), MAPPER, settings);
         return WebTestClient.bindToController(
                 new QuestionGroupController(users, new RateLimiter(redis, settings), service, settings)).build();
     }
@@ -870,5 +878,88 @@ class QuestionGroupControllerTest {
         redisCount.set(1000L);
         assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 429), "api.rts.group.delete",
                 "RTS_TOO_MANY_REQUESTS");
+    }
+
+    // ── #6 Search ──────────
+
+    JsonNode search(String token, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.post().uri("/rts/v1/question-group/search")
+                .contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    static void assertSearchError(JsonNode r, String code) {
+        assertEquals("FAILED", r.at("/params/status").asText());
+        assertEquals(code, r.at("/params/err").asText(), r.toString());
+        assertEquals("api.rts.group.search", r.at("/id").asText());
+    }
+
+    @Test
+    void searchReturnsThePageInTheContractShape() throws Exception {
+        libraryResult = Mono.just(new QuestionGroupSearch.Page(2, List.of(
+                new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_300", "cc1", T0),
+                new QuestionGroupSearch.Hit("do_902", "Quick poll", "do_301", "cc3", null))));
+        JsonNode r = search(cc(), "{\"request\": {\"programId\": \"do_100\", \"page\": 1, \"limit\": 5}}", 200);
+        assertEquals("api.rts.group.search", r.at("/id").asText());
+        assertEquals(2, r.at("/result/totalCount").asInt());
+        JsonNode i0 = r.at("/result/items/0");
+        List<String> fields = new ArrayList<>();
+        i0.fieldNames().forEachRemaining(fields::add);
+        assertEquals(List.of("groupId", "title", "sessionId", "createdBy", "createdOn"), fields);
+        assertEquals("do_901", i0.at("/groupId").asText());
+        assertEquals("2026-12-02T10:00:00.123Z", i0.at("/createdOn").asText());
+        assertTrue(r.at("/result/items/1/createdOn").isNull());
+        assertEquals(List.of(java.util.Arrays.asList("do_100", null, 5, 5)), searches, "all of the program, from = page x limit");
+    }
+
+    @Test
+    void searchCreatedByFiltersOnThatUserAndDefaultsApply() throws Exception {
+        search(cc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"createdBy\": \"cc3\"}}}", 200);
+        assertEquals(List.of(java.util.Arrays.asList("do_100", "cc3", 0, 20)), searches);
+    }
+
+    @Test
+    void searchIsOnlyForContentCreatorsOfTheProgram() throws Exception {
+        String body = "{\"request\": {\"programId\": \"do_100\"}}";
+        assertSearchError(search(null, body, 401), "RTS_UNAUTHORIZED");
+        assertSearchError(search(token("cc9", List.of("CONTENT_CREATOR")), body, 403), "RTS_FORBIDDEN");
+        assertSearchError(search(token("cc1", List.of("PUBLIC")), body, 403), "RTS_FORBIDDEN");
+        assertTrue(searches.isEmpty(), "the index is not queried for someone who may not see the program");
+    }
+
+    @Test
+    void searchValidatesTheBody() throws Exception {
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"prog\"}}", 400), "RTS_INVALID_REQUEST");
+        JsonNode r = search(cc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"createdBy\": \"cc3 OR 1\"}}}", 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.createdBy"), r.toString());
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\", \"limit\": 51}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\", \"page\": -1}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\", \"page\": 200, \"limit\": 50}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"orgId\": \"x\"}}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\", \"limit\": \"20\"}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertSearchError(search(cc(), "{}", 400), "RTS_INVALID_REQUEST");
+        assertTrue(searches.isEmpty());
+    }
+
+    @Test
+    void searchWhenTheIndexIsDownIs503() throws Exception {
+        libraryResult = Mono.error(RtsApiException.tryAgain());
+        assertSearchError(search(cc(), "{\"request\": {\"programId\": \"do_100\"}}", 503), "RTS_TRY_AGAIN");
+    }
+
+    @Test
+    void searchIsNotRateLimited() throws Exception {
+        redisCount.set(1000L);
+        search(cc(), "{\"request\": {\"programId\": \"do_100\"}}", 200);
     }
 }

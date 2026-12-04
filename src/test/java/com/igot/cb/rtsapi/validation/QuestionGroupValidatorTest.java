@@ -1,6 +1,7 @@
 package com.igot.cb.rtsapi.validation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -391,5 +392,47 @@ class QuestionGroupValidatorTest {
         assertTrue(updateError("do_100", "do_g1", update("do_300", "2026-12-02T10:00:00.000Z",
                 List.of(q("SINGLE", "POLL", "Q", options(2), List.of("o1"), null))))
                 .startsWith("questions[0]"));
+    }
+
+    // ── #6 Search ──────────
+
+    static com.igot.cb.rtsapi.model.SearchGroupBody.Request searchReq(String programId, String createdBy, Integer page,
+            Integer limit) {
+        return new com.igot.cb.rtsapi.model.SearchGroupBody.Request(programId,
+                createdBy == null ? null : new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(createdBy), page, limit);
+    }
+
+    String searchError(com.igot.cb.rtsapi.model.SearchGroupBody.Request r) {
+        return assertThrows(RtsApiException.class, () -> validator.validateSearch(r)).getMessage();
+    }
+
+    @Test
+    void searchDefaultsAndCreatedBy() {
+        com.igot.cb.rtsapi.model.GroupSearch q = validator.validateSearch(searchReq("do_100", null, null, null));
+        assertEquals("do_100", q.programId());
+        assertNull(q.createdBy());
+        assertEquals(0, q.page());
+        assertEquals(20, q.limit());
+        com.igot.cb.rtsapi.model.GroupSearch byUser = validator.validateSearch(
+                searchReq("do_100", " 25311a4f-fa42-4cf7-882a-5e79198edfcb ", 3, 50));
+        assertEquals("25311a4f-fa42-4cf7-882a-5e79198edfcb", byUser.createdBy());
+        assertEquals(150, byUser.from());
+        assertNull(validator.validateSearch(new com.igot.cb.rtsapi.model.SearchGroupBody.Request("do_100",
+                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(null), 0, 1)).createdBy(), "empty filters = all");
+    }
+
+    @Test
+    void searchRejectsBadValues() {
+        assertThrows(RtsApiException.class, () -> validator.validateSearch(null));
+        assertTrue(searchError(searchReq(null, null, null, null)).contains("programId"));
+        assertTrue(searchError(searchReq("do_100", "  ", null, null)).contains("filters.createdBy: must be a user id"));
+        assertTrue(searchError(searchReq("do_100", "cc1\" OR \"1", null, null)).contains("filters.createdBy"));
+        assertTrue(searchError(searchReq("do_100", "a".repeat(65), null, null)).contains("filters.createdBy"));
+        assertTrue(searchError(searchReq("do_100", null, -1, null)).contains("page"));
+        assertTrue(searchError(searchReq("do_100", null, null, 0)).contains("limit: must be 1-50"));
+        assertTrue(searchError(searchReq("do_100", null, null, 51)).contains("limit: must be 1-50"));
+        assertTrue(searchError(searchReq("do_100", null, 20, 50)).contains("1000"));
+        validator.validateSearch(searchReq("do_100", null, 19, 50));
+        assertTrue(searchError(searchReq("do_100", null, Integer.MAX_VALUE, 50)).contains("1000"), "no overflow");
     }
 }

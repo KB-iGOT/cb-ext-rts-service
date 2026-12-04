@@ -87,6 +87,23 @@ public final class Constants {
 
     // ── Elasticsearch ──────────
     public static final String ES_DOC_PATH = "/{index}/_doc/{id}";
+    public static final String ES_SEARCH_PATH = "/{index}/_search";
+    public static final String ES_FROM = "from";
+    public static final String ES_SIZE = "size";
+    public static final String ES_QUERY = "query";
+    public static final String ES_BOOL = "bool";
+    public static final String ES_FILTER = "filter";
+    public static final String ES_MUST_NOT = "must_not";
+    public static final String ES_TERM = "term";
+    public static final String ES_EXISTS = "exists";
+    public static final String ES_FIELD = "field";
+    public static final String ES_SORT = "sort";
+    public static final String ES_ORDER_DESC = "desc";
+    public static final String ES_ORDER_ASC = "asc";
+    public static final String ES_SOURCE = "_source";
+    public static final String ES_HITS = "hits";
+    public static final String ES_TOTAL = "total";
+    public static final String ES_VALUE = "value";
 
     // ── Caller-facing messages (params.errmsg) ──────────
     public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
@@ -98,11 +115,27 @@ public final class Constants {
     public static final String MSG_BODY_NOT_READ = "Stored question data could not be read, please contact support";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
     public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
+    public static final String VAL_CREATED_BY_FILTER = "%s: must be a user id (leave it out for all)";
+    public static final String VAL_MIN = "%s: must be %d or more";
+    public static final String VAL_RANGE = "%s: must be %d-%d";
+    public static final String VAL_PAGE_WINDOW = "page: (page + 1) x limit must be %d or less";
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
     public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
+    // #6 search paging defaults, used when rtsapi.search.* is not set (or 0)
+    public static final int DEFAULT_SEARCH_LIMIT = 20;
+    public static final int DEFAULT_SEARCH_MAX_LIMIT = 50;
+    /** (page + 1) x limit at most; well below Elasticsearch's index.max_result_window (10000). */
+    public static final int DEFAULT_SEARCH_MAX_RESULT_WINDOW = 1000;
+    public static final String MSG_SEARCH_LIMITS_INVALID =
+            "rtsapi.search.default-limit (%d) must not be more than rtsapi.search.max-limit (%d)";
+    // one log line per API call (ApiCallLog) and library search (Elasticsearch)
+    public static final String LOG_ERR_DETAIL = " err=%s errmsg=\"%s\"";
+    public static final String LOG_ERR_CODE = " err=%s";
+    public static final int ES_RETRY_BACKOFF_MILLIS = 200;
+    public static final int MAX_LOGGED_VALUE_CHARS = 40;
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";
@@ -190,6 +223,15 @@ public final class Constants {
     public static final String API_ID_GROUP_READ = "api.rts.group.read";
     public static final String API_ID_GROUP_UPDATE = "api.rts.group.update";
     public static final String API_ID_GROUP_DELETE = "api.rts.group.delete";
+    /** #6 Search interactions (library): POST /rts/v1/question-group/search */
+    public static final String PATH_QUESTION_GROUP_SEARCH = PATH_QUESTION_GROUP + "/search";
+    public static final String API_ID_GROUP_SEARCH = "api.rts.group.search";
+    // #6 search request / response
+    public static final String KEY_FILTERS = "filters";
+    public static final String KEY_PAGE = "page";
+    public static final String KEY_LIMIT = "limit";
+    public static final String KEY_TOTAL_COUNT = "totalCount";
+    public static final String KEY_ITEMS = "items";
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";

@@ -35,7 +35,7 @@ class CassandraQuestionGroupRepositoryIT {
                         System.getenv("RTS_IT_CASSANDRA_USERNAME"), System.getenv("RTS_IT_CASSANDRA_PASSWORD"),
                         Duration.ofSeconds(5)),
                 null, null, new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of(), 3, 65536, 10),
-                new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048), null);
+                new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048), null, null);
         CassandraSessionProvider sessions = new CassandraSessionProvider(s);
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(
                 new CassandraOperationImpl(sessions), s);
