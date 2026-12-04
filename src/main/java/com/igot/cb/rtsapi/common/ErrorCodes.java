@@ -11,6 +11,7 @@ public final class ErrorCodes {
     public static final String GROUP_DELETED = "RTS_GROUP_DELETED";
     public static final String CONFLICT = "RTS_CONFLICT";
     public static final String GROUP_LOCKED = "RTS_GROUP_LOCKED";
+    public static final String BATCH_CLOSED = "RTS_BATCH_CLOSED";
     public static final String PAYLOAD_TOO_LARGE = "RTS_PAYLOAD_TOO_LARGE";
     public static final String UNSUPPORTED_MEDIA_TYPE = "RTS_UNSUPPORTED_MEDIA_TYPE";
     public static final String TOO_MANY_REQUESTS = "RTS_TOO_MANY_REQUESTS";

@@ -1,5 +1,7 @@
 package com.igot.cb.rtsapi.common;
 
+import java.util.List;
+
 /**
  * Fixed names and values of the RTS REST APIs (same idea as Constants in the other iGOT services): Cassandra tables
  * and columns, CQL fragments, JSON field names of requests / responses / the library index, status values and
@@ -106,7 +108,6 @@ public final class Constants {
     public static final String ES_VALUE = "value";
 
     // ── Caller-facing messages (params.errmsg) ──────────
-    public static final String MSG_BATCH_CREATE_NOT_AVAILABLE = "Creating an interaction for a batch is not available yet";
     public static final String MSG_BATCH_COPY_NOT_AVAILABLE = "Copying an interaction to a batch is not available yet";
     public static final String MSG_COPY_SOURCE_INVALID = "The interaction being copied no longer meets the current rules: %s";
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
@@ -116,6 +117,7 @@ public final class Constants {
     public static final String MSG_GROUP_LOCKED = "This interaction has been launched and can no longer be changed";
     public static final String MSG_BODY_NOT_READ = "Stored question data could not be read, please contact support";
     public static final String MSG_SESSION_RESOURCE_LIMIT = "This session already has %d resources";
+    public static final String MSG_BATCH_SESSION_RESOURCE_LIMIT = "This batch already has %d interactions in this session";
     public static final String MSG_BODY_NOT_WRITTEN = "Question data could not be saved, please try again";
     public static final String VAL_CREATED_BY_FILTER = "%s: must be a user id (leave it out for all)";
     public static final String VAL_CREATED_BY_SELF = "%s: must be your own user id when programId is left out";
@@ -125,10 +127,44 @@ public final class Constants {
     public static final String MSG_PROGRAM_NOT_FOUND = "Program not found";
     public static final String MSG_CONTENT_CREATOR_ONLY = "Only a content creator of this program can do this";
     public static final String MSG_CONTENT_CREATOR_ROLE_ONLY = "Only a content creator can do this";
+    public static final String MSG_COORDINATOR_ONLY = "Only a coordinator or trainer of this program can do this";
+    public static final String MSG_BATCH_MANAGER_ONLY = "You can't manage interactions of this batch";
+    public static final String MSG_BATCH_NOT_FOUND = "Batch not found in this program";
+    public static final String MSG_BATCH_CLOSED = "This batch has ended";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
     // #6 search paging defaults, used when rtsapi.search.* is not set (or 0)
+    // Program Coordinators and trainers (batch interactions), used when rtsapi.coordination.* is not set
+    public static final List<String> DEFAULT_COORDINATOR_ROLES = List.of("PROGRAM_COORDINATOR", "BP_PROGRAM_TRAINER");
+    public static final String DEFAULT_CB_EXT_BASE_URL = "http://sb-cb-ext-service:7001";
+    public static final String DEFAULT_COORDINATORS_PATH = "/v1/program/{id}/coordinators";
+    public static final int DEFAULT_CB_EXT_TIMEOUT_SECONDS = 3;
+    public static final int DEFAULT_COORDINATOR_CACHE_MINUTES = 5;
+    public static final int DEFAULT_MAX_RESOURCES_PER_BATCH_SESSION = 3;
+    // program metadata batchSettings: [{coordinatorType: NATIONAL_LEAD_TRAINER, activities: [MANAGE_OWN_BATCHES]}]
+    public static final String CONTENT_BATCH_SETTINGS = "batchSettings";
+    public static final String CONTENT_COORDINATOR_TYPE = "coordinatorType";
+    public static final String CONTENT_ACTIVITIES = "activities";
+    public static final String MANAGE_ALL_BATCHES = "MANAGE_ALL_BATCHES";
+    public static final String MANAGE_OWN_BATCHES = "MANAGE_OWN_BATCHES";
+    /** The coordinator role (not a trainer type) in cb-ext's program_coordinator_role, as an upper-case code. */
+    public static final String ROLE_PROGRAM_COORDINATOR = "PROGRAM_COORDINATOR";
+    // cb-ext GET /v1/program/{id}/coordinators: result.coordinators[{userId, roleId, trainerType, isCoTrainer}]
+    public static final String CB_EXT_RESULT = "result";
+    public static final String CB_EXT_COORDINATORS = "coordinators";
+    public static final String CB_EXT_USER_ID = "userId";
+    public static final String CB_EXT_TRAINER_TYPE = "trainerType";
+    /** Redis key of a program's coordinators: rts:pc:{programId} -> {"userId": "ROLE_CODE", ...}. */
+    public static final String COORDINATOR_CACHE_KEY = "rts:pc:";
+    // sunbird_courses.course_batch (owned by course-service; read only)
+    public static final String TABLE_COURSE_BATCH = "course_batch";
+    public static final String COURSE_ID = "courseid";
+    public static final String COURSE_BATCH_ID = "batchid";
+    public static final String BATCH_CREATED_BY = "createdby";
+    public static final String BATCH_COTRAINERS = "cotrainers";
+    /** course_batch.status: 0 upcoming, 1 ongoing, 2 completed. */
+    public static final int BATCH_STATUS_COMPLETED = 2;
     public static final int DEFAULT_SEARCH_LIMIT = 20;
     public static final int DEFAULT_SEARCH_MAX_LIMIT = 50;
     /** (page + 1) x limit at most; well below Elasticsearch's index.max_result_window (10000). */
@@ -266,6 +302,7 @@ public final class Constants {
 
     // ── Misc ──────────
     public static final String EMPTY = "";
+    public static final String UNDERSCORE = "_";
     public static final String HTTPS = "https";
     public static final String PATH_SEPARATOR = "/";
     public static final String PARENT_PATH_SEGMENT = "/../";
