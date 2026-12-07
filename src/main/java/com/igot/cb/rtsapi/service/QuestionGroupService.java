@@ -245,22 +245,25 @@ public class QuestionGroupService {
         if (!access.hasCoordinatorRole(user)) {
             return Mono.error(RtsApiException.forbidden(Constants.MSG_CONTENT_CREATOR_ONLY));
         }
-        return members(user, programId).map(members -> new Caller(programId, program, false, members));
+        return programMembers(user, programId).map(members -> new Caller(programId, program, false, members));
     }
 
     /**
-     * The program's coordinators (userId -> role code), when the caller is one of them; else 403. No cb-ext call for a
-     * token without a coordinator role.
+     * The program's coordinators, when the caller is one of them; else 403. A token without a coordinator role is
+     * refused before cb-ext is called.
      */
     private Mono<Map<String, String>> members(RequestUser user, String programId) {
-        if (!access.hasCoordinatorRole(user)) {
-            return Mono.error(RtsApiException.forbidden(Constants.MSG_COORDINATOR_ONLY));
-        }
+        return access.hasCoordinatorRole(user) ? programMembers(user, programId)
+                : Mono.error(RtsApiException.forbidden(Constants.MSG_COORDINATOR_ONLY));
+    }
+
+    /** The program's coordinators (userId -> role code) from cb-ext, checked: the caller must be one of them (403). */
+    private Mono<Map<String, String>> programMembers(RequestUser user, String programId) {
         return coordinators.coordinators(programId, user.token())
-                .doOnNext(members -> {
+                .flatMap(members -> checked(members, () -> {
                     String role = access.requireProgramMember(user, members);
                     log.debug("Access: program member: program={} user={} role={}", programId, user.userId(), role);
-                });
+                }));
     }
 
     /** The rule for one interaction (see findAllowed). */
@@ -275,21 +278,33 @@ public class QuestionGroupService {
                 : members(user, caller.programId());
         // the batch must be in the program for a read too; viewing needs program membership only (as in the portal,
         // a coordinator sees other coordinators' batches), changing needs rights on the batch
-        return members.flatMap(m -> batch(caller.programId(), group.batchId())
-                .doOnNext(batch -> {
-                    if (change) {
-                        access.requireBatchManager(user, caller.program(), m, batch);
-                    }
-                    log.debug("Access: batch check passed: group={} batch={} user={} change={}", group.groupId(),
-                            batch.batchId(), user.userId(), change);
-                }))
+        return members.flatMap(m -> batchFor(user, caller.programId(), caller.program(), m, group.batchId(), change))
                 .then();
     }
 
-    /** The batch in this program; 404 when the program has no such batch. */
-    private Mono<BatchView> batch(String programId, String batchId) {
+    /**
+     * The batch, in this program (404); with change, the caller must also have rights on it and it must still be
+     * running (AccessPolicy.requireBatchManager: 403, 409 RTS_BATCH_CLOSED). The one batch check of every API.
+     */
+    private Mono<BatchView> batchFor(RequestUser user, String programId, ProgramView program,
+            Map<String, String> members, String batchId, boolean change) {
         return batches.findBatch(programId, batchId)
-                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_BATCH_NOT_FOUND)));
+                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_BATCH_NOT_FOUND)))
+                .flatMap(batch -> change ? checked(batch, () -> access.requireBatchManager(user, program, members,
+                        batch)) : Mono.just(batch))
+                .doOnNext(batch -> log.debug("Access: batch check passed: batch={} user={} change={}",
+                        batch.batchId(), user.userId(), change));
+    }
+
+    /**
+     * value, once the synchronous access check has passed; a refusal (RtsApiException) becomes this Mono's error, so
+     * no operator throws.
+     */
+    private static <T> Mono<T> checked(T value, Runnable check) {
+        return Mono.fromCallable(() -> {
+            check.run();
+            return value;
+        });
     }
 
     /** The caller in one program: Content Creator, or a coordinator / trainer with their program's coordinators. */
@@ -580,14 +595,10 @@ public class QuestionGroupService {
     private Mono<Map<String, Object>> saveForBatch(RequestUser user, NewGroup group, ProgramView program,
             String sourceGroupId) {
         return members(user, group.programId())
-                .flatMap(members -> batch(group.programId(), group.batchId())
-                        .flatMap(batch -> {
-                            access.requireBatchManager(user, program, members, batch);
-                            program.findOfflineSession(group.sessionId())
-                                    .orElseThrow(() -> RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND));
-                            return repository.countActiveBatchGroups(group.programId(), group.sessionId(),
-                                    group.batchId());
-                        }))
+                .flatMap(members -> batchFor(user, group.programId(), program, members, group.batchId(), true))
+                .then(Mono.defer(() -> program.findOfflineSession(group.sessionId()).isEmpty()
+                        ? Mono.<Long>error(RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND))
+                        : repository.countActiveBatchGroups(group.programId(), group.sessionId(), group.batchId())))
                 .flatMap(count -> {
                     log.debug("Create: batch session count: program={} session={} batch={} count={}",
                             group.programId(), group.sessionId(), group.batchId(), count);
