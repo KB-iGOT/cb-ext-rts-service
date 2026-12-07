@@ -112,9 +112,8 @@ public class QuestionGroupService {
                         return Mono.error(deleted());
                     }
                     return Mono.zip(
-                            repository.findQuestions(programId, groupId)
-                                    .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
-                                    .map(q -> storedView(group, q)).collectList(),
+                            repository.findCurrentQuestions(group)
+                                    .map(qs -> qs.stream().map(q -> storedView(group, q)).toList()),
                             repository.isLaunched(programId, sessionId, groupId))
                             .map(t -> groupView(group, t.getT1(), t.getT2()));
                 });
@@ -124,8 +123,9 @@ public class QuestionGroupService {
      * #3 Update (full question list): the list sent replaces the questions, which get new questionIds. Checks, in order:
      * ids and body (same question rules as create) → Content Creator of the program → interaction exists (404), is
      * not deleted (409 RTS_GROUP_DELETED), not launched (409 RTS_GROUP_LOCKED), and unchanged since the caller's read
-     * (updatedOn; 409 RTS_CONFLICT). Then one logged batch: the group row, the old questions DELETED, the new ones
-     * ACTIVE.
+     * (updatedOn; 409 RTS_CONFLICT). Then the save itself, guarded in Cassandra (see QuestionGroupRepository.update):
+     * of simultaneous saves of the same version, on any pods, exactly one gets through; the others get 409
+     * RTS_CONFLICT (or RTS_GROUP_DELETED when a delete got there first) and write nothing.
      */
     public Mono<Map<String, Object>> update(RequestUser user, String programId, String groupId,
             UpdateGroupBody.Request request) {
@@ -161,24 +161,40 @@ public class QuestionGroupService {
         GroupDocument doc = new GroupDocument(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
                 change.title(), change.description(), Constants.STATUS_ACTIVE, group.createdBy(), group.createdOn(),
                 now);
-        return repository.findQuestions(group.programId(), group.groupId())
-                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
-                .map(StoredQuestion::questionId)
-                .collectList()
-                .flatMap(replaced -> repository.update(row, replaced, rows)
-                        .doOnSuccess(v -> indexer.index(doc).subscribe())
-                        .then(Mono.fromSupplier(() -> {
-                            log.info("Question group updated: group={} program={} session={} questions={} "
-                                    + "replaced={} by={}", group.groupId(), group.programId(), group.sessionId(),
-                                    rows.size(), replaced.size(), user.userId());
-                            return result(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
-                                    now, questions);
-                        })));
+        return repository.update(row, group.updatedOn(), rows)
+                .flatMap(applied -> {
+                    if (!applied) {
+                        return lostTo(group);
+                    }
+                    indexer.index(doc).subscribe();
+                    log.info("Question group updated: group={} program={} session={} questions={} by={}",
+                            group.groupId(), group.programId(), group.sessionId(), rows.size(), user.userId());
+                    return Mono.just(result(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
+                            now, questions));
+                });
+    }
+
+    /**
+     * Another change of the same interaction got to Cassandra first: 409 RTS_GROUP_DELETED if it was a delete, else
+     * 409 RTS_CONFLICT (reload and try again).
+     */
+    private Mono<Map<String, Object>> lostTo(StoredGroup group) {
+        return repository.findGroup(group.programId(), group.sessionId(), group.groupId())
+                .map(StoredGroup::status)
+                .defaultIfEmpty(Constants.STATUS_DELETED)
+                .flatMap(status -> {
+                    log.info("Update: another change got there first: group={} read={} status now={}",
+                            group.groupId(), group.updatedOn(), status);
+                    return Mono.error(Constants.STATUS_DELETED.equals(status) ? deleted()
+                            : new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT,
+                                    Constants.MSG_GROUP_CHANGED));
+                });
     }
 
     /**
      * #4 Delete (soft): status DELETED; questions and past results stay. Deleting an already deleted interaction
-     * returns the same result (safe to retry). Checks: ids → Content Creator of the program → exists (404) → not
+     * returns the same result (safe to retry), also when two deletes arrive at once (the row changes only while still
+     * ACTIVE, a Cassandra lightweight transaction). Checks: ids → Content Creator of the program → exists (404) → not
      * launched (409 RTS_GROUP_LOCKED). The portal removes it from the session's sessionResources itself.
      */
     public Mono<Map<String, Object>> delete(RequestUser user, String programId, String sessionId, String groupId) {
@@ -195,12 +211,16 @@ public class QuestionGroupService {
                     return requireNotLaunched(group)
                             .then(Mono.defer(() -> repository.markDeleted(programId, sessionId, groupId,
                                     user.userId(), now)))
-                            .doOnSuccess(v -> indexer.index(doc).subscribe())
-                            .then(Mono.fromSupplier(() -> {
-                                log.info("Question group deleted: group={} program={} session={} by={}", groupId,
-                                        programId, sessionId, user.userId());
+                            .map(applied -> {
+                                if (applied) {
+                                    indexer.index(doc).subscribe();
+                                    log.info("Question group deleted: group={} program={} session={} by={}",
+                                            groupId, programId, sessionId, user.userId());
+                                } else {
+                                    log.info("Delete: already deleted by a simultaneous request: group={}", groupId);
+                                }
                                 return deletedResult(groupId);
-                            }));
+                            });
                 });
     }
 
@@ -565,10 +585,8 @@ public class QuestionGroupService {
         if (Constants.STATUS_DELETED.equals(source.status())) {
             return Mono.error(deleted());
         }
-        return repository.findQuestions(source.programId(), source.groupId())
-                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
-                .map(q -> copiedQuestion(source, q))
-                .collectList()
+        return repository.findCurrentQuestions(source)
+                .map(qs -> qs.stream().map(q -> copiedQuestion(source, q)).toList())
                 .flatMap(questions -> {
                     NewGroup group = validator.validateCopySource(new CreateGroupBody.Request(copy.targetProgramId(),
                             copy.targetSessionId(), copy.targetBatchId(), copyTitle(copy, source), source.description(),

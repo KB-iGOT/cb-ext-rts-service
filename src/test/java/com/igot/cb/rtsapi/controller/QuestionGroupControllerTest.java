@@ -841,6 +841,52 @@ class QuestionGroupControllerTest {
         assertEquals(1, repo.updates.size(), "nothing written for the stale save");
     }
 
+    /** Another request saved the same interaction after this one read it (e.g. on another pod). */
+    private void anotherSaveGetsThereFirst(String status) {
+        repo.beforeWrite = () -> {
+            String key = "do_100|do_300|" + GROUP;
+            QuestionGroupRepository.StoredGroup g = repo.groups.get(key);
+            repo.groups.put(key, new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(),
+                    g.batchId(), "Saved by the other request", g.description(), g.sourceGroupId(), status,
+                    g.createdBy(), g.createdOn(), "cc2", T0.plusSeconds(1)));
+        };
+    }
+
+    @Test
+    void simultaneousUpdateThatLosesIs409ConflictAndWritesNothing() throws Exception {
+        storeGroup("ACTIVE");
+        List<QuestionGroupRepository.StoredQuestion> before = repo.questions.get("do_100|" + GROUP);
+        anotherSaveGetsThereFirst("ACTIVE");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_CONFLICT");
+        assertEquals(before, repo.questions.get("do_100|" + GROUP), "no questions added or retired");
+        assertEquals("Saved by the other request", repo.groups.get("do_100|do_300|" + GROUP).title());
+        assertTrue(indexed.isEmpty(), "the losing save is not indexed");
+    }
+
+    @Test
+    void updateThatLosesToASimultaneousDeleteIs409Deleted() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("DELETED");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update",
+                "RTS_GROUP_DELETED");
+        assertTrue(indexed.isEmpty());
+    }
+
+    @Test
+    void readShowsOnlyTheQuestionsOfTheLatestSave() throws Exception {
+        // left by an earlier race (before this guard): two sets ACTIVE, only one of the group's version
+        java.time.Instant v2 = T0.plusSeconds(5);
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "T", null, null,
+                "ACTIVE", "cc1", T0, "cc1", v2), List.of(
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "TEXT", null, "{\"text\":\"Lost save\"}", 100, "ACTIVE", T0.plusSeconds(4)),
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "TEXT", null, "{\"text\":\"Winning save\"}", 100, "ACTIVE", v2)));
+        JsonNode g = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals(1, g.at("/questionCount").asInt(), g.toString());
+        assertEquals("Winning save", g.at("/questions/0/text").asText());
+    }
+
     @Test
     void updateWithTheNewVersionWorks() throws Exception {
         storeGroup("ACTIVE");
@@ -965,6 +1011,16 @@ class QuestionGroupControllerTest {
         JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
         assertEquals("DELETED", r.at("/result/status").asText());
         assertEquals(1, repo.deletes.size());
+    }
+
+    @Test
+    void simultaneousDeleteThatLosesStillReturnsDeletedWithoutIndexing() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("DELETED");
+        JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        assertEquals("DELETED", r.at("/result/status").asText());
+        assertEquals("cc2", repo.groups.get("do_100|do_300|" + GROUP).updatedBy(), "the first delete is kept");
+        assertTrue(indexed.isEmpty(), "indexed once, by the request that deleted it");
     }
 
     @Test

@@ -45,6 +45,7 @@ public final class Constants {
     public static final String DELETE_FROM = "DELETE FROM ";
     public static final String WHERE = " WHERE ";
     public static final String AND = " AND ";
+    public static final String IF = " IF ";
     public static final String LIMIT = " LIMIT ";
     public static final String ALL_COLUMNS = "*";
     public static final String DOT = ".";
@@ -195,6 +196,7 @@ public final class Constants {
     public static final String OP_BATCH_WRITE = "batch write";
     public static final String OP_READ = "read from ";
     public static final String OP_UPDATE = "update of ";
+    public static final String OP_CONDITIONAL_UPDATE = "conditional update of ";
     public static final String OP_DELETE = "delete from ";
 
     // ── Validation messages: "<field path>: <problem>" (QuestionGroupValidator) ──────────

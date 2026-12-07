@@ -57,6 +57,16 @@ public interface CassandraOperation {
     Mono<Map<String, Object>> updateRecord(String keyspace, String table, Map<String, Object> updateAttributes,
             Map<String, Object> compositeKey);
 
+    /**
+     * UPDATE the given columns of the row with this primary key only if every entry of conditions holds (column =
+     * value), as one Cassandra lightweight transaction (compare-and-set, serial consistency LOCAL_SERIAL): of two
+     * callers that expect the same old value, only one succeeds, on whichever pod they run. One row only. True when
+     * applied; false when a condition did not hold or there is no such row. A timeout of the transaction itself (its
+     * outcome unknown) is an error, as for every other failure: RTS_TRY_AGAIN.
+     */
+    Mono<Boolean> updateRecordIf(String keyspace, String table, Map<String, Object> updateAttributes,
+            Map<String, Object> compositeKey, Map<String, Object> conditions);
+
     /** DELETE the row(s) with this (partial) primary key. */
     Mono<Void> deleteRecord(String keyspace, String table, Map<String, Object> compositeKey);
 }

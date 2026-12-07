@@ -1,7 +1,9 @@
 package com.igot.cb.rtsapi.repository;
 
+import com.igot.cb.rtsapi.common.Constants;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -35,8 +37,35 @@ public interface QuestionGroupRepository {
             String updatedBy, Instant updatedOn) {
     }
 
-    /** A stored rts_question row, as read back (in question_id = creation order). */
-    record StoredQuestion(UUID questionId, String type, String mode, String body, Integer maxChars, String status) {
+    /**
+     * A stored rts_question row, as read back (in question_id = creation order). updatedOn: the version of the group
+     * save that wrote it (see {@link #currentQuestions}).
+     */
+    record StoredQuestion(UUID questionId, String type, String mode, String body, Integer maxChars, String status,
+            Instant updatedOn) {
+
+        /** A row whose save version is not known (treated as one set; see currentQuestions). */
+        public StoredQuestion(UUID questionId, String type, String mode, String body, Integer maxChars, String status) {
+            this(questionId, type, mode, body, maxChars, status, null);
+        }
+    }
+
+    /**
+     * The interaction's current questions: the ACTIVE ones written by the save that set the group's updated_on (each
+     * save writes its questions with the group's new updated_on). Questions left ACTIVE by an older save (written
+     * before this guard existed, or by a save that stopped half way) are hidden. If none matches (the group row was
+     * saved but writing its questions failed), the newest set is shown, so an interaction never looks empty.
+     */
+    static List<StoredQuestion> currentQuestions(Instant groupUpdatedOn, List<StoredQuestion> all) {
+        List<StoredQuestion> active = all.stream().filter(q -> Constants.STATUS_ACTIVE.equals(q.status())).toList();
+        List<StoredQuestion> same = groupUpdatedOn == null ? List.of()
+                : active.stream().filter(q -> groupUpdatedOn.equals(q.updatedOn())).toList();
+        if (!same.isEmpty()) {
+            return same;
+        }
+        Instant newest = active.stream().map(StoredQuestion::updatedOn).filter(Objects::nonNull)
+                .max(Instant::compareTo).orElse(null);
+        return active.stream().filter(q -> Objects.equals(newest, q.updatedOn())).toList();
     }
 
     /** Writes the group and all its questions together (one logged batch). Errors: RTS_TRY_AGAIN. */
@@ -48,14 +77,26 @@ public interface QuestionGroupRepository {
     /** The group's questions in creation order (all statuses; the caller filters). Errors: RTS_TRY_AGAIN. */
     Flux<StoredQuestion> findQuestions(String programId, String groupId);
 
-    /**
-     * #3 Update, in one logged batch (applied completely or not at all): the group row, the replaced questions marked
-     * DELETED and the new questions written ACTIVE. Errors: RTS_TRY_AGAIN.
-     */
-    Mono<Void> update(GroupChange change, List<UUID> replacedQuestionIds, List<QuestionRow> questions);
+    /** The group's current questions ({@link #currentQuestions}), in creation order. Errors: RTS_TRY_AGAIN. */
+    default Mono<List<StoredQuestion>> findCurrentQuestions(StoredGroup group) {
+        return findQuestions(group.programId(), group.groupId()).collectList()
+                .map(all -> currentQuestions(group.updatedOn(), all));
+    }
 
-    /** #4 Delete (soft): status DELETED on the group row; questions and past results stay. Errors: RTS_TRY_AGAIN. */
-    Mono<Void> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
+    /**
+     * #3 Update, safe when several saves of one interaction arrive at once (on any pods). First the group row, only if
+     * it is still ACTIVE and its updated_on is still expectedUpdatedOn (one Cassandra lightweight transaction): of
+     * simultaneous saves of the same version exactly one gets through. Only that one then writes the questions, in one
+     * logged batch of the group's question partition: the ACTIVE ones marked DELETED, the new ones ACTIVE with the new
+     * updated_on. False (nothing written) when the row had changed or was deleted. Errors: RTS_TRY_AGAIN.
+     */
+    Mono<Boolean> update(GroupChange change, Instant expectedUpdatedOn, List<QuestionRow> questions);
+
+    /**
+     * #4 Delete (soft): status DELETED on the group row, only if it is still ACTIVE (lightweight transaction);
+     * questions and past results stay. False when it was already deleted. Errors: RTS_TRY_AGAIN.
+     */
+    Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
 
     /** ACTIVE interactions this batch has added to this session (rts_question_group rows with this batch_id). */
     Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId);

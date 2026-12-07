@@ -29,6 +29,11 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     public final List<GroupChange> updates = new ArrayList<>();
     public final List<List<UUID>> replaced = new ArrayList<>();
     public final List<String> deletes = new ArrayList<>();
+    /**
+     * Run inside update / markDeleted just before their condition is checked: a change made here acts like a
+     * simultaneous request (on another pod) that got to Cassandra first.
+     */
+    public Runnable beforeWrite = () -> { };
 
     public void store(StoredGroup g, List<StoredQuestion> qs) {
         groups.put(g.programId() + "|" + g.sessionId() + "|" + g.groupId(), g);
@@ -55,36 +60,53 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     }
 
     @Override
-    public Mono<Void> update(GroupChange c, List<UUID> replacedQuestionIds, List<QuestionRow> rows) {
+    public Mono<Boolean> update(GroupChange c, java.time.Instant expectedUpdatedOn, List<QuestionRow> rows) {
         updates.add(c);
-        replaced.add(replacedQuestionIds);
-        return writeResult.doOnSuccess(v -> {
+        return writeResult.then(Mono.fromSupplier(() -> {
+            beforeWrite.run();
             String key = c.programId() + "|" + c.sessionId() + "|" + c.groupId();
             StoredGroup g = groups.get(key);
+            // same condition as the Cassandra one: still ACTIVE and still the version the caller read
+            if (g == null || !"ACTIVE".equals(g.status()) || !expectedUpdatedOn.equals(g.updatedOn())) {
+                return false;
+            }
             groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), c.title(),
                     c.description(), g.sourceGroupId(), g.status(), g.createdBy(), g.createdOn(), c.updatedBy(),
                     c.updatedOn()));
+            List<UUID> retired = new ArrayList<>();
             List<StoredQuestion> next = new ArrayList<>();
             for (StoredQuestion q : questions.getOrDefault(c.programId() + "|" + c.groupId(), List.of())) {
-                next.add(replacedQuestionIds.contains(q.questionId()) ? new StoredQuestion(q.questionId(), q.type(),
-                        q.mode(), q.body(), q.maxChars(), "DELETED") : q);
+                if ("ACTIVE".equals(q.status())) {
+                    retired.add(q.questionId());
+                    next.add(new StoredQuestion(q.questionId(), q.type(), q.mode(), q.body(), q.maxChars(),
+                            "DELETED", c.updatedOn()));
+                } else {
+                    next.add(q);
+                }
             }
+            replaced.add(retired);
             rows.forEach(r -> next.add(new StoredQuestion(r.questionId(), r.type(), r.mode(), r.body(), r.maxChars(),
-                    "ACTIVE")));
+                    "ACTIVE", c.updatedOn())));
             questions.put(c.programId() + "|" + c.groupId(), next);
-        });
+            return true;
+        }));
     }
 
     @Override
-    public Mono<Void> markDeleted(String programId, String sessionId, String groupId, String by,
+    public Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String by,
             java.time.Instant at) {
         String key = programId + "|" + sessionId + "|" + groupId;
         deletes.add(key);
-        return writeResult.doOnSuccess(v -> {
+        return writeResult.then(Mono.fromSupplier(() -> {
+            beforeWrite.run();
             StoredGroup g = groups.get(key);
+            if (g == null || !"ACTIVE".equals(g.status())) {
+                return false;
+            }
             groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), g.title(),
                     g.description(), g.sourceGroupId(), "DELETED", g.createdBy(), g.createdOn(), by, at));
-        });
+            return true;
+        }));
     }
 
     @Override
