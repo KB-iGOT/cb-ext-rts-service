@@ -52,19 +52,20 @@ class AccessPolicyTest {
     }
 
     @Test
-    void programCoordinatorManagesTheBatchesTheyCreated() throws Exception {
+    void programCoordinatorManagesEveryBatchWithoutBatchSettings() throws Exception {
         RequestUser pc = new RequestUser("pc1", "PC", List.of("PROGRAM_COORDINATOR"));
-        access.requireBatchManager(pc, program(SETTINGS), MEMBERS, batch("pc1", 1));
-        access.requireBatchManager(pc, program(null), MEMBERS, batch("pc1", 0)); // no batchSettings needed
         assertEquals("PROGRAM_COORDINATOR", access.requireProgramMember(pc, MEMBERS));
-        // as in the portal: not another PC's (or a trainer's) batch
-        assertEquals("You can't manage interactions of this batch",
-                forbidden(() -> access.requireBatchManager(pc, program(SETTINGS), MEMBERS, batch("pc2", 1))));
-        forbidden(() -> access.requireBatchRights(pc, program(null), MEMBERS, batch("nlt1", 1)));
-        // unless the program's batchSettings lets PCs manage all batches
+        access.requireBatchManager(pc, program(SETTINGS), MEMBERS, batch("pc1", 1)); // their own
+        access.requireBatchManager(pc, program(SETTINGS), MEMBERS, batch("pc2", 1)); // another PC's
+        access.requireBatchManager(pc, program(null), MEMBERS, batch("nlt1", 0)); // a trainer's; no batchSettings
+        access.requireBatchManager(pc, program("[]"), MEMBERS, batch("nlt1", 1));
+        // batchSettings don't narrow it either: a PROGRAM_COORDINATOR entry is ignored
         access.requireBatchManager(pc, program("""
-                [ { "coordinatorType": "PROGRAM_COORDINATOR", "activities": ["MANAGE_ALL_BATCHES"] } ]
+                [ { "coordinatorType": "PROGRAM_COORDINATOR", "activities": ["MANAGE_OWN_BATCHES"] } ]
                 """), MEMBERS, batch("pc2", 1));
+        // still a member of this program only
+        forbidden(() -> access.requireBatchManager(pc, program(SETTINGS), Map.of("pc2", "PROGRAM_COORDINATOR"),
+                batch("pc1", 1)));
     }
 
     @Test

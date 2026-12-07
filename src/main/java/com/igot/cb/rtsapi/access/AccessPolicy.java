@@ -59,12 +59,12 @@ public class AccessPolicy {
     }
 
     /**
-     * May manage this batch's interactions (create, and the checks under requireBatchManager): a program member (requireProgramMember) whose role covers the batch ("own" =
-     * the batch was created by the caller, course_batch.createdby; being a co-trainer does not count).
+     * May manage this batch's interactions (create, and the checks under requireBatchManager): a program member
+     * (requireProgramMember) whose role covers the batch.
      * <ul>
-     * <li>Program Coordinator: the batches they created (as in the portal, a PC can't manage another PC's batch); also
-     * every batch if the program's batchSettings gives PROGRAM_COORDINATOR MANAGE_ALL_BATCHES.</li>
-     * <li>Trainer: the program's batchSettings for their type: MANAGE_OWN_BATCHES = batches they created,
+     * <li>Program Coordinator: every batch of the program; batchSettings do not apply to them.</li>
+     * <li>Trainer (BP_PROGRAM_TRAINER: NLT, SLT, SMT ...): the program's batchSettings for their type:
+     * MANAGE_OWN_BATCHES = batches they created (course_batch.createdby; being a co-trainer does not count),
      * MANAGE_ALL_BATCHES = every batch; a type that is not listed (or a program without batchSettings) gets nothing.</li>
      * </ul>
      * Viewing a batch's interactions needs program membership only (see QuestionGroupService). Errors: 403.
@@ -72,12 +72,13 @@ public class AccessPolicy {
     public void requireBatchRights(RequestUser user, ProgramView program, Map<String, String> coordinators,
             BatchView batch) {
         String role = requireProgramMember(user, coordinators);
+        if (Constants.ROLE_PROGRAM_COORDINATOR.equals(role)) {
+            return;
+        }
         Set<String> activities = program.batchActivities(role);
-        boolean creator = user.userId().equals(batch.createdBy());
-        boolean ownAllowed = Constants.ROLE_PROGRAM_COORDINATOR.equals(role)
-                || activities.contains(Constants.MANAGE_OWN_BATCHES);
         boolean all = activities.contains(Constants.MANAGE_ALL_BATCHES);
-        if (!all && !(ownAllowed && creator)) {
+        boolean own = activities.contains(Constants.MANAGE_OWN_BATCHES) && user.userId().equals(batch.createdBy());
+        if (!all && !own) {
             throw RtsApiException.forbidden(Constants.MSG_BATCH_MANAGER_ONLY);
         }
     }

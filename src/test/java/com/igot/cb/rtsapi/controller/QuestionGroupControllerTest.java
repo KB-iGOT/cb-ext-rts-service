@@ -384,17 +384,16 @@ class QuestionGroupControllerTest {
     }
 
     @Test
-    void programCoordinatorCreatesOnlyForTheBatchesTheyCreated() throws Exception {
+    void programCoordinatorCreatesForEveryBatchOfTheProgram() throws Exception {
         JsonNode r = post(pc(), forBatch(VALID, "b2"), 200);
         assertEquals("b2", r.at("/result/batchId").asText());
         assertEquals("b2", savedGroups.get(0).batchId());
         assertEquals("pc1", savedGroups.get(0).createdBy());
         assertEquals("b2", indexed.get(0).batchId());
-        // another's batch (here an NLT's): refused, as the portal refuses editing it
-        r = post(pc(), forBatch(VALID, "b1"), 403);
-        assertError(r, "RTS_FORBIDDEN");
-        assertEquals("You can't manage interactions of this batch", r.at("/params/errmsg").asText());
-        assertEquals(1, savedGroups.size());
+        // another's batch (here an NLT's) too: batchSettings don't apply to PCs (it has no PROGRAM_COORDINATOR entry)
+        r = post(pc(), forBatch(VALID, "b1"), 200);
+        assertEquals("b1", r.at("/result/batchId").asText());
+        assertEquals(2, savedGroups.size());
     }
 
     @Test
@@ -1048,14 +1047,13 @@ class QuestionGroupControllerTest {
     }
 
     @Test
-    void aProgramCoordinatorSeesButCannotChangeAnotherOnesBatch() throws Exception {
+    void aProgramCoordinatorChangesAnotherOnesBatchToo() throws Exception {
         storeBatchGroup("do_910", "b1"); // the NLT's batch
         assertEquals("b1", get(pc(), readPath("do_100", "do_910", "do_300"), 200).at("/result/batchId").asText());
-        assertApiError(put(pc(), groupPath("do_100", "do_910"), UPDATE, 403), "api.rts.group.update", "RTS_FORBIDDEN");
-        assertApiError(delete(pc(), readPath("do_100", "do_910", "do_300"), 403), "api.rts.group.delete",
-                "RTS_FORBIDDEN");
-        assertTrue(repo.updates.isEmpty());
-        assertTrue(repo.deletes.isEmpty());
+        put(pc(), groupPath("do_100", "do_910"), UPDATE, 200);
+        delete(pc(), readPath("do_100", "do_910", "do_300"), 200);
+        assertEquals(1, repo.updates.size());
+        assertEquals(List.of("do_100|do_300|do_910"), repo.deletes);
     }
 
     @Test
