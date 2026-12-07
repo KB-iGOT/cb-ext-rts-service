@@ -15,7 +15,11 @@ public record SearchGroupBody(String id, String ver, JsonNode ts, JsonNode param
     public record Request(String programId, Filters filters, Integer page, Integer limit) {
     }
 
-    /** createdBy: a user id = only that user's interactions; left out = all interactions of the program. */
-    public record Filters(String createdBy) {
+    /**
+     * createdBy: a user id = only that user's interactions; left out = all interactions of the program. sessionId:
+     * only that session's. batchId: that batch's interactions (Program Coordinators / trainers); left out = the
+     * Content Creators' program-level interactions. sessionId and batchId need programId.
+     */
+    public record Filters(String createdBy, String sessionId, String batchId) {
     }
 }

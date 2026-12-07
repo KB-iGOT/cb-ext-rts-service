@@ -313,21 +313,33 @@ public class QuestionGroupService {
     }
 
     /**
-     * #6 Search (library): the program's ACTIVE program-level interactions, newest first, from Elasticsearch. Only a
-     * Content Creator of the program may list them (checked against the program's draft hierarchy before the index is
-     * queried, so another program's interactions can't be listed by changing programId). filters.createdBy narrows
-     * the list to one user's interactions; it reveals nothing more, as the caller may already list them all. Without
-     * programId: the caller's own interactions in all programs (see searchOwn). Each item carries its programId, as
-     * #5 Copy needs it. Errors: 400, 403, 404 program, 503 (content-service or Elasticsearch unavailable).
+     * #6 Search (library): ACTIVE interactions of the program, newest first, from Elasticsearch. Program access is
+     * checked against the program's draft hierarchy before the index is queried, so another program's interactions
+     * can't be listed by changing programId:
+     * <ul>
+     * <li>without filters.batchId: the program-level (Content Creator) interactions, for its Content Creators and its
+     * coordinators / trainers ("Use existing" on both sides).</li>
+     * <li>filters.batchId: that batch's interactions, for the program's coordinators / trainers only (all of them may
+     * view every batch's interactions; Content Creators may not).</li>
+     * </ul>
+     * filters.sessionId and filters.createdBy narrow the list; they reveal nothing more, as the caller may already list
+     * it all. Without programId: the caller's own interactions in all programs (see searchOwn). Each item carries its
+     * programId and batchId, as #5 Copy needs them. Errors: 400, 403, 404 program, 503 (content-service, cb-ext or
+     * Elasticsearch unavailable).
      */
     public Mono<Map<String, Object>> search(RequestUser user, SearchGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateSearch(request))
                 .flatMap(q -> q.programId() == null ? searchOwn(user, q) : programs.readDraftHierarchy(q.programId())
-                        .flatMap(program -> {
-                            access.requireContentCreator(user, program);
-                            log.debug("Search: program={} createdBy={} page={} limit={}", q.programId(), q.createdBy(), q.page(),
-                                    q.limit());
-                            return library.search(q.programId(), q.createdBy(), q.from(), q.limit());
+                        .flatMap(program -> caller(user, q.programId(), program))
+                        // a Content Creator asking for a batch's interactions must also be a coordinator of the program
+                        .flatMap(caller -> q.batchId() == null || caller.coordinators() != null ? Mono.just(caller)
+                                : members(user, q.programId()).thenReturn(caller))
+                        .flatMap(caller -> {
+                            log.debug("Search: program={} session={} batch={} createdBy={} page={} limit={} creator={}",
+                                    q.programId(), q.sessionId(), q.batchId(), q.createdBy(), q.page(), q.limit(),
+                                    caller.contentCreator());
+                            return library.search(new QuestionGroupSearch.Query(q.programId(), q.sessionId(),
+                                    q.batchId(), q.createdBy(), q.from(), q.limit()));
                         })
                         .map(page -> searchResult(page, q)));
     }
@@ -346,7 +358,8 @@ public class QuestionGroupService {
         }
         log.debug("Search: own interactions in all programs: user={} page={} limit={}", user.userId(), q.page(),
                 q.limit());
-        return library.search(null, user.userId(), q.from(), q.limit()).map(page -> searchResult(page, q));
+        return library.search(new QuestionGroupSearch.Query(null, null, null, user.userId(), q.from(), q.limit()))
+                .map(page -> searchResult(page, q));
     }
 
     private Map<String, Object> searchResult(QuestionGroupSearch.Page page, GroupSearch q) {
@@ -357,6 +370,7 @@ public class QuestionGroupService {
             m.put(Constants.KEY_TITLE, h.title());
             m.put(Constants.KEY_PROGRAM_ID, h.programId());
             m.put(Constants.KEY_SESSION_ID, h.sessionId());
+            m.put(Constants.KEY_BATCH_ID, h.batchId());
             m.put(Constants.KEY_CREATED_BY, h.createdBy());
             m.put(Constants.KEY_CREATED_ON, timestamps.format(h.createdOn()));
             items.add(m);
@@ -474,20 +488,25 @@ public class QuestionGroupService {
     }
 
     /**
-     * #5 Copy (Content Creator, "Use existing"): a new interaction in a session of the same program, or of another
-     * program the caller is a content creator of (then only the caller's own program-level interaction, else 404), with the
-     * source's title (or the given one), description and ACTIVE questions; new groupId and questionIds, sourceGroupId
-     * = the source. The source is not changed, and it may be launched (copying is how a launched interaction is
-     * reused). Checks, in order: ids and body → (batch copy not available yet, 403) → Content Creator of the target
-     * program → source exists (404; from another program: created by the caller and program-level), not deleted (409 RTS_GROUP_DELETED) → its questions still meet today's rules (400) →
-     * target session in the target program (404) with room (409 RTS_RESOURCE_LIMIT_REACHED). Written like #1 Create.
+     * #5 Copy ("Use existing"): a new interaction with the source's title (or the given one), description and ACTIVE
+     * questions; new groupId and questionIds, sourceGroupId = the source. The source is not changed, and it may be
+     * launched (copying is how a launched interaction is reused). Two kinds:
+     * <ul>
+     * <li>no target.batchId (Content Creator): into a session of the same program, or of another program the caller is
+     * a content creator of. The source must be program-level, and from another program the caller's own (else 404).
+     * Then like #1 Create (session in the program 404, room 409 RTS_RESOURCE_LIMIT_REACHED).</li>
+     * <li>target.batchId (Program Coordinator / trainer): within the same program only (400). The caller must manage
+     * the target batch and it must be running (403, 404 batch, 409 RTS_BATCH_CLOSED), checked before the source is
+     * looked at. Any interaction of the program may be the source (coordinators may view them all). Then like #1
+     * Create for a batch (session 404, at most max-resources-per-batch-session 409 RTS_RESOURCE_LIMIT_REACHED).</li>
+     * </ul>
+     * Both: source not deleted (409 RTS_GROUP_DELETED), its questions still meet today's rules (400).
      */
     public Mono<Map<String, Object>> copy(RequestUser user, CopyGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateCopy(request))
                 .flatMap(copy -> {
                     if (copy.targetBatchId() != null) {
-                        // needs the batch-coordinator check (KB-16471)
-                        return Mono.error(RtsApiException.forbidden(Constants.MSG_BATCH_COPY_NOT_AVAILABLE));
+                        return copyToBatch(user, copy);
                     }
                     // the target program: the caller must be its content creator (same program: also the source's)
                     return programs.readDraftHierarchy(copy.targetProgramId())
@@ -496,12 +515,35 @@ public class QuestionGroupService {
                                 log.debug("Copy: content creator check passed: program={} user={} crossProgram={}",
                                         copy.targetProgramId(), user.userId(), copy.crossProgram());
                                 return repository.findGroup(copy.programId(), copy.sessionId(), copy.groupId())
-                                        .filter(source -> !copy.crossProgram() || ownProgramLevel(user, source))
+                                        .filter(source -> copy.crossProgram() ? ownProgramLevel(user, source)
+                                                : programLevel(source))
                                         .switchIfEmpty(Mono.error(() ->
                                                 RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                                         .flatMap(source -> copyFrom(user, copy, source, program));
                             });
                 });
+    }
+
+    /** #5 into a batch (see copy): batch access first, then the source in the same program. */
+    private Mono<Map<String, Object>> copyToBatch(RequestUser user, GroupCopy copy) {
+        return programs.readDraftHierarchy(copy.targetProgramId())
+                .flatMap(program -> batchAccess(user, program, copy.targetProgramId(), copy.targetBatchId())
+                        .then(Mono.defer(() -> repository.findGroup(copy.programId(), copy.sessionId(),
+                                copy.groupId())))
+                        .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                        .flatMap(source -> copyFrom(user, copy, source, program)));
+    }
+
+    /**
+     * A Content Creator copies only program-level interactions (they can't view batch ones); a batch interaction is
+     * reported as not found.
+     */
+    private static boolean programLevel(StoredGroup source) {
+        if (source.batchId() != null) {
+            log.debug("Copy: batch interaction is not a content creator's source: group={}", source.groupId());
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -529,8 +571,11 @@ public class QuestionGroupService {
                 .collectList()
                 .flatMap(questions -> {
                     NewGroup group = validator.validateCopySource(new CreateGroupBody.Request(copy.targetProgramId(),
-                            copy.targetSessionId(), null, copyTitle(copy, source), source.description(), questions));
-                    return save(user, group, program, source.groupId());
+                            copy.targetSessionId(), copy.targetBatchId(), copyTitle(copy, source), source.description(),
+                            questions));
+                    // batch access was checked before the source was read (copyToBatch)
+                    return group.batchId() == null ? save(user, group, program, source.groupId())
+                            : writeForBatch(user, group, program, source.groupId());
                 });
     }
 
@@ -583,7 +628,7 @@ public class QuestionGroupService {
         return Mono.fromCallable(() -> validator.validateCreate(request))
                 .flatMap(group -> programs.readDraftHierarchy(group.programId())
                         .flatMap(program -> group.batchId() == null ? save(user, group, program, null)
-                                : saveForBatch(user, group, program, null)));
+                                : saveForBatch(user, group, program)));
     }
 
     /**
@@ -592,13 +637,28 @@ public class QuestionGroupService {
      * (404) → fewer than rtsapi.coordination.max-resources-per-batch-session ACTIVE interactions of this batch in the
      * session (409 RTS_RESOURCE_LIMIT_REACHED). The session's own sessionResources (Content Creator's) don't count.
      */
-    private Mono<Map<String, Object>> saveForBatch(RequestUser user, NewGroup group, ProgramView program,
+    private Mono<Map<String, Object>> saveForBatch(RequestUser user, NewGroup group, ProgramView program) {
+        return batchAccess(user, program, group.programId(), group.batchId())
+                .then(Mono.defer(() -> writeForBatch(user, group, program, null))); // a new interaction: no source
+    }
+
+    /** Coordinator / trainer of the program (403) → batch in the program (404) → may manage it, running (403, 409). */
+    private Mono<Void> batchAccess(RequestUser user, ProgramView program, String programId, String batchId) {
+        return members(user, programId)
+                .flatMap(members -> batchFor(user, programId, program, members, batchId, true))
+                .then();
+    }
+
+    /**
+     * After batchAccess: session in the program (404), room in this batch's session (409), then the write.
+     * sourceGroupId: the interaction this one was copied from (#5 copy to a batch), null for #1 Create.
+     */
+    private Mono<Map<String, Object>> writeForBatch(RequestUser user, NewGroup group, ProgramView program,
             String sourceGroupId) {
-        return members(user, group.programId())
-                .flatMap(members -> batchFor(user, group.programId(), program, members, group.batchId(), true))
-                .then(Mono.defer(() -> program.findOfflineSession(group.sessionId()).isEmpty()
-                        ? Mono.<Long>error(RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND))
-                        : repository.countActiveBatchGroups(group.programId(), group.sessionId(), group.batchId())))
+        if (program.findOfflineSession(group.sessionId()).isEmpty()) {
+            return Mono.error(RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND));
+        }
+        return repository.countActiveBatchGroups(group.programId(), group.sessionId(), group.batchId())
                 .flatMap(count -> {
                     log.debug("Create: batch session count: program={} session={} batch={} count={}",
                             group.programId(), group.sessionId(), group.batchId(), count);

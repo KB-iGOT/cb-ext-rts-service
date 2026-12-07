@@ -399,7 +399,7 @@ class QuestionGroupValidatorTest {
     static com.igot.cb.rtsapi.model.SearchGroupBody.Request searchReq(String programId, String createdBy, Integer page,
             Integer limit) {
         return new com.igot.cb.rtsapi.model.SearchGroupBody.Request(programId,
-                createdBy == null ? null : new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(createdBy), page, limit);
+                createdBy == null ? null : new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(createdBy, null, null), page, limit);
     }
 
     String searchError(com.igot.cb.rtsapi.model.SearchGroupBody.Request r) {
@@ -418,7 +418,7 @@ class QuestionGroupValidatorTest {
         assertEquals("25311a4f-fa42-4cf7-882a-5e79198edfcb", byUser.createdBy());
         assertEquals(150, byUser.from());
         assertNull(validator.validateSearch(new com.igot.cb.rtsapi.model.SearchGroupBody.Request("do_100",
-                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(null), 0, 1)).createdBy(), "empty filters = all");
+                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters(null, null, null), 0, 1)).createdBy(), "empty filters = all");
     }
 
     @Test

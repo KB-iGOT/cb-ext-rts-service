@@ -70,8 +70,8 @@ class QuestionGroupCreateBlockHoundTest {
     static RateLimiter rateLimiter;
     static QuestionGroupService service;
     static final FakeQuestionGroupRepository FAKE = new FakeQuestionGroupRepository();
-    static final QuestionGroupSearch LIBRARY = (p, c, from, size) -> Mono.just(new QuestionGroupSearch.Page(1, List.of(
-            new QuestionGroupSearch.Hit("do_g1", "T", "do_100", "do_300", "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
+    static final QuestionGroupSearch LIBRARY = q -> Mono.just(new QuestionGroupSearch.Page(1, List.of(
+            new QuestionGroupSearch.Hit("do_g1", "T", "do_100", "do_300", null, "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
 
     @BeforeAll
     static void setUp() throws Exception {
@@ -178,7 +178,7 @@ class QuestionGroupCreateBlockHoundTest {
         String token = token();
         Map<String, Object> result = Mono.defer(() -> users.resolve(token)
                         .flatMap(u -> service.search(u, new com.igot.cb.rtsapi.model.SearchGroupBody.Request("do_100",
-                                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters("cc1"), 0, 20))))
+                                new com.igot.cb.rtsapi.model.SearchGroupBody.Filters("cc1", null, null), 0, 20))))
                 .subscribeOn(Schedulers.parallel())
                 .block(Duration.ofSeconds(10));
         assertEquals(1L, result.get("totalCount"));

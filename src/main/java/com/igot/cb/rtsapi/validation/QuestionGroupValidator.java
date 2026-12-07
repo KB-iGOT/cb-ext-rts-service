@@ -117,6 +117,11 @@ public class QuestionGroupValidator {
                     r.target().sessionId());
             targetBatchId = batchId(errors, child(Constants.KEY_TARGET, Constants.KEY_BATCH_ID), r.target().batchId());
         }
+        if (targetBatchId != null && programId != null && targetProgramId != null && !programId.equals(targetProgramId)) {
+            // a batch interaction is copied only from the same program
+            errors.add(String.format(Constants.VAL_BATCH_COPY_SAME_PROGRAM,
+                    child(Constants.KEY_TARGET, Constants.KEY_PROGRAM_ID)));
+        }
         String title = text(errors, Constants.KEY_TITLE, r.title(), limits.maxTitleLength(), false);
         errors.throwIfAny();
         return new GroupCopy(programId, sessionId, groupId, targetProgramId, targetSessionId, targetBatchId, title);
@@ -177,7 +182,8 @@ public class QuestionGroupValidator {
     }
 
     /**
-     * #6 library search: programId a content id or left out (all programs); filters.createdBy a user id (or left out); page 0 or more; limit
+     * #6 library search: programId a content id or left out (all programs); filters.createdBy a user id, filters.sessionId
+     * a content id and filters.batchId a batch id (each optional; sessionId and batchId only with programId); page 0 or more; limit
      * 1-maxLimit (default defaultLimit); and (page + 1) x limit within the index's result window, so deep paging can't
      * load Elasticsearch.
      */
@@ -189,11 +195,28 @@ public class QuestionGroupValidator {
         // left out = the caller's own interactions in all programs (the service sets createdBy from the token)
         String programId = r.programId() == null ? null : contentId(errors, Constants.KEY_PROGRAM_ID, r.programId());
         String createdBy = null;
+        String sessionId = null;
+        String batchId = null;
         if (r.filters() != null && r.filters().createdBy() != null) {
             createdBy = r.filters().createdBy().strip();
             if (!USER_ID.matcher(createdBy).matches()) {
                 errors.add(String.format(Constants.VAL_CREATED_BY_FILTER,
                         String.format(Constants.FIELD_CHILD, Constants.KEY_FILTERS, Constants.KEY_CREATED_BY)));
+            }
+        }
+        if (r.filters() != null) {
+            String sessionField = child(Constants.KEY_FILTERS, Constants.KEY_SESSION_ID);
+            String batchField = child(Constants.KEY_FILTERS, Constants.KEY_BATCH_ID);
+            if (r.filters().sessionId() != null) {
+                sessionId = contentId(errors, sessionField, r.filters().sessionId());
+            }
+            batchId = batchId(errors, batchField, r.filters().batchId());
+            // a session or batch belongs to one program: without programId they mean nothing
+            if (r.programId() == null && r.filters().sessionId() != null) {
+                errors.add(String.format(Constants.VAL_NEEDS_PROGRAM_ID, sessionField));
+            }
+            if (r.programId() == null && batchId != null) {
+                errors.add(String.format(Constants.VAL_NEEDS_PROGRAM_ID, batchField));
             }
         }
         int page = r.page() == null ? 0 : r.page();
@@ -208,7 +231,7 @@ public class QuestionGroupValidator {
             errors.add(String.format(Constants.VAL_PAGE_WINDOW, search.maxResultWindow()));
         }
         errors.throwIfAny();
-        return new GroupSearch(programId, createdBy, page, limit);
+        return new GroupSearch(programId, createdBy, sessionId, batchId, page, limit);
     }
 
     private NewQuestion question(Errors errors, String at, CreateGroupBody.Question q) {
