@@ -67,4 +67,27 @@ class ProgramViewTest {
         assertTrue(ProgramView.of(m.readTree("{\"status\":\"Retired\"}"), m).isRetired());
         assertFalse(program().isRetired());
     }
+
+    @Test
+    void batchSettingsAreReadPerTrainerType() throws Exception {
+        ObjectMapper m = new ObjectMapper();
+        ProgramView p = ProgramView.of(m.readTree("""
+                { "identifier": "do_100", "batchSettings": [
+                    { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] },
+                    { "coordinatorType": "state_lead_trainer", "activities": ["manage_all_batches", "MANAGE_OWN_BATCHES"] },
+                    { "activities": ["MANAGE_ALL_BATCHES"] } ] }
+                """), m);
+        assertTrue(p.hasBatchSettings());
+        assertEquals(java.util.Set.of("MANAGE_OWN_BATCHES"), p.batchActivities("NATIONAL_LEAD_TRAINER"));
+        assertEquals(java.util.Set.of("MANAGE_ALL_BATCHES", "MANAGE_OWN_BATCHES"), p.batchActivities("STATE_LEAD_TRAINER"),
+                "type and activities are matched in upper case");
+        assertTrue(p.batchActivities("STATE_MASTER_TRAINER").isEmpty(), "not listed = nothing");
+        assertTrue(p.batchActivities(null).isEmpty());
+
+        assertFalse(program().hasBatchSettings(), "no batchSettings field");
+        assertTrue(program().batchActivities("NATIONAL_LEAD_TRAINER").isEmpty());
+        ProgramView empty = ProgramView.of(m.readTree("{\"identifier\": \"do_1\", \"batchSettings\": []}"), m);
+        assertTrue(empty.hasBatchSettings(), "an empty list is set (and grants nothing)");
+        assertTrue(empty.batchActivities("NATIONAL_LEAD_TRAINER").isEmpty());
+    }
 }

@@ -5,13 +5,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 /**
- * The parts of a program's hierarchy the RTS APIs need: status, owning channel, creators and the offline sessions.
- * Built from content-service's hierarchy read (result.content).
+ * The parts of a program's hierarchy the RTS APIs need: status, owning channel, creators, the offline sessions and
+ * batchSettings (what each trainer type may do with batches). Built from content-service's hierarchy read
+ * (result.content).
  */
 public final class ProgramView {
 
@@ -26,13 +30,17 @@ public final class ProgramView {
     private final String status;
     private final String channel;
     private final Set<String> creators;
+    /** coordinatorType (upper case) -> activities (upper case); null when the program has no batchSettings. */
+    private final Map<String, Set<String>> batchSettings;
     private final JsonNode root;
 
-    private ProgramView(String identifier, String status, String channel, Set<String> creators, JsonNode root) {
+    private ProgramView(String identifier, String status, String channel, Set<String> creators,
+            Map<String, Set<String>> batchSettings, JsonNode root) {
         this.identifier = identifier;
         this.status = status;
         this.channel = channel;
         this.creators = creators;
+        this.batchSettings = batchSettings;
         this.root = root;
     }
 
@@ -56,7 +64,46 @@ public final class ProgramView {
             contacts.forEach(c -> addText(creators, c.get(Constants.CONTENT_KEY_ID)));
         }
         return new ProgramView(text(content.get(Constants.CONTENT_IDENTIFIER)), text(content.get(Constants.CONTENT_STATUS)),
-                text(content.get(Constants.CONTENT_CHANNEL)), Set.copyOf(creators), content);
+                text(content.get(Constants.CONTENT_CHANNEL)), Set.copyOf(creators),
+                batchSettings(content.get(Constants.CONTENT_BATCH_SETTINGS)), content);
+    }
+
+    /** batchSettings: [{coordinatorType, activities: [..]}]. Not an array = not set (null); entries without a type are skipped. */
+    private static Map<String, Set<String>> batchSettings(JsonNode settings) {
+        if (settings == null || !settings.isArray()) {
+            return null;
+        }
+        Map<String, Set<String>> byType = new HashMap<>();
+        for (JsonNode entry : settings) {
+            String type = text(entry.get(Constants.CONTENT_COORDINATOR_TYPE));
+            JsonNode activities = entry.get(Constants.CONTENT_ACTIVITIES);
+            if (type == null || activities == null || !activities.isArray()) {
+                continue;
+            }
+            Set<String> set = byType.computeIfAbsent(type.trim().toUpperCase(Locale.ROOT), k -> new HashSet<>());
+            activities.forEach(a -> {
+                String activity = text(a);
+                if (activity != null) {
+                    set.add(activity.trim().toUpperCase(Locale.ROOT));
+                }
+            });
+        }
+        Map<String, Set<String>> copy = new HashMap<>();
+        byType.forEach((k, v) -> copy.put(k, Set.copyOf(v)));
+        return Map.copyOf(copy);
+    }
+
+    /** True when the program has batchSettings (even an empty list, which grants trainers nothing). */
+    public boolean hasBatchSettings() {
+        return batchSettings != null;
+    }
+
+    /** The batchSettings activities of a trainer type (e.g. NATIONAL_LEAD_TRAINER); empty when not listed. */
+    public Set<String> batchActivities(String coordinatorType) {
+        if (batchSettings == null || coordinatorType == null) {
+            return Set.of();
+        }
+        return batchSettings.getOrDefault(coordinatorType.toUpperCase(Locale.ROOT), Set.of());
     }
 
     public String identifier() {

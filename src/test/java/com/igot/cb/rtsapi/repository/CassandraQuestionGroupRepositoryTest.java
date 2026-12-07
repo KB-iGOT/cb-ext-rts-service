@@ -238,4 +238,21 @@ class CassandraQuestionGroupRepositoryTest {
         assertEquals(List.of("group_id"), c.fields.get(0));
         assertFalse(repo.isLaunched("do_100", "do_300", "do_g9").block(Duration.ofSeconds(5)));
     }
+
+    @Test
+    void countActiveBatchGroupsCountsOnlyThatBatchsActiveRowsInTheSession() {
+        ReadingCassandra c = new ReadingCassandra();
+        java.util.HashMap<String, Object> ccRow = new java.util.HashMap<>();
+        ccRow.put("batch_id", null);
+        ccRow.put("status", "ACTIVE");
+        c.rows.put("rts_question_group", List.of(ccRow,
+                Map.of("batch_id", "b1", "status", "ACTIVE"), Map.of("batch_id", "b1", "status", "ACTIVE"),
+                Map.of("batch_id", "b1", "status", "DELETED"), Map.of("batch_id", "b2", "status", "ACTIVE")));
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        assertEquals(2L, repo.countActiveBatchGroups("do_100", "do_300", "b1").block(Duration.ofSeconds(5)));
+        assertEquals("rts_question_group", c.tables.get(0));
+        assertEquals(Map.of("program_id", "do_100", "session_id", "do_300"), c.keys.get(0));
+        assertEquals(List.of("batch_id", "status"), c.fields.get(0));
+        assertEquals(0L, repo.countActiveBatchGroups("do_100", "do_300", "b7").block(Duration.ofSeconds(5)));
+    }
 }

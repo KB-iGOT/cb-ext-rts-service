@@ -57,6 +57,9 @@ public interface QuestionGroupRepository {
     /** #4 Delete (soft): status DELETED on the group row; questions and past results stay. Errors: RTS_TRY_AGAIN. */
     Mono<Void> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
 
+    /** ACTIVE interactions this batch has added to this session (rts_question_group rows with this batch_id). */
+    Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId);
+
     /** True when the group has been launched in any batch of this session (a rts_session_link row exists). */
     Mono<Boolean> isLaunched(String programId, String sessionId, String groupId);
 }

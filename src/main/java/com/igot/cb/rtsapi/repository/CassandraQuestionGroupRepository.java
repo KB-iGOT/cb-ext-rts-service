@@ -22,6 +22,12 @@ import reactor.core.publisher.Mono;
 @Component
 public class CassandraQuestionGroupRepository implements QuestionGroupRepository {
 
+    /** Columns read for a group's questions. */
+    static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
+            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
+    /** Columns read to count a batch's interactions in a session. */
+    static final List<String> BATCH_COUNT_FIELDS = List.of(Constants.BATCH_ID, Constants.STATUS);
+
     private final CassandraOperation cassandra;
     private final String keyspace;
 
@@ -110,6 +116,20 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
+    public Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId) {
+        // one slice of the program partition (program, session): the session's interactions, CC and batch; small.
+        // batch_id is a plain column (no schema change), so it is filtered here, not in the query.
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.SESSION_ID, sessionId);
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, key,
+                        BATCH_COUNT_FIELDS, null)
+                .filter(r -> batchId.equals(r.get(Constants.BATCH_ID))
+                        && Constants.STATUS_ACTIVE.equals(r.get(Constants.STATUS)))
+                .count();
+    }
+
+    @Override
     public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
         // one partition (program, session): every launched group of every batch of the session; small
         Map<String, Object> key = new LinkedHashMap<>();
@@ -119,9 +139,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                         List.of(Constants.GROUP_ID), null)
                 .any(r -> groupId.equals(r.get(Constants.GROUP_ID)));
     }
-
-    static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
-            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
 
     static StoredGroup toGroup(Map<String, Object> r) {
         return new StoredGroup((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),

@@ -20,8 +20,11 @@ import com.igot.cb.rtsapi.access.AccessPolicy;
 import com.igot.cb.rtsapi.auth.RequestUserResolver;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.integration.CoordinatorClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
+import com.igot.cb.rtsapi.repository.BatchRepository;
+import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
@@ -42,7 +45,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -63,6 +68,7 @@ class QuestionGroupControllerTest {
     static final String PROGRAM_JSON = """
             { "identifier": "do_100", "status": "Draft", "channel": "org1", "createdBy": "cc1",
               "creatorContacts": "[{\\"id\\":\\"cc3\\"}]",
+              "batchSettings": [ { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] } ],
               "children": [ { "identifier": "do_200", "primaryCategory": "Course Unit", "children": [
                   { "identifier": "do_300", "primaryCategory": "Offline Session", "sessionResources": [ {}, {} ] },
                   { "identifier": "do_301", "primaryCategory": "Offline Session", "sessionResources": [ {}, {}, {} ] }
@@ -97,6 +103,20 @@ class QuestionGroupControllerTest {
         searches.add(java.util.Arrays.asList(programId, createdBy, from, size));
         return libraryResult;
     };
+    /** cb-ext coordinators of do_100 (userId -> role code); calls counted. */
+    final Map<String, String> members = new HashMap<>(Map.of("pc1", "PROGRAM_COORDINATOR",
+            "nlt1", "NATIONAL_LEAD_TRAINER", "smt1", "STATE_MASTER_TRAINER"));
+    final AtomicInteger coordinatorCalls = new AtomicInteger();
+    final AtomicReference<RuntimeException> coordinatorError = new AtomicReference<>();
+    final CoordinatorClient coordinatorClient = (programId, userToken) -> {
+        coordinatorCalls.incrementAndGet();
+        return coordinatorError.get() != null ? Mono.error(coordinatorError.get())
+                : Mono.just(Map.copyOf(members));
+    };
+    /** course_batch rows of do_100, by batchId. */
+    final Map<String, BatchView> batchRows = new HashMap<>();
+    final BatchRepository batchRepository = (programId, batchId) -> Mono.justOrEmpty(
+            "do_100".equals(programId) ? batchRows.get(batchId) : null);
     WebTestClient client;
 
     @BeforeAll
@@ -111,6 +131,10 @@ class QuestionGroupControllerTest {
     void setUp() throws Exception {
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
         programs.set(id -> Mono.just(program));
+        // b1: an NLT's batch, b2: the PC's batch, b9: the PC's ended batch
+        batchRows.put("b1", new BatchView("do_100", "b1", "nlt1", List.of("smt1"), 1));
+        batchRows.put("b2", new BatchView("do_100", "b2", "pc1", List.of(), 0));
+        batchRows.put("b9", new BatchView("do_100", "b9", "pc1", List.of(), 2));
         client = client(TestSettings.settings(), "jwt");
     }
 
@@ -137,7 +161,8 @@ class QuestionGroupControllerTest {
             return Mono.empty();
         };
         QuestionGroupService service = new QuestionGroupService(new QuestionGroupValidator(settings), programClient,
-                new AccessPolicy(settings), repo, indexer, library, new IdGenerator(), MAPPER, settings);
+                new AccessPolicy(settings), repo, indexer, library, new IdGenerator(), MAPPER, settings,
+                coordinatorClient, batchRepository);
         return WebTestClient.bindToController(
                 new QuestionGroupController(users, new RateLimiter(redis, settings), service, settings)).build();
     }
@@ -344,11 +369,103 @@ class QuestionGroupControllerTest {
         assertError(post(token("cc9", List.of("CONTENT_CREATOR")), body, 400), "RTS_INVALID_REQUEST");
     }
 
+    // ── #1 Create for a batch (Program Coordinator / trainer) ──────────
+
+    static String forBatch(String body, String batchId) {
+        return body.replace("\"sessionId\"", "\"batchId\": \"" + batchId + "\", \"sessionId\"");
+    }
+
+    static String pc() throws Exception {
+        return token("pc1", List.of("PROGRAM_COORDINATOR"));
+    }
+
+    static String trainer(String id) throws Exception {
+        return token(id, List.of("BP_PROGRAM_TRAINER"));
+    }
+
     @Test
-    void batchPlacementIsNotAvailableYet() throws Exception {
-        assertError(post(cc(), VALID.replace("\"sessionId\"", "\"batchId\": \"B1\", \"sessionId\""), 403),
-                "RTS_FORBIDDEN");
-        post(cc(), VALID.replace("\"sessionId\"", "\"batchId\": \"\", \"sessionId\""), 200);
+    void programCoordinatorCreatesForEveryBatchOfTheProgram() throws Exception {
+        JsonNode r = post(pc(), forBatch(VALID, "b2"), 200);
+        assertEquals("b2", r.at("/result/batchId").asText());
+        assertEquals("b2", savedGroups.get(0).batchId());
+        assertEquals("pc1", savedGroups.get(0).createdBy());
+        assertEquals("b2", indexed.get(0).batchId());
+        // another's batch (here an NLT's) too: batchSettings don't apply to PCs (it has no PROGRAM_COORDINATOR entry)
+        r = post(pc(), forBatch(VALID, "b1"), 200);
+        assertEquals("b1", r.at("/result/batchId").asText());
+        assertEquals(2, savedGroups.size());
+    }
+
+    @Test
+    void trainersCreateOnlyForTheBatchesTheirTypeAllows() throws Exception {
+        post(trainer("nlt1"), forBatch(VALID, "b1"), 200); // MANAGE_OWN_BATCHES, created by nlt1
+        assertError(post(trainer("nlt1"), forBatch(VALID, "b2"), 403), "RTS_FORBIDDEN"); // not theirs
+        assertError(post(trainer("smt1"), forBatch(VALID, "b1"), 403), "RTS_FORBIDDEN"); // type not in batchSettings
+        assertEquals(1, savedGroups.size());
+    }
+
+    @Test
+    void batchCreateNeedsACoordinatorOfTheProgram() throws Exception {
+        // a content creator (no coordinator role): refused without calling cb-ext
+        JsonNode r = post(cc(), forBatch(VALID, "b1"), 403);
+        assertError(r, "RTS_FORBIDDEN");
+        assertEquals("Only a coordinator or trainer of this program can do this", r.at("/params/errmsg").asText());
+        assertEquals(0, coordinatorCalls.get());
+        // coordinator role, but not on this program
+        assertError(post(token("pc9", List.of("PROGRAM_COORDINATOR")), forBatch(VALID, "b1"), 403), "RTS_FORBIDDEN");
+        assertTrue(savedGroups.isEmpty());
+        // an empty batchId is no batch: the content creator's create
+        post(cc(), forBatch(VALID, ""), 200);
+        assertNull(savedGroups.get(0).batchId());
+    }
+
+    @Test
+    void batchCreateChecksTheBatchAndTheSession() throws Exception {
+        JsonNode r = post(pc(), forBatch(VALID, "b404"), 404);
+        assertError(r, "RTS_NOT_FOUND");
+        assertEquals("Batch not found in this program", r.at("/params/errmsg").asText());
+        r = post(pc(), forBatch(VALID, "b9"), 409);
+        assertError(r, "RTS_BATCH_CLOSED");
+        assertEquals("This batch has ended", r.at("/params/errmsg").asText());
+        assertError(post(pc(), forBatch(VALID, "b2").replace("do_300", "do_399"), 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void aBatchAddsAtMostThreeInteractionsToASession() throws Exception {
+        // do_301 is full for the content creator (3 sessionResources); a batch has its own limit
+        String toFull = forBatch(VALID, "b2").replace("do_300", "do_301");
+        for (int i = 0; i < 3; i++) {
+            JsonNode r = post(pc(), toFull, 200);
+            storeCreated(r);
+        }
+        JsonNode r = post(pc(), toFull, 409);
+        assertError(r, "RTS_RESOURCE_LIMIT_REACHED");
+        assertEquals("This batch already has 3 interactions in this session", r.at("/params/errmsg").asText());
+        // other batches and other sessions are counted apart; a deleted one frees its place
+        storeCreated(post(trainer("nlt1"), forBatch(VALID, "b1").replace("do_300", "do_301"), 200));
+        post(pc(), forBatch(VALID, "b2"), 200);
+        QuestionGroupRepository.GroupRow first = savedGroups.get(0);
+        repo.store(new QuestionGroupRepository.StoredGroup(first.programId(), first.sessionId(), first.groupId(),
+                first.batchId(), first.title(), null, null, "DELETED", "pc1", T0, "pc1", T0), List.of());
+        post(pc(), toFull, 200);
+    }
+
+    /** Puts a created interaction in the store (the fake's create only records it). */
+    void storeCreated(JsonNode r) {
+        QuestionGroupRepository.GroupRow g = savedGroups.get(savedGroups.size() - 1);
+        assertEquals(g.groupId(), r.at("/result/groupId").asText());
+        repo.store(new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(),
+                g.title(), g.description(), null, g.status(), g.createdBy(), g.createdOn(), g.createdBy(),
+                g.createdOn()), List.of());
+    }
+
+    @Test
+    void cbExtDownIs503ForCoordinators() throws Exception {
+        coordinatorError.set(RtsApiException.tryAgain());
+        assertError(post(pc(), forBatch(VALID, "b1"), 503), "RTS_TRY_AGAIN");
+        assertTrue(savedGroups.isEmpty());
+        post(cc(), VALID, 200); // content creators don't need cb-ext
     }
 
     // ── not found / conflict ──────────
@@ -878,6 +995,111 @@ class QuestionGroupControllerTest {
         redisCount.set(1000L);
         assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 429), "api.rts.group.delete",
                 "RTS_TOO_MANY_REQUESTS");
+    }
+
+    // ── #2 / #3 / #4 for Program Coordinators and trainers ──────────
+
+    /** A batch interaction of do_300 (same questions as storeGroup), created by the batch's manager. */
+    void storeBatchGroup(String groupId, String batchId) {
+        storeGroup("ACTIVE");
+        QuestionGroupRepository.StoredGroup cc = repo.groups.get("do_100|do_300|" + GROUP);
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", groupId, batchId, cc.title(),
+                cc.description(), null, "ACTIVE", "pc1", T0, "pc1", T0),
+                repo.questions.get("do_100|" + GROUP));
+    }
+
+    @Test
+    void coordinatorsAndTrainersMayReadTheContentCreatorsInteractions() throws Exception {
+        storeGroup("ACTIVE");
+        assertEquals(GROUP, get(pc(), readPath("do_100", GROUP, "do_300"), 200).at("/result/groupId").asText());
+        get(trainer("nlt1"), readPath("do_100", GROUP, "do_300"), 200);
+        get(trainer("smt1"), readPath("do_100", GROUP, "do_300"), 200); // read-only: any trainer of the program
+        assertReadError(get(token("pc9", List.of("PROGRAM_COORDINATOR")), readPath("do_100", GROUP, "do_300"), 403),
+                "RTS_FORBIDDEN");
+    }
+
+    @Test
+    void coordinatorsCannotChangeTheContentCreatorsInteractions() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = put(pc(), groupPath("do_100", GROUP), UPDATE, 403);
+        assertApiError(r, "api.rts.group.update", "RTS_FORBIDDEN");
+        assertEquals("Only a content creator of this program can do this", r.at("/params/errmsg").asText());
+        assertApiError(delete(trainer("nlt1"), readPath("do_100", GROUP, "do_300"), 403), "api.rts.group.delete",
+                "RTS_FORBIDDEN");
+        assertTrue(repo.updates.isEmpty());
+        assertTrue(repo.deletes.isEmpty());
+    }
+
+    @Test
+    void aBatchInteractionIsReadAndChangedByThoseWhoManageTheBatch() throws Exception {
+        storeBatchGroup("do_910", "b1"); // the NLT's batch
+        JsonNode r = get(trainer("nlt1"), readPath("do_100", "do_910", "do_300"), 200);
+        assertEquals("b1", r.at("/result/batchId").asText());
+        r = put(trainer("nlt1"), groupPath("do_100", "do_910"), UPDATE, 200);
+        assertEquals("b1", r.at("/result/batchId").asText());
+        assertEquals("b1", indexed.get(indexed.size() - 1).batchId());
+        delete(trainer("nlt1"), readPath("do_100", "do_910", "do_300"), 200);
+        assertEquals(List.of("do_100|do_300|do_910"), repo.deletes);
+        // the PC's own batch
+        storeBatchGroup("do_921", "b2");
+        get(pc(), readPath("do_100", "do_921", "do_300"), 200);
+        put(pc(), groupPath("do_100", "do_921"), UPDATE, 200);
+    }
+
+    @Test
+    void aProgramCoordinatorChangesAnotherOnesBatchToo() throws Exception {
+        storeBatchGroup("do_910", "b1"); // the NLT's batch
+        assertEquals("b1", get(pc(), readPath("do_100", "do_910", "do_300"), 200).at("/result/batchId").asText());
+        put(pc(), groupPath("do_100", "do_910"), UPDATE, 200);
+        delete(pc(), readPath("do_100", "do_910", "do_300"), 200);
+        assertEquals(1, repo.updates.size());
+        assertEquals(List.of("do_100|do_300|do_910"), repo.deletes);
+    }
+
+    @Test
+    void othersInTheProgramMaySeeButNotChangeABatchInteraction() throws Exception {
+        storeBatchGroup("do_920", "b2"); // the PC's batch
+        get(trainer("nlt1"), readPath("do_100", "do_920", "do_300"), 200);
+        get(trainer("smt1"), readPath("do_100", "do_920", "do_300"), 200);
+        assertReadError(get(token("pc9", List.of("PROGRAM_COORDINATOR")), readPath("do_100", "do_920", "do_300"), 403),
+                "RTS_FORBIDDEN"); // not on the program
+        assertApiError(put(trainer("nlt1"), groupPath("do_100", "do_920"), UPDATE, 403), "api.rts.group.update",
+                "RTS_FORBIDDEN");
+        assertApiError(delete(trainer("smt1"), readPath("do_100", "do_920", "do_300"), 403), "api.rts.group.delete",
+                "RTS_FORBIDDEN");
+        // the program's content creator does not manage batches
+        assertReadError(get(cc(), readPath("do_100", "do_920", "do_300"), 403), "RTS_FORBIDDEN");
+        assertApiError(put(cc(), groupPath("do_100", "do_920"), UPDATE, 403), "api.rts.group.update", "RTS_FORBIDDEN");
+        assertTrue(repo.updates.isEmpty());
+        assertTrue(repo.deletes.isEmpty());
+    }
+
+    @Test
+    void anEndedBatchsInteractionCanBeReadButNotChanged() throws Exception {
+        storeBatchGroup("do_990", "b9");
+        get(pc(), readPath("do_100", "do_990", "do_300"), 200);
+        assertApiError(put(pc(), groupPath("do_100", "do_990"), UPDATE, 409), "api.rts.group.update",
+                "RTS_BATCH_CLOSED");
+        assertApiError(delete(pc(), readPath("do_100", "do_990", "do_300"), 409), "api.rts.group.delete",
+                "RTS_BATCH_CLOSED");
+        assertTrue(repo.updates.isEmpty());
+        assertTrue(repo.deletes.isEmpty());
+    }
+
+    @Test
+    void anInteractionOfABatchNoLongerInTheProgramIs404() throws Exception {
+        storeBatchGroup("do_930", "b-gone");
+        JsonNode r = get(pc(), readPath("do_100", "do_930", "do_300"), 404);
+        assertReadError(r, "RTS_NOT_FOUND");
+        assertEquals("Batch not found in this program", r.at("/params/errmsg").asText());
+    }
+
+    @Test
+    void unknownInteractionIs404AndOutsidersLearnNothing() throws Exception {
+        assertReadError(get(pc(), readPath("do_100", "do_999", "do_300"), 404), "RTS_NOT_FOUND");
+        // someone who is no member gets 403 whether or not the interaction exists
+        assertReadError(get(token("pc9", List.of("PROGRAM_COORDINATOR")), readPath("do_100", "do_999", "do_300"), 403),
+                "RTS_FORBIDDEN");
     }
 
     // ── #6 Search ──────────
