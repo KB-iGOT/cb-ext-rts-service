@@ -70,7 +70,7 @@ class ElasticsearchQuestionGroupSearchTest {
 
     @Test
     void sendsTheContractQueryToTheAlias() throws Exception {
-        QuestionGroupSearch.Page page = search(200, HITS, 0).search("do_100", "cc1", 40, 20)
+        QuestionGroupSearch.Page page = search(200, HITS, 0).search(new QuestionGroupSearch.Query("do_100", null, null, "cc1", 40, 20))
                 .block(Duration.ofSeconds(5));
         assertEquals(List.of("POST /rts_question_group/_search"), paths);
         JsonNode q = MAPPER.readTree(bodies.get(0));
@@ -84,19 +84,19 @@ class ElasticsearchQuestionGroupSearchTest {
         assertEquals("batchId", q.at("/query/bool/must_not/0/exists/field").asText());
         assertEquals("desc", q.at("/sort/0/createdOn").asText());
         assertEquals("asc", q.at("/sort/1/groupId").asText());
-        assertEquals("[\"groupId\",\"title\",\"programId\",\"sessionId\",\"createdBy\",\"createdOn\"]",
+        assertEquals("[\"groupId\",\"title\",\"programId\",\"sessionId\",\"batchId\",\"createdBy\",\"createdOn\"]",
                 q.at("/_source").toString());
 
         assertEquals(7, page.totalCount());
         assertEquals(2, page.items().size());
-        assertEquals(new QuestionGroupSearch.Hit("do_1", "T1", "do_100", "do_300", "cc1",
+        assertEquals(new QuestionGroupSearch.Hit("do_1", "T1", "do_100", "do_300", null, "cc1",
                 Instant.parse("2026-12-01T10:00:00.123Z")), page.items().get(0));
         assertNull(page.items().get(1).createdOn(), "one bad date does not fail the page");
     }
 
     @Test
     void withoutCreatedByAllOfTheProgramIsSearched() throws Exception {
-        search(200, HITS, 0).search("do_100", null, 0, 20).block(Duration.ofSeconds(5));
+        search(200, HITS, 0).search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(5));
         JsonNode filter = MAPPER.readTree(bodies.get(0)).at("/query/bool/filter");
         assertEquals(2, filter.size());
         assertTrue(!filter.toString().contains("createdBy"), filter.toString());
@@ -104,7 +104,7 @@ class ElasticsearchQuestionGroupSearchTest {
 
     @Test
     void withoutProgramIdOnlyTheUsersOwnAreSearchedInAllPrograms() throws Exception {
-        search(200, HITS, 0).search(null, "cc1", 0, 20).block(Duration.ofSeconds(5));
+        search(200, HITS, 0).search(new QuestionGroupSearch.Query(null, null, null, "cc1", 0, 20)).block(Duration.ofSeconds(5));
         JsonNode q = MAPPER.readTree(bodies.get(0));
         JsonNode filter = q.at("/query/bool/filter");
         assertEquals(2, filter.size());
@@ -115,9 +115,33 @@ class ElasticsearchQuestionGroupSearchTest {
     }
 
     @Test
+    void aBatchsInteractionsOfOneSessionAreSearchedWithoutTheProgramLevelFilter() throws Exception {
+        search(200, HITS, 0).search(new QuestionGroupSearch.Query("do_100", "do_300", "b1", "pc1", 0, 20))
+                .block(Duration.ofSeconds(5));
+        JsonNode q = MAPPER.readTree(bodies.get(0));
+        JsonNode filter = q.at("/query/bool/filter");
+        assertEquals(5, filter.size());
+        assertEquals("do_100", filter.at("/0/term/programId").asText());
+        assertEquals("do_300", filter.at("/1/term/sessionId").asText());
+        assertEquals("b1", filter.at("/2/term/batchId").asText());
+        assertEquals("ACTIVE", filter.at("/3/term/status").asText());
+        assertEquals("pc1", filter.at("/4/term/createdBy").asText());
+        assertTrue(q.at("/query/bool/must_not").isMissingNode(), "batch interactions are not excluded");
+    }
+
+    @Test
+    void theBatchIdOfAHitIsRead() throws Exception {
+        String body = "{\"hits\":{\"total\":1,\"hits\":[{\"_source\":{\"groupId\":\"do_9\",\"title\":\"B\","
+                + "\"programId\":\"do_100\",\"sessionId\":\"do_300\",\"batchId\":\"b1\",\"createdBy\":\"pc1\"}}]}}";
+        QuestionGroupSearch.Page page = search(200, body, 0)
+                .search(new QuestionGroupSearch.Query("do_100", null, "b1", null, 0, 20)).block(Duration.ofSeconds(5));
+        assertEquals("b1", page.items().get(0).batchId());
+    }
+
+    @Test
     void elasticsearch7TotalObjectIsRead() throws Exception {
         QuestionGroupSearch.Page page = search(200, "{\"hits\":{\"total\":{\"value\":3},\"hits\":[]}}", 0)
-                .search("do_100", null, 0, 20).block(Duration.ofSeconds(5));
+                .search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(5));
         assertEquals(3, page.totalCount());
         assertEquals(0, page.items().size());
     }
@@ -126,7 +150,7 @@ class ElasticsearchQuestionGroupSearchTest {
     void serverErrorIsRetriedThenTryAgain() throws Exception {
         ElasticsearchQuestionGroupSearch s = search(500, "{\"error\":\"boom\"}", 2);
         RtsApiException e = assertThrows(RtsApiException.class,
-                () -> s.search("do_100", null, 0, 20).block(Duration.ofSeconds(10)));
+                () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
         assertEquals(3, calls.get(), "first call + 2 retries");
     }
@@ -135,7 +159,7 @@ class ElasticsearchQuestionGroupSearchTest {
     void badRequestIsNotRetried() throws Exception {
         ElasticsearchQuestionGroupSearch s = search(400, "{\"error\":\"bad query\"}", 2);
         RtsApiException e = assertThrows(RtsApiException.class,
-                () -> s.search("do_100", null, 0, 20).block(Duration.ofSeconds(10)));
+                () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
         assertEquals(1, calls.get());
     }
@@ -145,7 +169,7 @@ class ElasticsearchQuestionGroupSearchTest {
         // base URL http://localhost:1 (nothing listens), 0 retries
         ElasticsearchQuestionGroupSearch s = new ElasticsearchQuestionGroupSearch(TestSettings.settings());
         RtsApiException e = assertThrows(RtsApiException.class,
-                () -> s.search("do_100", null, 0, 20).block(Duration.ofSeconds(10)));
+                () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
     }
 }

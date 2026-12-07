@@ -45,6 +45,7 @@ public final class Constants {
     public static final String DELETE_FROM = "DELETE FROM ";
     public static final String WHERE = " WHERE ";
     public static final String AND = " AND ";
+    public static final String IF = " IF ";
     public static final String LIMIT = " LIMIT ";
     public static final String ALL_COLUMNS = "*";
     public static final String DOT = ".";
@@ -108,7 +109,6 @@ public final class Constants {
     public static final String ES_VALUE = "value";
 
     // ── Caller-facing messages (params.errmsg) ──────────
-    public static final String MSG_BATCH_COPY_NOT_AVAILABLE = "Copying an interaction to a batch is not available yet";
     public static final String MSG_COPY_SOURCE_INVALID = "The interaction being copied no longer meets the current rules: %s";
     public static final String MSG_SESSION_NOT_FOUND = "Session not found in this program";
     public static final String MSG_GROUP_NOT_FOUND = "Interaction not found";
@@ -196,6 +196,7 @@ public final class Constants {
     public static final String OP_BATCH_WRITE = "batch write";
     public static final String OP_READ = "read from ";
     public static final String OP_UPDATE = "update of ";
+    public static final String OP_CONDITIONAL_UPDATE = "conditional update of ";
     public static final String OP_DELETE = "delete from ";
 
     // ── Validation messages: "<field path>: <problem>" (QuestionGroupValidator) ──────────
@@ -215,6 +216,8 @@ public final class Constants {
     public static final String VAL_GRADED_CHOICE_ONLY = "%s: only for GRADED SINGLE and MULTI";
     public static final String VAL_MAX_CHARS_RANGE = "%s: must be 1-%d for %s";
     public static final String VAL_BATCH_ID = "%s: 1-64 letters, digits, - or _";
+    public static final String VAL_NEEDS_PROGRAM_ID = "%s: only with programId";
+    public static final String VAL_BATCH_COPY_SAME_PROGRAM = "%s: copying to a batch is only within the same program";
     public static final String VAL_AT_MOST = "%s: at most %d characters";
     public static final String VAL_IMAGE_URL = "%s: must be an https URL from the image upload";
     public static final String VAL_CONTENT_ID = "%s: must be a content id (do_...)";

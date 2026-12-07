@@ -98,9 +98,12 @@ class QuestionGroupControllerTest {
     final AtomicInteger programCalls = new AtomicInteger();
     /** #6 library: records each search call and answers with libraryResult. */
     final List<List<Object>> searches = new ArrayList<>();
+    /** #6 library: every query as sent (sessionId and batchId included). */
+    final List<QuestionGroupSearch.Query> queries = new ArrayList<>();
     Mono<QuestionGroupSearch.Page> libraryResult = Mono.just(new QuestionGroupSearch.Page(0, List.of()));
-    final QuestionGroupSearch library = (programId, createdBy, from, size) -> {
-        searches.add(java.util.Arrays.asList(programId, createdBy, from, size));
+    final QuestionGroupSearch library = q -> {
+        queries.add(q);
+        searches.add(java.util.Arrays.asList(q.programId(), q.createdBy(), q.from(), q.size()));
         return libraryResult;
     };
     /** cb-ext coordinators of do_100 (userId -> role code); calls counted. */
@@ -838,6 +841,52 @@ class QuestionGroupControllerTest {
         assertEquals(1, repo.updates.size(), "nothing written for the stale save");
     }
 
+    /** Another request saved the same interaction after this one read it (e.g. on another pod). */
+    private void anotherSaveGetsThereFirst(String status) {
+        repo.beforeWrite = () -> {
+            String key = "do_100|do_300|" + GROUP;
+            QuestionGroupRepository.StoredGroup g = repo.groups.get(key);
+            repo.groups.put(key, new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(),
+                    g.batchId(), "Saved by the other request", g.description(), g.sourceGroupId(), status,
+                    g.createdBy(), g.createdOn(), "cc2", T0.plusSeconds(1)));
+        };
+    }
+
+    @Test
+    void simultaneousUpdateThatLosesIs409ConflictAndWritesNothing() throws Exception {
+        storeGroup("ACTIVE");
+        List<QuestionGroupRepository.StoredQuestion> before = repo.questions.get("do_100|" + GROUP);
+        anotherSaveGetsThereFirst("ACTIVE");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_CONFLICT");
+        assertEquals(before, repo.questions.get("do_100|" + GROUP), "no questions added or retired");
+        assertEquals("Saved by the other request", repo.groups.get("do_100|do_300|" + GROUP).title());
+        assertTrue(indexed.isEmpty(), "the losing save is not indexed");
+    }
+
+    @Test
+    void updateThatLosesToASimultaneousDeleteIs409Deleted() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("DELETED");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update",
+                "RTS_GROUP_DELETED");
+        assertTrue(indexed.isEmpty());
+    }
+
+    @Test
+    void readShowsOnlyTheQuestionsOfTheLatestSave() throws Exception {
+        // left by an earlier race (before this guard): two sets ACTIVE, only one of the group's version
+        java.time.Instant v2 = T0.plusSeconds(5);
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "T", null, null,
+                "ACTIVE", "cc1", T0, "cc1", v2), List.of(
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "TEXT", null, "{\"text\":\"Lost save\"}", 100, "ACTIVE", T0.plusSeconds(4)),
+                new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01"),
+                        "TEXT", null, "{\"text\":\"Winning save\"}", 100, "ACTIVE", v2)));
+        JsonNode g = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals(1, g.at("/questionCount").asInt(), g.toString());
+        assertEquals("Winning save", g.at("/questions/0/text").asText());
+    }
+
     @Test
     void updateWithTheNewVersionWorks() throws Exception {
         storeGroup("ACTIVE");
@@ -962,6 +1011,16 @@ class QuestionGroupControllerTest {
         JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
         assertEquals("DELETED", r.at("/result/status").asText());
         assertEquals(1, repo.deletes.size());
+    }
+
+    @Test
+    void simultaneousDeleteThatLosesStillReturnsDeletedWithoutIndexing() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("DELETED");
+        JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
+        assertEquals("DELETED", r.at("/result/status").asText());
+        assertEquals("cc2", repo.groups.get("do_100|do_300|" + GROUP).updatedBy(), "the first delete is kept");
+        assertTrue(indexed.isEmpty(), "indexed once, by the request that deleted it");
     }
 
     @Test
@@ -1124,15 +1183,15 @@ class QuestionGroupControllerTest {
     @Test
     void searchReturnsThePageInTheContractShape() throws Exception {
         libraryResult = Mono.just(new QuestionGroupSearch.Page(2, List.of(
-                new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_100", "do_300", "cc1", T0),
-                new QuestionGroupSearch.Hit("do_902", "Quick poll", "do_100", "do_301", "cc3", null))));
+                new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_100", "do_300", null, "cc1", T0),
+                new QuestionGroupSearch.Hit("do_902", "Quick poll", "do_100", "do_301", null, "cc3", null))));
         JsonNode r = search(cc(), "{\"request\": {\"programId\": \"do_100\", \"page\": 1, \"limit\": 5}}", 200);
         assertEquals("api.rts.group.search", r.at("/id").asText());
         assertEquals(2, r.at("/result/totalCount").asInt());
         JsonNode i0 = r.at("/result/items/0");
         List<String> fields = new ArrayList<>();
         i0.fieldNames().forEachRemaining(fields::add);
-        assertEquals(List.of("groupId", "title", "programId", "sessionId", "createdBy", "createdOn"), fields);
+        assertEquals(List.of("groupId", "title", "programId", "sessionId", "batchId", "createdBy", "createdOn"), fields);
         assertEquals("do_100", i0.at("/programId").asText(), "Copy needs the source program");
         assertEquals("do_901", i0.at("/groupId").asText());
         assertEquals("2026-12-02T10:00:00.123Z", i0.at("/createdOn").asText());
@@ -1153,6 +1212,56 @@ class QuestionGroupControllerTest {
         assertSearchError(search(token("cc9", List.of("CONTENT_CREATOR")), body, 403), "RTS_FORBIDDEN");
         assertSearchError(search(token("cc1", List.of("PUBLIC")), body, 403), "RTS_FORBIDDEN");
         assertTrue(searches.isEmpty(), "the index is not queried for someone who may not see the program");
+    }
+
+    // ── #6 Search for Program Coordinators and trainers ──────────
+
+    @Test
+    void coordinatorsAndTrainersSearchTheContentCreatorsLibrary() throws Exception {
+        String body = "{\"request\": {\"programId\": \"do_100\"}}";
+        search(pc(), body, 200);
+        search(trainer("smt1"), body, 200);
+        assertEquals(2, queries.size());
+        assertNull(queries.get(0).batchId(), "program-level interactions");
+        assertSearchError(search(token("pc9", List.of("PROGRAM_COORDINATOR")), body, 403), "RTS_FORBIDDEN");
+        assertEquals(2, queries.size());
+    }
+
+    @Test
+    void aBatchsInteractionsAreSearchedByTheProgramsCoordinatorsAndTrainers() throws Exception {
+        libraryResult = Mono.just(new QuestionGroupSearch.Page(1, List.of(
+                new QuestionGroupSearch.Hit("do_910", "Batch poll", "do_100", "do_300", "b1", "nlt1", T0))));
+        String body = "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"batchId\": \"b1\", "
+                + "\"sessionId\": \"do_300\", \"createdBy\": \"nlt1\"}}}";
+        JsonNode r = search(pc(), body, 200); // not the PC's batch: viewing is allowed
+        assertEquals("b1", r.at("/result/items/0/batchId").asText());
+        assertEquals(new QuestionGroupSearch.Query("do_100", "do_300", "b1", "nlt1", 0, 20), queries.get(0));
+        search(trainer("smt1"), body, 200);
+    }
+
+    @Test
+    void aContentCreatorCannotSearchABatch() throws Exception {
+        String body = "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"batchId\": \"b1\"}}}";
+        JsonNode r = search(cc(), body, 403);
+        assertSearchError(r, "RTS_FORBIDDEN");
+        assertEquals("Only a coordinator or trainer of this program can do this", r.at("/params/errmsg").asText());
+        assertTrue(queries.isEmpty());
+        // a session filter on the library is fine for them
+        search(cc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"sessionId\": \"do_300\"}}}", 200);
+        assertEquals("do_300", queries.get(0).sessionId());
+    }
+
+    @Test
+    void sessionAndBatchFiltersNeedAProgramAndValidIds() throws Exception {
+        JsonNode r = search(cc(), "{\"request\": {\"filters\": {\"batchId\": \"b1\", \"sessionId\": \"do_300\"}}}", 400);
+        assertSearchError(r, "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.batchId"), r.toString());
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.sessionId"), r.toString());
+        r = search(pc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"batchId\": \"b 1\"}}}", 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.batchId"), r.toString());
+        r = search(pc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"sessionId\": \"x;1\"}}}", 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("filters.sessionId"), r.toString());
+        assertTrue(queries.isEmpty());
     }
 
     @Test
@@ -1177,7 +1286,7 @@ class QuestionGroupControllerTest {
     @Test
     void searchWithoutProgramIdListsOnlyTheCallersOwnInAllPrograms() throws Exception {
         libraryResult = Mono.just(new QuestionGroupSearch.Page(1, List.of(
-                new QuestionGroupSearch.Hit("do_951", "From another program", "do_500", "do_600", "cc1", T0))));
+                new QuestionGroupSearch.Hit("do_951", "From another program", "do_500", "do_600", null, "cc1", T0))));
         JsonNode r = search(cc(), "{\"request\": {\"page\": 1, \"limit\": 10}}", 200);
         assertEquals("do_500", r.at("/result/items/0/programId").asText());
         assertEquals(List.of(java.util.Arrays.asList(null, "cc1", 10, 10)), searches, "createdBy from the token");
@@ -1412,13 +1521,89 @@ class QuestionGroupControllerTest {
         assertTrue(savedGroups.isEmpty());
     }
 
+    // ── #5 Copy into a batch (Program Coordinator / trainer) ──────────
+
+    static String toBatch(String batchId) {
+        return COPY.replace("\"batchId\": null", "\"batchId\": \"" + batchId + "\"");
+    }
+
     @Test
-    void copyToABatchIsNotAvailableYet() throws Exception {
+    void aProgramCoordinatorCopiesAContentCreatorsInteractionIntoABatch() throws Exception {
         storeGroup("ACTIVE");
-        JsonNode r = copy(cc(), COPY.replace("\"batchId\": null", "\"batchId\": \"b1\""), 403);
+        JsonNode r = copy(pc(), toBatch("b2"), 200);
+        assertEquals("b2", r.at("/result/batchId").asText());
+        assertEquals(GROUP, r.at("/result/sourceGroupId").asText());
+        assertEquals(2, r.at("/result/questionCount").asInt());
+        QuestionGroupRepository.GroupRow saved = savedGroups.get(0);
+        assertEquals("b2", saved.batchId());
+        assertEquals("pc1", saved.createdBy());
+        assertEquals(GROUP, saved.sourceGroupId());
+        assertEquals("b2", indexed.get(0).batchId());
+        // also into another one's batch (here an NLT's): a PC manages every batch of the program
+        assertEquals("b1", copy(pc(), toBatch("b1"), 200).at("/result/batchId").asText());
+    }
+
+    @Test
+    void aTrainerCopiesAnotherBatchsInteractionIntoTheirOwnBatch() throws Exception {
+        storeBatchGroup("do_920", "b2"); // the PC's batch: any coordinator / trainer of the program may view it
+        JsonNode r = copy(trainer("nlt1"), toBatch("b1").replace("do_900", "do_920"), 200);
+        assertEquals("b1", r.at("/result/batchId").asText());
+        assertEquals("do_920", r.at("/result/sourceGroupId").asText());
+    }
+
+    @Test
+    void copyIntoABatchNeedsRightsOnThatBatchBeforeTheSourceIsLookedAt() throws Exception {
+        storeGroup("ACTIVE");
+        // an NLT (MANAGE_OWN_BATCHES) into the PC's batch: 403, also for a source that doesn't exist
+        JsonNode r = copy(trainer("nlt1"), toBatch("b2"), 403);
         assertCopyError(r, "RTS_FORBIDDEN");
-        assertEquals("Copying an interaction to a batch is not available yet", r.at("/params/errmsg").asText());
+        assertEquals("You can't manage interactions of this batch", r.at("/params/errmsg").asText());
+        assertCopyError(copy(trainer("nlt1"), toBatch("b2").replace("do_900", "do_999"), 403), "RTS_FORBIDDEN");
+        assertCopyError(copy(trainer("smt1"), toBatch("b1"), 403), "RTS_FORBIDDEN"); // type not in batchSettings
+        // a content creator (no coordinator role) can't copy into a batch
+        r = copy(cc(), toBatch("b2"), 403);
+        assertEquals("Only a coordinator or trainer of this program can do this", r.at("/params/errmsg").asText());
+        assertCopyError(copy(token("pc9", List.of("PROGRAM_COORDINATOR")), toBatch("b2"), 403), "RTS_FORBIDDEN");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyIntoABatchChecksTheBatchSourceAndSession() throws Exception {
+        storeGroup("ACTIVE");
+        assertEquals("Batch not found in this program",
+                copy(pc(), toBatch("b404"), 404).at("/params/errmsg").asText());
+        assertCopyError(copy(pc(), toBatch("b9"), 409), "RTS_BATCH_CLOSED");
+        assertCopyError(copy(pc(), toBatch("b2").replace("do_900", "do_999"), 404), "RTS_NOT_FOUND");
+        assertCopyError(copy(pc(), toBatch("b2").replace("\"sessionId\": \"do_300\", \"batchId\"",
+                "\"sessionId\": \"do_399\", \"batchId\""), 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
+    }
+
+    @Test
+    void copyIntoABatchIsOnlyWithinTheSameProgram() throws Exception {
+        JsonNode r = copy(pc(), toBatch("b2").replace("\"target\": { \"programId\": \"do_100\"",
+                "\"target\": { \"programId\": \"do_500\""), 400);
+        assertCopyError(r, "RTS_INVALID_REQUEST");
+        assertTrue(r.at("/params/errmsg").asText().contains("target.programId"), r.toString());
         assertEquals(0, programCalls.get(), "refused before anything is read");
+    }
+
+    @Test
+    void copyIntoABatchCountsAgainstTheBatchSessionLimit() throws Exception {
+        storeGroup("ACTIVE");
+        for (int i = 0; i < 3; i++) {
+            storeBatchGroup("do_93" + i, "b2");
+        }
+        JsonNode r = copy(pc(), toBatch("b2"), 409);
+        assertCopyError(r, "RTS_RESOURCE_LIMIT_REACHED");
+        assertEquals("This batch already has 3 interactions in this session", r.at("/params/errmsg").asText());
+    }
+
+    @Test
+    void aContentCreatorCannotCopyABatchInteraction() throws Exception {
+        storeBatchGroup("do_920", "b2");
+        assertCopyError(copy(cc(), COPY.replace("do_900", "do_920"), 404), "RTS_NOT_FOUND");
+        assertTrue(savedGroups.isEmpty());
     }
 
     @Test

@@ -22,9 +22,9 @@ import reactor.core.publisher.Mono;
 @Component
 public class CassandraQuestionGroupRepository implements QuestionGroupRepository {
 
-    /** Columns read for a group's questions. */
+    /** Columns read for a group's questions; updated_on = the save that wrote them (see currentQuestions). */
     static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
-            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
+            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS, Constants.UPDATED_ON);
     /** Columns read to count a batch's interactions in a session. */
     static final List<String> BATCH_COUNT_FIELDS = List.of(Constants.BATCH_ID, Constants.STATUS);
 
@@ -66,18 +66,36 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<Void> update(GroupChange c, List<UUID> replacedQuestionIds, List<QuestionRow> questions) {
-        // one logged batch across both tables: the edit is applied completely or not at all. Within the question
-        // partition the batch is also isolated, so a reader sees either all the old questions or all the new ones.
-        List<TableUpdate> updates = new ArrayList<>();
+    public Mono<Boolean> update(GroupChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
+        // 1. claim the new version on the group row (lightweight transaction). A logged batch can't carry the
+        // condition here: a conditional batch must stay in one partition, and the questions are in another table.
         Map<String, Object> group = new LinkedHashMap<>();
         group.put(Constants.TITLE, c.title());
         group.put(Constants.DESCRIPTION, c.description());
         group.put(Constants.UPDATED_BY, c.updatedBy());
         group.put(Constants.UPDATED_ON, c.updatedOn());
-        updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, group,
-                groupKey(c.programId(), c.sessionId(), c.groupId())));
-        for (UUID id : replacedQuestionIds) {
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put(Constants.UPDATED_ON, expectedUpdatedOn);
+        expected.put(Constants.STATUS, Constants.STATUS_ACTIVE);
+        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, group,
+                        groupKey(c.programId(), c.sessionId(), c.groupId()), expected)
+                .flatMap(applied -> !applied ? Mono.just(false)
+                        // 2. only the save that won writes the questions
+                        : findQuestions(c.programId(), c.groupId())
+                                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                                .map(StoredQuestion::questionId)
+                                .collectList()
+                                .flatMap(old -> replaceQuestions(c, old, questions))
+                                .thenReturn(true));
+    }
+
+    /**
+     * One logged batch, all in the group's question partition (program_id, group_id): applied completely or not at
+     * all, and isolated, so a reader sees either the old set or the new one.
+     */
+    private Mono<Void> replaceQuestions(GroupChange c, List<UUID> retiredIds, List<QuestionRow> questions) {
+        List<TableUpdate> updates = new ArrayList<>();
+        for (UUID id : retiredIds) {
             Map<String, Object> retired = new LinkedHashMap<>();
             retired.put(Constants.STATUS, Constants.STATUS_DELETED);
             retired.put(Constants.UPDATED_BY, c.updatedBy());
@@ -93,18 +111,19 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
             inserts.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION, questionRow(c.programId(),
                     c.groupId(), q, Constants.STATUS_ACTIVE, c.updatedBy(), c.updatedOn())));
         }
-        return cassandra.updateAndInsertRecords(updates, inserts);
+        return updates.isEmpty() && inserts.isEmpty() ? Mono.empty()
+                : cassandra.updateAndInsertRecords(updates, inserts);
     }
 
     @Override
-    public Mono<Void> markDeleted(String programId, String sessionId, String groupId, String deletedBy,
+    public Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy,
             Instant deletedOn) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put(Constants.STATUS, Constants.STATUS_DELETED);
         set.put(Constants.UPDATED_BY, deletedBy);
         set.put(Constants.UPDATED_ON, deletedOn);
-        return cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
-                groupKey(programId, sessionId, groupId)).then();
+        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
+                groupKey(programId, sessionId, groupId), Map.of(Constants.STATUS, Constants.STATUS_ACTIVE));
     }
 
     private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {
@@ -152,7 +171,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     static StoredQuestion toQuestion(Map<String, Object> r) {
         return new StoredQuestion((UUID) r.get(Constants.QUESTION_ID), (String) r.get(Constants.TYPE),
                 (String) r.get(Constants.MODE), (String) r.get(Constants.BODY), (Integer) r.get(Constants.MAX_CHARS),
-                (String) r.get(Constants.STATUS));
+                (String) r.get(Constants.STATUS), (Instant) r.get(Constants.UPDATED_ON));
     }
 
     static Map<String, Object> groupRow(GroupRow g) {
