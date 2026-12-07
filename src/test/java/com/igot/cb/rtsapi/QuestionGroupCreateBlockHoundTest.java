@@ -105,7 +105,8 @@ class QuestionGroupCreateBlockHoundTest {
         service = new QuestionGroupService(new QuestionGroupValidator(settings), programs, new AccessPolicy(settings),
                 repo, indexer, LIBRARY, new IdGenerator(), MAPPER, settings,
                 (programId, userToken) -> Mono.error(new IllegalStateException("no coordinator call for a creator")),
-                (programId, batchId) -> Mono.error(new IllegalStateException("no batch read for a creator")));
+                new FakeBatchRepository(
+                        (programId, batchId) -> Mono.error(new IllegalStateException("no batch read for a creator"))));
 
         // warm-up on this (blocking-allowed) thread: first-use class loading is not what this test is about
         run(token(), request()).block(Duration.ofSeconds(10));

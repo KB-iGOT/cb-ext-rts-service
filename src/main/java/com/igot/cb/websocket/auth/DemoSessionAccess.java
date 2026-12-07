@@ -52,7 +52,9 @@ public class DemoSessionAccess implements SessionAccess {
     }
 
     @Override
-    public Mono<Access> check(Identity who, RoomKeys.Ids ids, String action, String view, String rtsCode) {
+    public Mono<Access> check(Identity who, RoomKeys.Ids ids, Ask ask) {
+        String action = ask.action();
+        String view = ask.view();
         String role = who.coordinator() ? AuthStore.COORDINATOR : AuthStore.PARTICIPANT;
         if (AuthStore.STAGE.equals(view) && !who.coordinator()) {
             return Mono.error(new RtsError("RTS_FORBIDDEN", "Stage View is for coordinators"));

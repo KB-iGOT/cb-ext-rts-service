@@ -1,5 +1,6 @@
 package com.igot.cb.rtsapi.common;
 
+import java.time.ZoneId;
 import java.util.List;
 
 /**
@@ -35,6 +36,19 @@ public final class Constants {
     public static final String CREATED_ON = "created_on";
     public static final String UPDATED_BY = "updated_by";
     public static final String UPDATED_ON = "updated_on";
+    // rts_session_link (one row per launch of a group in a batch session)
+    public static final String ADDED_BY = "added_by";
+    public static final String ADDED_ON = "added_on";
+    public static final String RTS_CODE = "rts_code";
+    public static final String LIVE_STATUS = "live_status";
+    public static final String LAUNCHED_BY = "launched_by";
+    public static final String LAUNCHED_ON = "launched_on";
+    public static final String ENDED_BY = "ended_by";
+    public static final String ENDED_ON = "ended_on";
+    public static final String END_REASON = "end_reason";
+    public static final String JOINED_COUNT = "joined_count";
+    public static final String SOURCE_PROGRAM_ID = "source_program_id";
+    public static final String SOURCE_SESSION_ID = "source_session_id";
 
     // ── CQL fragments (CassandraUtil) ──────────
     public static final String INSERT_INTO = "INSERT INTO ";
@@ -46,6 +60,7 @@ public final class Constants {
     public static final String WHERE = " WHERE ";
     public static final String AND = " AND ";
     public static final String IF = " IF ";
+    public static final String IF_NOT_EXISTS = " IF NOT EXISTS";
     public static final String LIMIT = " LIMIT ";
     public static final String ALL_COLUMNS = "*";
     public static final String DOT = ".";
@@ -87,6 +102,11 @@ public final class Constants {
     // ── Status values ──────────
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_DELETED = "DELETED";
+    /** Launched in at least one batch session: no more update or delete; still read, listed and copied. */
+    public static final String STATUS_LOCKED = "LOCKED";
+    public static final String LIVE_STATUS_NOT_STARTED = "NOT_STARTED";
+    public static final String LIVE_STATUS_LIVE = "LIVE";
+    public static final String LIVE_STATUS_ENDED = "ENDED";
 
     // ── Elasticsearch ──────────
     public static final String ES_DOC_PATH = "/{index}/_doc/{id}";
@@ -98,6 +118,7 @@ public final class Constants {
     public static final String ES_FILTER = "filter";
     public static final String ES_MUST_NOT = "must_not";
     public static final String ES_TERM = "term";
+    public static final String ES_TERMS = "terms";
     public static final String ES_EXISTS = "exists";
     public static final String ES_FIELD = "field";
     public static final String ES_SORT = "sort";
@@ -131,6 +152,13 @@ public final class Constants {
     public static final String MSG_BATCH_MANAGER_ONLY = "You can't manage interactions of this batch";
     public static final String MSG_BATCH_NOT_FOUND = "Batch not found in this program";
     public static final String MSG_BATCH_CLOSED = "This batch has ended";
+    public static final String MSG_BATCH_NOT_STARTED = "This batch hasn't started yet";
+    public static final String MSG_GROUP_NOT_IN_BATCH = "This interaction belongs to another batch";
+    public static final String MSG_RUN_ENDED = "This live interaction has ended";
+    public static final String MSG_NOT_LIVE = "This live interaction hasn't started yet";
+    public static final String MSG_INVALID_CODE = "The join code is not correct";
+    public static final String MSG_NOT_ENROLLED = "You are not enrolled in this batch";
+    public static final String MSG_STAGE_COORDINATORS_ONLY = "Stage View is for coordinators";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
@@ -150,6 +178,9 @@ public final class Constants {
     public static final String MANAGE_OWN_BATCHES = "MANAGE_OWN_BATCHES";
     /** The coordinator role (not a trainer type) in cb-ext's program_coordinator_role, as an upper-case code. */
     public static final String ROLE_PROGRAM_COORDINATOR = "PROGRAM_COORDINATOR";
+    /** #14 validate roles in the room (the WebSocket pass). */
+    public static final String ROLE_COORDINATOR = "COORDINATOR";
+    public static final String ROLE_PARTICIPANT = "PARTICIPANT";
     // cb-ext GET /v1/program/{id}/coordinators: result.coordinators[{userId, roleId, trainerType, isCoTrainer}]
     public static final String CB_EXT_RESULT = "result";
     public static final String CB_EXT_COORDINATORS = "coordinators";
@@ -163,8 +194,15 @@ public final class Constants {
     public static final String COURSE_BATCH_ID = "batchid";
     public static final String BATCH_CREATED_BY = "createdby";
     public static final String BATCH_COTRAINERS = "cotrainers";
-    /** course_batch.status: 0 upcoming, 1 ongoing, 2 completed. */
-    public static final int BATCH_STATUS_COMPLETED = 2;
+    /** course_batch dates (timestamps, a calendar day saved by course-service); compared as days in BATCH_ZONE. */
+    public static final String BATCH_START_DATE = "start_date";
+    public static final String BATCH_END_DATE = "end_date";
+    /** The zone batch days are set in (course-service saves them for IST). */
+    public static final ZoneId BATCH_ZONE = ZoneId.of("Asia/Kolkata");
+    // sunbird_courses.user_enrolments (owned by course-service; read only). Key (userid, courseid, batchid).
+    public static final String TABLE_USER_ENROLMENTS = "user_enrolments";
+    public static final String ENROLMENT_USER_ID = "userid";
+    public static final String ENROLMENT_ACTIVE = "active";
     public static final int DEFAULT_SEARCH_LIMIT = 20;
     public static final int DEFAULT_SEARCH_MAX_LIMIT = 50;
     /** (page + 1) x limit at most; well below Elasticsearch's index.max_result_window (10000). */
@@ -192,6 +230,7 @@ public final class Constants {
     public static final String ERR_LIMIT = "limit must be positive";
     /** What failed, for the log line of a Cassandra error. */
     public static final String OP_INSERT = "insert into ";
+    public static final String OP_CONDITIONAL_INSERT = "conditional insert into ";
     public static final String OP_BATCH_INSERT = "batch insert";
     public static final String OP_BATCH_WRITE = "batch write";
     public static final String OP_READ = "read from ";
@@ -314,4 +353,7 @@ public final class Constants {
     public static final String GROUP_ID_PREFIX = "do_";
     public static final String GROUP_ID_RANDOM_FORMAT = "%06d";
     public static final String SECURE_RANDOM_ALGORITHM = "SHA1PRNG";
+    /** Join code shown to learners: 6 digits. Codes may repeat across batches (rooms are keyed by the ids). */
+    public static final int RTS_CODE_BOUND = 1_000_000;
+    public static final String RTS_CODE_FORMAT = "%06d";
 }

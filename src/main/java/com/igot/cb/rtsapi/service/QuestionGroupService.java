@@ -98,7 +98,7 @@ public class QuestionGroupService {
      * #2 Read: one interaction with its ACTIVE questions in creation order. Program access is checked first (Content
      * Creator, or coordinator / trainer of the program), so nothing is revealed to others. Then by the interaction: a
      * program-level one may be read by both (read-only for coordinators); a batch one by every coordinator / trainer of
-     * the program (also after the batch has ended), not by Content Creators. locked = launched in a batch of this session (then it can no
+     * the program (also after the batch has ended), not by Content Creators. locked = LOCKED (launched in any batch session) or launched in a batch of this session (then it can no
      * longer be edited, only copied). Errors: 400 ids, 403, 404 program / interaction / batch, 409 RTS_GROUP_DELETED,
      * 503.
      */
@@ -114,7 +114,8 @@ public class QuestionGroupService {
                     return Mono.zip(
                             repository.findCurrentQuestions(group)
                                     .map(qs -> qs.stream().map(q -> storedView(group, q)).toList()),
-                            repository.isLaunched(programId, sessionId, groupId))
+                            Constants.STATUS_LOCKED.equals(group.status()) ? Mono.just(true)
+                                    : repository.isLaunched(programId, sessionId, groupId))
                             .map(t -> groupView(group, t.getT1(), t.getT2()));
                 });
     }
@@ -175,8 +176,8 @@ public class QuestionGroupService {
     }
 
     /**
-     * Another change of the same interaction got to Cassandra first: 409 RTS_GROUP_DELETED if it was a delete, else
-     * 409 RTS_CONFLICT (reload and try again).
+     * Another change of the same interaction got to Cassandra first: 409 RTS_GROUP_DELETED if it was a delete, 409
+     * RTS_GROUP_LOCKED if it was a launch, else 409 RTS_CONFLICT (reload and try again).
      */
     private Mono<Map<String, Object>> lostTo(StoredGroup group) {
         return repository.findGroup(group.programId(), group.sessionId(), group.groupId())
@@ -185,7 +186,10 @@ public class QuestionGroupService {
                 .flatMap(status -> {
                     log.info("Update: another change got there first: group={} read={} status now={}",
                             group.groupId(), group.updatedOn(), status);
-                    return Mono.error(Constants.STATUS_DELETED.equals(status) ? deleted()
+                    if (Constants.STATUS_DELETED.equals(status)) {
+                        return Mono.error(deleted());
+                    }
+                    return Mono.error(Constants.STATUS_LOCKED.equals(status) ? locked()
                             : new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT,
                                     Constants.MSG_GROUP_CHANGED));
                 });
@@ -211,15 +215,24 @@ public class QuestionGroupService {
                     return requireNotLaunched(group)
                             .then(Mono.defer(() -> repository.markDeleted(programId, sessionId, groupId,
                                     user.userId(), now)))
-                            .map(applied -> {
+                            .flatMap(applied -> {
                                 if (applied) {
                                     indexer.index(doc).subscribe();
                                     log.info("Question group deleted: group={} program={} session={} by={}",
                                             groupId, programId, sessionId, user.userId());
-                                } else {
-                                    log.info("Delete: already deleted by a simultaneous request: group={}", groupId);
+                                    return Mono.just(deletedResult(groupId));
                                 }
-                                return deletedResult(groupId);
+                                // not ACTIVE any more: a simultaneous delete (same result) or a launch (locked)
+                                return repository.findGroup(programId, sessionId, groupId)
+                                        .map(StoredGroup::status)
+                                        .defaultIfEmpty(Constants.STATUS_DELETED)
+                                        .flatMap(status -> {
+                                            log.info("Delete: changed by a simultaneous request: group={} status={}",
+                                                    groupId, status);
+                                            return Constants.STATUS_LOCKED.equals(status)
+                                                    ? Mono.<Map<String, Object>>error(locked())
+                                                    : Mono.just(deletedResult(groupId));
+                                        });
                             });
                 });
     }
@@ -393,6 +406,7 @@ public class QuestionGroupService {
             m.put(Constants.KEY_BATCH_ID, h.batchId());
             m.put(Constants.KEY_CREATED_BY, h.createdBy());
             m.put(Constants.KEY_CREATED_ON, timestamps.format(h.createdOn()));
+            m.put(Constants.KEY_LOCKED, Constants.STATUS_LOCKED.equals(h.status()));
             items.add(m);
         }
         log.debug("Search: program={} total={} returned={}", q.programId(), page.totalCount(), items.size());
@@ -403,12 +417,18 @@ public class QuestionGroupService {
     }
 
     private Mono<Void> requireNotLaunched(StoredGroup g) {
+        if (Constants.STATUS_LOCKED.equals(g.status())) {
+            return Mono.error(locked());
+        }
         return repository.isLaunched(g.programId(), g.sessionId(), g.groupId())
                 .doOnNext(launched -> log.debug("Launched check: group={} launched={}", g.groupId(), launched))
                 .flatMap(launched -> launched
-                        ? Mono.<Void>error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_LOCKED,
-                                Constants.MSG_GROUP_LOCKED))
+                        ? Mono.<Void>error(locked())
                         : Mono.<Void>empty());
+    }
+
+    private static RtsApiException locked() {
+        return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_LOCKED, Constants.MSG_GROUP_LOCKED);
     }
 
     private static RtsApiException deleted() {

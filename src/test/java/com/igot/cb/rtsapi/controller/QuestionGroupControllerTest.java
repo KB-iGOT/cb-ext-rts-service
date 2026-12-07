@@ -14,7 +14,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.JwtIdentityVerifier;
 import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.FakeBatchRepository;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
+import com.igot.cb.rtsapi.TestBatches;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.access.AccessPolicy;
 import com.igot.cb.rtsapi.auth.RequestUserResolver;
@@ -118,8 +120,8 @@ class QuestionGroupControllerTest {
     };
     /** course_batch rows of do_100, by batchId. */
     final Map<String, BatchView> batchRows = new HashMap<>();
-    final BatchRepository batchRepository = (programId, batchId) -> Mono.justOrEmpty(
-            "do_100".equals(programId) ? batchRows.get(batchId) : null);
+    final BatchRepository batchRepository = new FakeBatchRepository((programId, batchId) -> Mono.justOrEmpty(
+            "do_100".equals(programId) ? batchRows.get(batchId) : null));
     WebTestClient client;
 
     @BeforeAll
@@ -135,9 +137,9 @@ class QuestionGroupControllerTest {
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
         programs.set(id -> Mono.just(program));
         // b1: an NLT's batch, b2: the PC's batch, b9: the PC's ended batch
-        batchRows.put("b1", new BatchView("do_100", "b1", "nlt1", List.of("smt1"), 1));
-        batchRows.put("b2", new BatchView("do_100", "b2", "pc1", List.of(), 0));
-        batchRows.put("b9", new BatchView("do_100", "b9", "pc1", List.of(), 2));
+        batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of("smt1")));
+        batchRows.put("b2", TestBatches.upcoming("do_100", "b2", "pc1", List.of()));
+        batchRows.put("b9", TestBatches.ended("do_100", "b9", "pc1", List.of()));
         client = client(TestSettings.settings(), "jwt");
     }
 
@@ -668,6 +670,12 @@ class QuestionGroupControllerTest {
     }
 
     @Test
+    void readShowsLockedForALockedGroupLaunchedInAnotherSession() throws Exception {
+        storeGroup("LOCKED"); // reused and launched elsewhere: no link row under this session
+        assertTrue(get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result/locked").asBoolean());
+    }
+
+    @Test
     void readNeedsAValidToken() throws Exception {
         storeGroup("ACTIVE");
         assertReadError(get(null, readPath("do_100", GROUP, "do_300"), 401), "RTS_UNAUTHORIZED");
@@ -1024,6 +1032,35 @@ class QuestionGroupControllerTest {
     }
 
     @Test
+    void updateAndDeleteOfALockedGroupAre409Locked() throws Exception {
+        storeGroup("LOCKED");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_GROUP_LOCKED");
+        assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 409), "api.rts.group.delete",
+                "RTS_GROUP_LOCKED");
+        assertTrue(repo.updates.isEmpty());
+        assertTrue(repo.deletes.isEmpty());
+        assertEquals("LOCKED", repo.groups.get("do_100|do_300|" + GROUP).status());
+    }
+
+    @Test
+    void updateThatLosesToASimultaneousLaunchIs409Locked() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("LOCKED");
+        assertApiError(put(cc(), groupPath("do_100", GROUP), UPDATE, 409), "api.rts.group.update", "RTS_GROUP_LOCKED");
+        assertTrue(indexed.isEmpty());
+    }
+
+    @Test
+    void deleteThatLosesToASimultaneousLaunchIs409Locked() throws Exception {
+        storeGroup("ACTIVE");
+        anotherSaveGetsThereFirst("LOCKED");
+        assertApiError(delete(cc(), readPath("do_100", GROUP, "do_300"), 409), "api.rts.group.delete",
+                "RTS_GROUP_LOCKED");
+        assertEquals("LOCKED", repo.groups.get("do_100|do_300|" + GROUP).status());
+        assertTrue(indexed.isEmpty());
+    }
+
+    @Test
     void deleteOfALaunchedGroupIs409Locked() throws Exception {
         storeGroup("ACTIVE");
         repo.launched.add("do_100|do_300|" + GROUP);
@@ -1181,6 +1218,14 @@ class QuestionGroupControllerTest {
     }
 
     @Test
+    void searchMarksLaunchedInteractionsLocked() throws Exception {
+        libraryResult = Mono.just(new QuestionGroupSearch.Page(1, List.of(new QuestionGroupSearch.Hit("do_901",
+                "Design Understanding", "do_100", "do_300", null, "cc1", T0, "LOCKED"))));
+        JsonNode r = search(cc(), "{\"request\": {\"programId\": \"do_100\"}}", 200);
+        assertTrue(r.at("/result/items/0/locked").asBoolean());
+    }
+
+    @Test
     void searchReturnsThePageInTheContractShape() throws Exception {
         libraryResult = Mono.just(new QuestionGroupSearch.Page(2, List.of(
                 new QuestionGroupSearch.Hit("do_901", "Design Understanding", "do_100", "do_300", null, "cc1", T0),
@@ -1191,7 +1236,9 @@ class QuestionGroupControllerTest {
         JsonNode i0 = r.at("/result/items/0");
         List<String> fields = new ArrayList<>();
         i0.fieldNames().forEachRemaining(fields::add);
-        assertEquals(List.of("groupId", "title", "programId", "sessionId", "batchId", "createdBy", "createdOn"), fields);
+        assertEquals(List.of("groupId", "title", "programId", "sessionId", "batchId", "createdBy", "createdOn",
+                "locked"), fields);
+        assertFalse(i0.at("/locked").asBoolean(), "an ACTIVE interaction is not locked");
         assertEquals("do_100", i0.at("/programId").asText(), "Copy needs the source program");
         assertEquals("do_901", i0.at("/groupId").asText());
         assertEquals("2026-12-02T10:00:00.123Z", i0.at("/createdOn").asText());

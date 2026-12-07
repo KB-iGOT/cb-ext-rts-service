@@ -7,8 +7,11 @@ import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -20,9 +23,18 @@ import org.springframework.stereotype.Component;
 public class AccessPolicy {
 
     private final RtsApiSettings settings;
+    /** Today's date for the batch checks, in {@link Constants#BATCH_ZONE}. */
+    private final Clock clock;
 
+    @Autowired
     public AccessPolicy(RtsApiSettings settings) {
+        this(settings, Clock.system(Constants.BATCH_ZONE));
+    }
+
+    /** With a fixed clock, for tests. */
+    public AccessPolicy(RtsApiSettings settings, Clock clock) {
         this.settings = settings;
+        this.clock = clock.withZone(Constants.BATCH_ZONE);
     }
 
     /**
@@ -84,13 +96,29 @@ public class AccessPolicy {
     }
 
     /**
-     * May change this batch's interactions: requireBatchRights, and the batch still running (not completed).
-     * Errors: 403, then 409 RTS_BATCH_CLOSED.
+     * May change this batch's interactions: requireBatchRights, and the batch's last day not passed (interactions can
+     * be prepared before the batch starts). Errors: 403, then 409 RTS_BATCH_CLOSED.
      */
     public void requireBatchManager(RequestUser user, ProgramView program, Map<String, String> coordinators,
             BatchView batch) {
         requireBatchRights(user, program, coordinators, batch);
-        if (batch.closed()) {
+        requireNotEnded(batch);
+    }
+
+    /**
+     * The batch is running today: from its start day to its end day, both included. For a live interaction (launch,
+     * join, QR). Errors: 409 RTS_BATCH_NOT_STARTED, 409 RTS_BATCH_CLOSED.
+     */
+    public void requireBatchRunning(BatchView batch) {
+        if (batch.notStarted(LocalDate.now(clock))) {
+            throw new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.BATCH_NOT_STARTED,
+                    Constants.MSG_BATCH_NOT_STARTED);
+        }
+        requireNotEnded(batch);
+    }
+
+    private void requireNotEnded(BatchView batch) {
+        if (batch.ended(LocalDate.now(clock))) {
             throw new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.BATCH_CLOSED, Constants.MSG_BATCH_CLOSED);
         }
     }

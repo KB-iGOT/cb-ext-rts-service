@@ -11,6 +11,8 @@ public interface AuthStore {
     String PARTICIPANT = "PARTICIPANT";
     String DECK = "DECK";
     String STAGE = "STAGE";
+    String LAUNCH = "LAUNCH";
+    String JOIN = "JOIN";
 
     /**
      * Who a socket is, decided by #14 validate (Tech Design 4.4): role COORDINATOR or PARTICIPANT; view DECK (the PC's

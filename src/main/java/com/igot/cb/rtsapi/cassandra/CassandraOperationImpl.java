@@ -51,6 +51,16 @@ public class CassandraOperationImpl implements CassandraOperation {
     }
 
     @Override
+    public Mono<Boolean> insertRecordIfNotExists(String keyspace, String table, Map<String, Object> request) {
+        return Mono.defer(() -> {
+            Map<String, Object> values = withoutNulls(request);
+            return bind(CassandraUtil.getInsertIfNotExistsStatement(keyspace, table, values), values.values())
+                    .map(st -> st.setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL))
+                    .flatMap(this::execute); // the [applied] column of the conditional insert
+        }).onErrorMap(e -> failure(Constants.OP_CONDITIONAL_INSERT + table, e));
+    }
+
+    @Override
     public Mono<Void> insertRecords(List<TableRecord> records) {
         return Flux.defer(() -> Flux.fromIterable(records))
                 .concatMap(r -> {

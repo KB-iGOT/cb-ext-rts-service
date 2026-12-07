@@ -8,9 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.auth.RequestUser;
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -20,7 +25,9 @@ import org.junit.jupiter.api.function.Executable;
 class AccessPolicyTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
-    final AccessPolicy access = new AccessPolicy(TestSettings.settings());
+    /** Today for these tests: 7 Dec 2026, 10:00 IST. */
+    static final Clock TODAY = Clock.fixed(Instant.parse("2026-12-07T04:30:00Z"), Constants.BATCH_ZONE);
+    final AccessPolicy access = new AccessPolicy(TestSettings.settings(), TODAY);
 
     /** pc1 = Program Coordinator; nlt1 / slt1 / smt1 = trainers on the program. */
     static final Map<String, String> MEMBERS = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER",
@@ -41,8 +48,18 @@ class AccessPolicyTest {
         return new RequestUser(id, id, List.of("BP_PROGRAM_TRAINER"));
     }
 
-    static BatchView batch(String createdBy, Integer status) {
-        return new BatchView("do_100", "b1", createdBy, List.of("co1"), status);
+    /** state: 0 = starts after today, 1 = running today, 2 = ended before today. */
+    static BatchView batch(String createdBy, int state) {
+        LocalDate today = LocalDate.of(2026, 12, 7);
+        return switch (state) {
+            case 0 -> dated(createdBy, today.plusDays(1), today.plusDays(5));
+            case 2 -> dated(createdBy, today.minusDays(5), today.minusDays(1));
+            default -> dated(createdBy, today.minusDays(1), today.plusDays(1));
+        };
+    }
+
+    static BatchView dated(String createdBy, LocalDate start, LocalDate end) {
+        return new BatchView("do_100", "b1", createdBy, List.of("co1"), start, end);
     }
 
     static String forbidden(Executable call) {
@@ -114,6 +131,34 @@ class AccessPolicyTest {
         assertEquals(409, e.status().value());
         // not allowed at all: 403 comes first, so nothing is said about the batch
         forbidden(() -> access.requireBatchManager(trainer("smt1"), program(SETTINGS), MEMBERS, batch("smt1", 2)));
+    }
+
+    @Test
+    void interactionsCanBePreparedBeforeTheBatchStarts() throws Exception {
+        RequestUser pc = new RequestUser("pc1", "PC", List.of("PROGRAM_COORDINATOR"));
+        access.requireBatchManager(pc, program(SETTINGS), MEMBERS, batch("pc1", 0));
+        access.requireBatchManager(pc, program(SETTINGS), MEMBERS, dated("pc1", null, null));
+    }
+
+    @Test
+    void liveOnlyFromTheFirstToTheLastDay() {
+        LocalDate today = LocalDate.of(2026, 12, 7);
+        access.requireBatchRunning(dated("x", today, today.plusDays(3)));
+        access.requireBatchRunning(dated("x", today.minusDays(3), today));
+        access.requireBatchRunning(dated("x", today, today));
+        access.requireBatchRunning(dated("x", null, null));
+        RtsApiException early = assertThrows(RtsApiException.class, () -> access.requireBatchRunning(batch("x", 0)));
+        assertEquals("RTS_BATCH_NOT_STARTED", early.code());
+        assertEquals(409, early.status().value());
+        RtsApiException late = assertThrows(RtsApiException.class, () -> access.requireBatchRunning(batch("x", 2)));
+        assertEquals("RTS_BATCH_CLOSED", late.code());
+        // 23:59 IST on 6 Dec is still 6 Dec: the day is taken in IST, not UTC
+        AccessPolicy lateEvening = new AccessPolicy(TestSettings.settings(),
+                Clock.fixed(Instant.parse("2026-12-06T18:29:00Z"), ZoneOffset.UTC));
+        assertThrows(RtsApiException.class, () -> lateEvening.requireBatchRunning(dated("x", today, today)));
+        AccessPolicy afterMidnight = new AccessPolicy(TestSettings.settings(),
+                Clock.fixed(Instant.parse("2026-12-06T18:31:00Z"), ZoneOffset.UTC));
+        afterMidnight.requireBatchRunning(dated("x", today, today));
     }
 
     @Test

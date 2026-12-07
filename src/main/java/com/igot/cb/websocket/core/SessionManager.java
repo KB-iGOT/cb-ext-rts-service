@@ -2,6 +2,7 @@ package com.igot.cb.websocket.core;
 
 import com.igot.cb.websocket.presence.PodPresence;
 import com.igot.cb.websocket.events.RoomEvents;
+import com.igot.cb.websocket.events.RunEndRecorder;
 import com.igot.cb.websocket.store.RoomKeys;
 import com.igot.cb.websocket.common.RtsError;
 import com.igot.cb.RtsSettings;
@@ -60,6 +61,7 @@ public class SessionManager {
 
     private final SessionStore store;
     private final RoomEvents events;
+    private final RunEndRecorder runEnds;
     private final SessionBus bus;
     private final PodPresence presence;
     private final Frames frames;
@@ -84,8 +86,10 @@ public class SessionManager {
     }
 
     public SessionManager(SessionStore store, RoomEvents events, SessionBus bus, PodPresence presence, Frames frames,
-            ObjectMapper mapper, Stats stats, RtsSettings settings, @Value("${pod.name}") String pod) {
+            ObjectMapper mapper, Stats stats, RtsSettings settings, RunEndRecorder runEnds,
+            @Value("${pod.name}") String pod) {
         this.store = store;
+        this.runEnds = runEnds;
         this.events = events;
         this.bus = bus;
         this.presence = presence;
@@ -624,7 +628,9 @@ public class SessionManager {
                 long endedOn = System.currentTimeMillis();
                 return bus.publish(new Event(code, "SESSION_ENDED", ALL, null, true,
                         frames.event("SESSION_ENDED", before.roomId(), map("reason", reason))))
-                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn));
+                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn))
+                        .then(store.joinedCount(code).defaultIfEmpty(0L)
+                                .flatMap(n -> runEnds.ended(before.ids(), reason, endedBy, endedOn, n)));
             });
         });
     }

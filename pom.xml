@@ -19,6 +19,7 @@
         <java.version>17</java.version>
         <blockhound.version>1.0.9.RELEASE</blockhound.version>
         <jacoco.version>0.8.12</jacoco.version>
+        <zxing.version>3.5.3</zxing.version>
         <sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
     </properties>
 
@@ -49,6 +50,12 @@
             <groupId>com.nimbusds</groupId>
             <artifactId>nimbus-jose-jwt</artifactId>
             <version>9.37.3</version>
+        </dependency>
+        <!-- #14 LAUNCH: the join link's QR as a PNG (qrImage); core only, no AWT/javase extras -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>${zxing.version}</version>
         </dependency>
         <!-- RTS REST APIs (/rts/v1/question-group ...): non-blocking Cassandra access through ReactiveCqlTemplate.
              Spring Boot's Cassandra auto-configuration stays off (application.properties): the session is opened

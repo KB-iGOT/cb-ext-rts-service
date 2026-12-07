@@ -27,6 +27,8 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
             Constants.BODY, Constants.MAX_CHARS, Constants.STATUS, Constants.UPDATED_ON);
     /** Columns read to count a batch's interactions in a session. */
     static final List<String> BATCH_COUNT_FIELDS = List.of(Constants.BATCH_ID, Constants.STATUS);
+    /** Columns read to find which session of a program holds a group. */
+    static final List<String> GROUP_KEY_FIELDS = List.of(Constants.SESSION_ID, Constants.GROUP_ID);
 
     private final CassandraOperation cassandra;
     private final String keyspace;
@@ -54,6 +56,16 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                         groupKey(programId, sessionId, groupId), null, 1)
                 .next()
                 .map(CassandraQuestionGroupRepository::toGroup);
+    }
+
+    @Override
+    public Mono<StoredGroup> findGroupInProgram(String programId, String groupId) {
+        // the program partition, key columns only (one small row per interaction of the program), then the full row
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                        Map.of(Constants.PROGRAM_ID, programId), GROUP_KEY_FIELDS, null)
+                .filter(r -> groupId.equals(r.get(Constants.GROUP_ID)))
+                .next()
+                .flatMap(r -> findGroup(programId, (String) r.get(Constants.SESSION_ID), groupId));
     }
 
     @Override
@@ -124,6 +136,13 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         set.put(Constants.UPDATED_ON, deletedOn);
         return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
                 groupKey(programId, sessionId, groupId), Map.of(Constants.STATUS, Constants.STATUS_ACTIVE));
+    }
+
+    @Override
+    public Mono<Boolean> lock(String programId, String sessionId, String groupId) {
+        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                Map.of(Constants.STATUS, Constants.STATUS_LOCKED), groupKey(programId, sessionId, groupId),
+                Map.of(Constants.STATUS, Constants.STATUS_ACTIVE));
     }
 
     private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {

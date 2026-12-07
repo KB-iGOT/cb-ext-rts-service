@@ -74,6 +74,13 @@ public interface QuestionGroupRepository {
     /** The group with this full key (whatever its status); empty when there is none. Errors: RTS_TRY_AGAIN. */
     Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId);
 
+    /**
+     * The group with this id anywhere in the program (whatever its status, in whichever session holds it); empty when
+     * the program has none. For callers that know where a group runs but not which session's row holds it (a group
+     * reused from another session). Errors: RTS_TRY_AGAIN.
+     */
+    Mono<StoredGroup> findGroupInProgram(String programId, String groupId);
+
     /** The group's questions in creation order (all statuses; the caller filters). Errors: RTS_TRY_AGAIN. */
     Flux<StoredQuestion> findQuestions(String programId, String groupId);
 
@@ -97,6 +104,13 @@ public interface QuestionGroupRepository {
      * questions and past results stay. False when it was already deleted. Errors: RTS_TRY_AGAIN.
      */
     Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
+
+    /**
+     * First launch: status LOCKED on the group row, only if it is still ACTIVE (lightweight transaction). updated_on is
+     * not touched (it versions the questions; see currentQuestions). False when it was not ACTIVE (already LOCKED by
+     * another launch, or DELETED): the caller reads the row again. Errors: RTS_TRY_AGAIN.
+     */
+    Mono<Boolean> lock(String programId, String sessionId, String groupId);
 
     /** ACTIVE interactions this batch has added to this session (rts_question_group rows with this batch_id). */
     Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId);

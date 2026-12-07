@@ -79,12 +79,13 @@ class ElasticsearchQuestionGroupSearchTest {
         JsonNode filter = q.at("/query/bool/filter");
         assertEquals(3, filter.size());
         assertEquals("do_100", filter.at("/0/term/programId").asText());
-        assertEquals("ACTIVE", filter.at("/1/term/status").asText());
+        assertEquals("[\"ACTIVE\",\"LOCKED\"]", filter.at("/1/terms/status").toString(),
+                "launched (LOCKED) interactions stay listed");
         assertEquals("cc1", filter.at("/2/term/createdBy").asText());
         assertEquals("batchId", q.at("/query/bool/must_not/0/exists/field").asText());
         assertEquals("desc", q.at("/sort/0/createdOn").asText());
         assertEquals("asc", q.at("/sort/1/groupId").asText());
-        assertEquals("[\"groupId\",\"title\",\"programId\",\"sessionId\",\"batchId\",\"createdBy\",\"createdOn\"]",
+        assertEquals("[\"groupId\",\"title\",\"programId\",\"sessionId\",\"batchId\",\"createdBy\",\"createdOn\",\"status\"]",
                 q.at("/_source").toString());
 
         assertEquals(7, page.totalCount());
@@ -109,7 +110,8 @@ class ElasticsearchQuestionGroupSearchTest {
         JsonNode filter = q.at("/query/bool/filter");
         assertEquals(2, filter.size());
         assertTrue(!filter.toString().contains("programId"), filter.toString());
-        assertEquals("ACTIVE", filter.at("/0/term/status").asText());
+        assertEquals("[\"ACTIVE\",\"LOCKED\"]", filter.at("/0/terms/status").toString(),
+                "launched (LOCKED) interactions stay listed");
         assertEquals("cc1", filter.at("/1/term/createdBy").asText());
         assertEquals("batchId", q.at("/query/bool/must_not/0/exists/field").asText(), "program-level only");
     }
@@ -124,7 +126,8 @@ class ElasticsearchQuestionGroupSearchTest {
         assertEquals("do_100", filter.at("/0/term/programId").asText());
         assertEquals("do_300", filter.at("/1/term/sessionId").asText());
         assertEquals("b1", filter.at("/2/term/batchId").asText());
-        assertEquals("ACTIVE", filter.at("/3/term/status").asText());
+        assertEquals("[\"ACTIVE\",\"LOCKED\"]", filter.at("/3/terms/status").toString(),
+                "launched (LOCKED) interactions stay listed");
         assertEquals("pc1", filter.at("/4/term/createdBy").asText());
         assertTrue(q.at("/query/bool/must_not").isMissingNode(), "batch interactions are not excluded");
     }

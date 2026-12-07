@@ -14,6 +14,7 @@ import static com.igot.cb.rtsapi.common.Constants.ERR_NOT_IDENTIFIER;
 import static com.igot.cb.rtsapi.common.Constants.EQUAL_WITH_QUE_MARK;
 import static com.igot.cb.rtsapi.common.Constants.FROM;
 import static com.igot.cb.rtsapi.common.Constants.IF;
+import static com.igot.cb.rtsapi.common.Constants.IF_NOT_EXISTS;
 import static com.igot.cb.rtsapi.common.Constants.INSERT_INTO;
 import static com.igot.cb.rtsapi.common.Constants.IN_WITH_QUE_MARK;
 import static com.igot.cb.rtsapi.common.Constants.LIMIT;
@@ -83,6 +84,11 @@ public final class CassandraUtil {
      * UPDATE ks.table SET a = ?, b = ? WHERE k1 = ? AND k2 = ? IF c1 = ? AND c2 = ? (a lightweight transaction: the
      * row is changed only when every condition holds). Values bind in that order: sets, key, conditions.
      */
+    /** INSERT … IF NOT EXISTS (a lightweight transaction): the row is written only when its primary key is free. */
+    public static String getInsertIfNotExistsStatement(String keyspace, String table, Map<String, Object> map) {
+        return getPreparedStatement(keyspace, table, map) + IF_NOT_EXISTS;
+    }
+
     public static String getConditionalUpdateStatement(String keyspace, String table,
             Map<String, Object> updateAttributes, Map<String, Object> compositeKey, Map<String, Object> conditions) {
         List<String> ifs = new ArrayList<>();

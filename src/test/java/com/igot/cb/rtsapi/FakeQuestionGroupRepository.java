@@ -54,6 +54,12 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     }
 
     @Override
+    public Mono<StoredGroup> findGroupInProgram(String programId, String groupId) {
+        return readError != null ? Mono.error(readError) : Mono.justOrEmpty(groups.values().stream()
+                .filter(g -> g.programId().equals(programId) && g.groupId().equals(groupId)).findFirst());
+    }
+
+    @Override
     public Flux<StoredQuestion> findQuestions(String programId, String groupId) {
         return readError != null ? Flux.error(readError)
                 : Flux.fromIterable(questions.getOrDefault(programId + "|" + groupId, List.of()));
@@ -105,6 +111,22 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
             }
             groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), g.title(),
                     g.description(), g.sourceGroupId(), "DELETED", g.createdBy(), g.createdOn(), by, at));
+            return true;
+        }));
+    }
+
+    @Override
+    public Mono<Boolean> lock(String programId, String sessionId, String groupId) {
+        String key = programId + "|" + sessionId + "|" + groupId;
+        return writeResult.then(Mono.fromSupplier(() -> {
+            beforeWrite.run();
+            StoredGroup g = groups.get(key);
+            if (g == null || !"ACTIVE".equals(g.status())) {
+                return false;
+            }
+            groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), g.title(),
+                    g.description(), g.sourceGroupId(), "LOCKED", g.createdBy(), g.createdOn(), g.updatedBy(),
+                    g.updatedOn()));
             return true;
         }));
     }

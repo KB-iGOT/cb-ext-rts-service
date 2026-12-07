@@ -37,6 +37,11 @@ public class IdGenerator {
                 + String.format(Constants.GROUP_ID_RANDOM_FORMAT, random.nextInt(1_000_000));
     }
 
+    /** 6-digit join code for a launch (codes may repeat across batches; rooms are keyed by the ids). */
+    public String rtsCode() {
+        return String.format(Constants.RTS_CODE_FORMAT, random.nextInt(Constants.RTS_CODE_BOUND));
+    }
+
     public UUID questionId() {
         return Uuids.timeBased();
     }
