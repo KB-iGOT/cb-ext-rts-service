@@ -22,6 +22,12 @@ import reactor.core.publisher.Mono;
 @Component
 public class CassandraQuestionGroupRepository implements QuestionGroupRepository {
 
+    /** Columns read for a group's questions. */
+    static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
+            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
+    /** Columns read to count a batch's interactions in a session. */
+    static final List<String> BATCH_COUNT_FIELDS = List.of(Constants.BATCH_ID, Constants.STATUS);
+
     private final CassandraOperation cassandra;
     private final String keyspace;
 
@@ -123,8 +129,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                 .count();
     }
 
-    static final List<String> BATCH_COUNT_FIELDS = List.of(Constants.BATCH_ID, Constants.STATUS);
-
     @Override
     public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
         // one partition (program, session): every launched group of every batch of the session; small
@@ -135,9 +139,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                         List.of(Constants.GROUP_ID), null)
                 .any(r -> groupId.equals(r.get(Constants.GROUP_ID)));
     }
-
-    static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
-            Constants.BODY, Constants.MAX_CHARS, Constants.STATUS);
 
     static StoredGroup toGroup(Map<String, Object> r) {
         return new StoredGroup((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
