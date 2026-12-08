@@ -117,6 +117,15 @@ class ElasticsearchQuestionGroupSearchTest {
     }
 
     @Test
+    void createdByAnyIsATermsFilter() throws Exception {
+        search(200, HITS, 0).search(new QuestionGroupSearch.Query("do_100", null, null, null,
+                java.util.Set.of("cc3", "cc1"), 0, 20)).block(Duration.ofSeconds(5));
+        JsonNode filter = MAPPER.readTree(bodies.get(0)).at("/query/bool/filter");
+        assertEquals(3, filter.size());
+        assertEquals("[\"cc1\",\"cc3\"]", filter.at("/2/terms/createdBy").toString());
+    }
+
+    @Test
     void aBatchsInteractionsOfOneSessionAreSearchedWithoutTheProgramLevelFilter() throws Exception {
         search(200, HITS, 0).search(new QuestionGroupSearch.Query("do_100", "do_300", "b1", "pc1", 0, 20))
                 .block(Duration.ofSeconds(5));

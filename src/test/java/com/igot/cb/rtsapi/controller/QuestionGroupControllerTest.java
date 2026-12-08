@@ -1126,6 +1126,93 @@ class QuestionGroupControllerTest {
         assertTrue(repo.deletes.isEmpty());
     }
 
+    // ── #1 / #2 / #3 / #4 / #5 / #6: coordinators' and trainers' own program-level interactions ──────────
+
+    /** A program-level interaction of do_300 (no batchId, same questions as storeGroup) created by a coordinator. */
+    void storeProgramItem(String groupId, String createdBy) {
+        storeGroup("ACTIVE");
+        QuestionGroupRepository.StoredGroup cc = repo.groups.get("do_100|do_300|" + GROUP);
+        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", groupId, null, cc.title(),
+                cc.description(), null, "ACTIVE", createdBy, T0, createdBy, T0),
+                repo.questions.get("do_100|" + GROUP));
+    }
+
+    @Test
+    void coordinatorsAndTrainersCreateWithoutABatchInAnySession() throws Exception {
+        JsonNode r = post(pc(), VALID, 200);
+        assertTrue(r.at("/result/batchId").isNull(), r.toString());
+        assertNull(savedGroups.get(0).batchId());
+        assertEquals("pc1", savedGroups.get(0).createdBy());
+        assertNull(indexed.get(0).batchId());
+        post(trainer("smt1"), VALID, 200); // any trainer of the program
+        assertEquals("smt1", savedGroups.get(1).createdBy());
+        // any offline session of the program, without the Content Creator's per-session limit (do_301 is full for them)
+        post(pc(), VALID.replace("do_300", "do_301"), 200);
+        // not a coordinator of this program; no coordinator role at all
+        assertError(post(token("pc9", List.of("PROGRAM_COORDINATOR")), VALID, 403), "RTS_FORBIDDEN");
+        r = post(token("x1", List.of("PUBLIC")), VALID, 403);
+        assertEquals("Only a content creator of this program can do this", r.at("/params/errmsg").asText());
+        assertError(post(pc(), VALID.replace("do_300", "do_399"), 404), "RTS_NOT_FOUND");
+        assertEquals(3, savedGroups.size());
+    }
+
+    @Test
+    void aCoordinatorsProgramLevelInteractionIsChangedByItsCreatorOrAProgramCoordinator() throws Exception {
+        storeProgramItem("do_920", "nlt1");
+        storeProgramItem("do_921", "nlt1");
+        // viewed by the program's coordinators / trainers, not by Content Creators or outsiders
+        get(pc(), readPath("do_100", "do_920", "do_300"), 200);
+        get(trainer("smt1"), readPath("do_100", "do_920", "do_300"), 200);
+        assertReadError(get(cc(), readPath("do_100", "do_920", "do_300"), 403), "RTS_FORBIDDEN");
+        assertReadError(get(token("pc9", List.of("PROGRAM_COORDINATOR")), readPath("do_100", "do_920", "do_300"),
+                403), "RTS_FORBIDDEN");
+        // another trainer and Content Creators can't change it
+        JsonNode r = put(trainer("smt1"), groupPath("do_100", "do_920"), UPDATE, 403);
+        assertApiError(r, "api.rts.group.update", "RTS_FORBIDDEN");
+        assertEquals("Only its creator or a Program Coordinator of this program can change this interaction",
+                r.at("/params/errmsg").asText());
+        assertApiError(put(cc(), groupPath("do_100", "do_920"), UPDATE, 403), "api.rts.group.update",
+                "RTS_FORBIDDEN");
+        assertApiError(delete(trainer("smt1"), readPath("do_100", "do_921", "do_300"), 403), "api.rts.group.delete",
+                "RTS_FORBIDDEN");
+        assertTrue(repo.updates.isEmpty());
+        assertTrue(repo.deletes.isEmpty());
+        // its creator edits it; any Program Coordinator of the program deletes it
+        put(trainer("nlt1"), groupPath("do_100", "do_920"), UPDATE, 200);
+        delete(pc(), readPath("do_100", "do_921", "do_300"), 200);
+        assertEquals(1, repo.updates.size());
+        assertEquals(1, repo.deletes.size());
+    }
+
+    @Test
+    void contentCreatorsSearchOnlyTheContentCreatorsLibrary() throws Exception {
+        String body = "{\"request\": {\"programId\": \"do_100\"}}";
+        search(cc(), body, 200);
+        assertEquals(java.util.Set.of("cc1", "cc3"), queries.get(0).createdByAny());
+        search(pc(), body, 200); // coordinators also get the coordinators' own
+        assertNull(queries.get(1).createdByAny());
+        search(cc(), "{\"request\": {\"programId\": \"do_100\", \"filters\": {\"batchId\": \"b1\"}}}", 403);
+        assertEquals(2, queries.size());
+    }
+
+    @Test
+    void coordinatorsCopyWithoutABatchAndContentCreatorsOnlyCopyTheirLibrary() throws Exception {
+        storeProgramItem("do_920", "nlt1");
+        // a PC copies the Content Creator's interaction as their own program-level one
+        JsonNode r = copy(pc(), COPY, 200);
+        assertTrue(r.at("/result/batchId").isNull(), r.toString());
+        assertEquals("pc1", savedGroups.get(0).createdBy());
+        assertNull(savedGroups.get(0).batchId());
+        // ... and a trainer's one
+        copy(trainer("smt1"), COPY.replace("do_900", "do_920"), 200);
+        // into another session of the program too
+        copy(pc(), COPY.replace("\"sessionId\": \"do_300\", \"batchId\"", "\"sessionId\": \"do_301\", \"batchId\""),
+                200);
+        // a Content Creator can't see a coordinator's interaction
+        assertCopyError(copy(cc(), COPY.replace("do_900", "do_920"), 404), "RTS_NOT_FOUND");
+        assertEquals(3, savedGroups.size());
+    }
+
     @Test
     void aBatchInteractionIsReadAndChangedByThoseWhoManageTheBatch() throws Exception {
         storeBatchGroup("do_910", "b1"); // the NLT's batch

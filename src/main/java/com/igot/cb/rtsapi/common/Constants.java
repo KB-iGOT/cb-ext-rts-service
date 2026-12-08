@@ -150,6 +150,8 @@ public final class Constants {
     public static final String MSG_CONTENT_CREATOR_ROLE_ONLY = "Only a content creator can do this";
     public static final String MSG_COORDINATOR_ONLY = "Only a coordinator or trainer of this program can do this";
     public static final String MSG_BATCH_MANAGER_ONLY = "You can't manage interactions of this batch";
+    public static final String MSG_PROGRAM_ITEM_OWNER_ONLY =
+            "Only its creator or a Program Coordinator of this program can change this interaction";
     public static final String MSG_BATCH_NOT_FOUND = "Batch not found in this program";
     public static final String MSG_BATCH_CLOSED = "This batch has ended";
     public static final String MSG_BATCH_NOT_STARTED = "This batch hasn't started yet";

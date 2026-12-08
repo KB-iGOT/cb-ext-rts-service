@@ -122,6 +122,11 @@ public final class ProgramView {
         return userId != null && creators.contains(userId);
     }
 
+    /** The program's creators (createdBy, creatorIDs, creatorContacts): the Content Creators' user ids. */
+    public Set<String> creators() {
+        return creators;
+    }
+
     /** The node with this identifier anywhere under the program, if it is an Offline Session. */
     public Optional<Session> findOfflineSession(String sessionId) {
         Deque<JsonNode> todo = new ArrayDeque<>();
