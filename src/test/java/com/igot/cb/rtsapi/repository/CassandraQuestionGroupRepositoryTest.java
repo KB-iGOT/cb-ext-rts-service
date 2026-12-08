@@ -25,6 +25,10 @@ class CassandraQuestionGroupRepositoryTest {
     void createWritesQuestionsAndGroupInOneBatch() {
         List<List<TableRecord>> calls = new ArrayList<>();
         CassandraOperation cassandra = new CassandraOperation() {
+            public Mono<Boolean> insertRecordIfNotExists(String k, String t, Map<String, Object> r) {
+                throw new AssertionError("not used");
+            }
+
             public Mono<Void> insertRecord(String k, String t, Map<String, Object> r) {
                 throw new AssertionError("not used");
             }
@@ -107,6 +111,10 @@ class CassandraQuestionGroupRepositoryTest {
         final List<Map<String, Object>> conditions = new ArrayList<>();
         /** What each conditional update answers (true = applied). */
         boolean applied = true;
+
+        public Mono<Boolean> insertRecordIfNotExists(String k, String t, Map<String, Object> r) {
+            throw new AssertionError("not used");
+        }
 
         public Mono<Void> insertRecord(String k, String t, Map<String, Object> r) {
             throw new AssertionError("not used");

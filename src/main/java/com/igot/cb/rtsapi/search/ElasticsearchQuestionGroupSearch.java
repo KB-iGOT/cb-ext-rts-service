@@ -30,9 +30,11 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchQuestionGroupSearch.class);
     private static final int ERROR_BODY_LOG_CHARS = 300;
+    /** Listed in the library: ACTIVE, and LOCKED (launched; read-only, still copyable). */
+    static final List<String> LISTED_STATUSES = List.of(Constants.STATUS_ACTIVE, Constants.STATUS_LOCKED);
     static final List<String> SOURCE_FIELDS = List.of(Constants.KEY_GROUP_ID, Constants.KEY_TITLE,
             Constants.KEY_PROGRAM_ID, Constants.KEY_SESSION_ID, Constants.KEY_BATCH_ID, Constants.KEY_CREATED_BY,
-            Constants.KEY_CREATED_ON);
+            Constants.KEY_CREATED_ON, Constants.KEY_STATUS);
 
     private final WebClient client;
     private final RtsApiSettings.Elasticsearch cfg;
@@ -67,7 +69,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
     }
 
     /**
-     * {from, size, query: {bool: {filter: [programId?, sessionId?, batchId?, status ACTIVE, createdBy?], must_not:
+     * {from, size, query: {bool: {filter: [programId?, sessionId?, batchId?, status ACTIVE or LOCKED, createdBy?], must_not:
      * [exists batchId] when no batchId is asked}}, sort: [createdOn desc, groupId asc], _source: the returned fields}.
      * groupId breaks createdOn ties, so pages are stable. programId null = all programs (the service then always sets
      * createdBy).
@@ -83,7 +85,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
         if (query.batchId() != null) {
             filter.add(term(Constants.KEY_BATCH_ID, query.batchId()));
         }
-        filter.add(term(Constants.KEY_STATUS, Constants.STATUS_ACTIVE));
+        filter.add(Map.of(Constants.ES_TERMS, Map.of(Constants.KEY_STATUS, LISTED_STATUSES)));
         if (query.createdBy() != null) {
             filter.add(term(Constants.KEY_CREATED_BY, query.createdBy()));
         }
@@ -119,7 +121,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
             String createdOn = text(s, Constants.KEY_CREATED_ON);
             items.add(new Hit(text(s, Constants.KEY_GROUP_ID), text(s, Constants.KEY_TITLE),
                     text(s, Constants.KEY_PROGRAM_ID), text(s, Constants.KEY_SESSION_ID), text(s, Constants.KEY_BATCH_ID),
-                    text(s, Constants.KEY_CREATED_BY), instant(createdOn)));
+                    text(s, Constants.KEY_CREATED_BY), instant(createdOn), text(s, Constants.KEY_STATUS)));
         }
         return new Page(totalCount, items);
     }

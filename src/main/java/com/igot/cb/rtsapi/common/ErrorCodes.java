@@ -12,6 +12,11 @@ public final class ErrorCodes {
     public static final String CONFLICT = "RTS_CONFLICT";
     public static final String GROUP_LOCKED = "RTS_GROUP_LOCKED";
     public static final String BATCH_CLOSED = "RTS_BATCH_CLOSED";
+    public static final String BATCH_NOT_STARTED = "RTS_BATCH_NOT_STARTED";
+    public static final String NOT_ENROLLED = "RTS_NOT_ENROLLED";
+    public static final String SESSION_NOT_LIVE = "RTS_SESSION_NOT_LIVE";
+    public static final String RUN_ENDED = "RTS_RUN_ENDED";
+    public static final String INVALID_CODE = "RTS_INVALID_CODE";
     public static final String PAYLOAD_TOO_LARGE = "RTS_PAYLOAD_TOO_LARGE";
     public static final String UNSUPPORTED_MEDIA_TYPE = "RTS_UNSUPPORTED_MEDIA_TYPE";
     public static final String TOO_MANY_REQUESTS = "RTS_TOO_MANY_REQUESTS";

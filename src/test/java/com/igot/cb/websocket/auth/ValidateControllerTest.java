@@ -1,0 +1,162 @@
+package com.igot.cb.websocket.auth;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igot.cb.IdentityVerifier;
+import com.igot.cb.IdentityVerifier.Identity;
+import com.igot.cb.RtsSettings;
+import com.igot.cb.websocket.common.RtsError;
+import com.igot.cb.websocket.store.RoomKeys;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
+
+/** #14 validate: the body route (contract) and the older path route answer the same, with the same checks. */
+class ValidateControllerTest {
+
+    static final ObjectMapper MAPPER = new ObjectMapper();
+    static final String BODY_LAUNCH = """
+            {"request": {"programId": "do_100", "batchId": "b1", "sessionId": "do_300", "groupId": "g1",
+                         "action": "LAUNCH"}}
+            """;
+
+    final List<RoomKeys.Ids> checkedIds = new ArrayList<>();
+    final List<SessionAccess.Ask> asks = new ArrayList<>();
+    final Map<String, AuthStore.Pass> passes = new HashMap<>();
+    SessionAccess access = (who, ids, ask) -> {
+        checkedIds.add(ids);
+        asks.add(ask);
+        return Mono.just(new SessionAccess.Access("COORDINATOR", "LIVE", 1_796_000_000_000L, "482913",
+                1_795_000_000_000L, "Design Understanding"));
+    };
+    WebTestClient client;
+
+    @BeforeEach
+    void setUp() {
+        RtsSettings settings = new RtsSettings(null, null, null, null,
+                new RtsSettings.Auth("pass", "jwt", null, Duration.ofSeconds(60), "cassandra", "/rts/ws", List.of()),
+                null);
+        AuthStore store = new AuthStore() {
+            public Mono<Void> putPass(String id, Pass p, Duration ttl) {
+                passes.put(id, p);
+                return Mono.empty();
+            }
+
+            public Mono<Pass> takePass(String id) {
+                return Mono.justOrEmpty(passes.remove(id));
+            }
+        };
+        IdentityVerifier identity = token -> "Bearer good".equals(token)
+                ? Mono.just(new Identity("pc1", "PC", true))
+                : Mono.error(IdentityVerifier.unauthenticated("bad token"));
+        client = WebTestClient.bindToController(new ValidateController(new JoinPasses(store, settings), identity,
+                (who, ids, ask) -> access.check(who, ids, ask), settings,
+                "https://portal.example/app/live-interaction/join?programId={programId}&batchId={batchId}"
+                        + "&sessionId={sessionId}&groupId={groupId}&code={code}", 300)).build();
+    }
+
+    JsonNode post(String uri, String body, int status) throws Exception {
+        byte[] r = client.post().uri(uri).header("x-authenticated-user-token", "good").header("X-Request-ID", "req-123")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(body)
+                .exchange().expectStatus().isEqualTo(status).expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(r);
+    }
+
+    @Test
+    void launchWithTheIdsInTheBody() throws Exception {
+        JsonNode r = post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 200);
+        assertEquals("api.rts.validate", r.at("/id").asText());
+        assertEquals("req-123", r.at("/params/msgid").asText(), "the caller's X-Request-ID");
+        assertEquals(36, r.at("/params/resmsgid").asText().length());
+        assertEquals("SUCCESSFUL", r.at("/params/status").asText());
+        assertEquals("COORDINATOR", r.at("/result/role").asText());
+        assertEquals("LIVE", r.at("/result/liveStatus").asText());
+        assertEquals("482913", r.at("/result/rtsCode").asText());
+        assertEquals("Design Understanding", r.at("/result/title").asText());
+        assertEquals("https://portal.example/app/live-interaction/join?programId=do_100&batchId=b1&sessionId=do_300"
+                + "&groupId=g1&code=482913", r.at("/result/qrData").asText(), "the QR / deep link");
+        String image = r.at("/result/qrImage").asText();
+        assertTrue(image.startsWith("data:image/png;base64,"));
+        assertEquals(r.at("/result/qrData").asText(), decodeQr(image), "the image is the QR of qrData");
+        assertTrue(r.at("/result/updatedOn").asText().startsWith("2026-"));
+        assertEquals(new RoomKeys.Ids("do_100", "b1", "do_300", "g1"), checkedIds.get(0));
+        assertEquals("LAUNCH", asks.get(0).action());
+        assertEquals("Bearer good", asks.get(0).token());
+        AuthStore.Pass pass = passes.get(r.at("/result/pass").asText());
+        assertEquals("do_300", pass.sessionId());
+        assertEquals(RoomKeys.of("do_100", "b1", "do_300", "g1"), r.at("/result/roomKey").asText());
+    }
+
+    @Test
+    void learnersGetNoCodeAndNoQrData() throws Exception {
+        access = (who, ids, ask) -> Mono.just(new SessionAccess.Access("PARTICIPANT", "LIVE", 1L, null, null, "T"));
+        JsonNode r = post("/rts/v1/batch/session/groups/validate",
+                BODY_LAUNCH.replace("\"action\": \"LAUNCH\"", "\"action\": \"JOIN\", \"rtsCode\": \"482913\""), 200);
+        assertTrue(r.at("/result/qrData").isMissingNode());
+        assertTrue(r.at("/result/qrImage").isMissingNode());
+        assertTrue(r.at("/result/rtsCode").isMissingNode());
+    }
+
+    @Test
+    void theOlderPathRouteGivesTheSameAnswer() throws Exception {
+        JsonNode r = post("/rtsapi/v1/program/do_100/batch/b1/session/do_300/groups/g1/validate",
+                "{\"request\": {\"action\": \"LAUNCH\"}}", 200);
+        assertEquals("482913", r.at("/result/rtsCode").asText());
+        assertEquals(new RoomKeys.Ids("do_100", "b1", "do_300", "g1"), checkedIds.get(0));
+    }
+
+    @Test
+    void missingOrMalformedIdsAndCodesAre400() throws Exception {
+        post("/rts/v1/batch/session/groups/validate", "{\"request\": {\"action\": \"LAUNCH\"}}", 400);
+        post("/rts/v1/batch/session/groups/validate", "{}", 400);
+        post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH.replace("\"g1\"", "\"g 1;drop\""), 400);
+        post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH.replace("LAUNCH", "END"), 400);
+        JsonNode r = post("/rts/v1/batch/session/groups/validate",
+                BODY_LAUNCH.replace("\"action\": \"LAUNCH\"", "\"action\": \"JOIN\", \"rtsCode\": \"12ab\""), 400);
+        assertEquals("RTS_INVALID_REQUEST", r.at("/params/err").asText());
+        assertTrue(checkedIds.isEmpty(), "nothing checked for a malformed request");
+    }
+
+    @Test
+    void accessErrorsKeepTheirCodeAndStatus() throws Exception {
+        access = (who, ids, ask) -> Mono.error(new RtsError("RTS_GROUP_DELETED", "deleted"));
+        assertEquals("RTS_GROUP_DELETED",
+                post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 409).at("/params/err").asText());
+        access = (who, ids, ask) -> Mono.error(new RtsError("RTS_NOT_ENROLLED", "no"));
+        post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 403);
+        access = (who, ids, ask) -> Mono.error(new RtsError("RTS_INVALID_CODE", "no"));
+        post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 400);
+        assertTrue(passes.isEmpty(), "no pass when access is refused");
+    }
+
+    @Test
+    void aBadTokenIs401() throws Exception {
+        byte[] r = client.post().uri("/rts/v1/batch/session/groups/validate").header("x-authenticated-user-token", "x")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(BODY_LAUNCH)
+                .exchange().expectStatus().isEqualTo(401).expectBody().returnResult().getResponseBody();
+        assertEquals("RTS_UNAUTHORIZED", MAPPER.readTree(r).at("/params/err").asText());
+        assertNull(passes.values().stream().findAny().orElse(null));
+    }
+
+    /** Reads the QR back from the PNG (zxing decoder), to prove what a phone would scan. */
+    static String decodeQr(String dataUri) throws Exception {
+        byte[] png = java.util.Base64.getDecoder().decode(dataUri.substring("data:image/png;base64,".length()));
+        java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(png));
+        int[] rgb = img.getRGB(0, 0, img.getWidth(), img.getHeight(), null, 0, img.getWidth());
+        com.google.zxing.LuminanceSource src = new com.google.zxing.RGBLuminanceSource(img.getWidth(), img.getHeight(),
+                rgb);
+        return new com.google.zxing.qrcode.QRCodeReader()
+                .decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(src))).getText();
+    }
+}

@@ -15,6 +15,9 @@ import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import java.time.Duration;
 import java.util.HashMap;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,7 +38,9 @@ class CassandraBatchRepositoryTest {
         row.put("batchid", "b1");
         row.put("createdby", "nlt1");
         row.put("cotrainers", List.of("co1", "co2"));
-        row.put("status", 1);
+        // course-service saves a day as 00:00 UTC + 5h30m
+        row.put("start_date", Instant.parse("2026-12-01T05:30:00Z"));
+        row.put("end_date", Instant.parse("2026-12-10T05:30:00Z"));
         when(cassandra.getRecordsByProperties(eq("sunbird_courses"), eq("course_batch"), any(Map.class), any(List.class),
                 eq(1))).thenAnswer(i -> {
                     key.set(i.getArgument(2));
@@ -44,10 +49,12 @@ class CassandraBatchRepositoryTest {
                 });
         BatchView b = new CassandraBatchRepository(cassandra, TestSettings.settings()).findBatch("do_100", "b1")
                 .block(Duration.ofSeconds(5));
-        assertEquals(new BatchView("do_100", "b1", "nlt1", List.of("co1", "co2"), 1), b);
+        assertEquals(new BatchView("do_100", "b1", "nlt1", List.of("co1", "co2"), LocalDate.of(2026, 12, 1),
+                LocalDate.of(2026, 12, 10)), b);
         assertEquals(Map.of("courseid", "do_100", "batchid", "b1"), key.get(), "the primary key: one row");
         assertFalse(fields.get().contains("batch_attributes"), "the large JSON column is not read");
-        assertFalse(b.closed());
+        assertTrue(fields.get().containsAll(List.of("start_date", "end_date")));
+        assertFalse(fields.get().contains("status"), "status lags the dates; not read");
     }
 
     @Test
@@ -61,14 +68,33 @@ class CassandraBatchRepositoryTest {
     }
 
     @Test
-    void missingColumnsAndCompletedStatus() {
+    void missingColumnsMeanNoDateLimit() {
         Map<String, Object> row = new HashMap<>();
         row.put("courseid", "do_100");
         row.put("batchid", "b1");
         BatchView b = CassandraBatchRepository.toBatch(row);
         assertTrue(b.coTrainers().isEmpty());
-        assertNull(b.status());
-        assertFalse(b.closed());
-        assertTrue(new BatchView("do_100", "b1", "x", null, 2).closed(), "2 = completed");
+        assertNull(b.startDate());
+        assertNull(b.endDate());
+        assertFalse(b.notStarted(LocalDate.of(2000, 1, 1)));
+        assertFalse(b.ended(LocalDate.of(2100, 1, 1)));
+    }
+
+    @Test
+    void daysAreReadInIst() {
+        // a day saved as 00:00 IST (18:30 UTC the day before) is still that day
+        assertEquals(LocalDate.of(2026, 12, 1), CassandraBatchRepository.day(Instant.parse("2026-11-30T18:30:00Z")));
+        assertEquals(LocalDate.of(2026, 12, 1),
+                CassandraBatchRepository.day(Date.from(Instant.parse("2026-12-01T05:30:00Z"))));
+        assertNull(CassandraBatchRepository.day("2026-12-01"));
+    }
+
+    @Test
+    void runningIncludesTheFirstAndLastDay() {
+        BatchView b = new BatchView("do_100", "b1", "x", null, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10));
+        assertTrue(b.notStarted(LocalDate.of(2026, 11, 30)));
+        assertFalse(b.notStarted(LocalDate.of(2026, 12, 1)));
+        assertFalse(b.ended(LocalDate.of(2026, 12, 10)));
+        assertTrue(b.ended(LocalDate.of(2026, 12, 11)));
     }
 }

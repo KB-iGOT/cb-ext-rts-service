@@ -67,6 +67,13 @@ public interface CassandraOperation {
     Mono<Boolean> updateRecordIf(String keyspace, String table, Map<String, Object> updateAttributes,
             Map<String, Object> compositeKey, Map<String, Object> conditions);
 
+    /**
+     * INSERT one row only if no row has its primary key yet (INSERT … IF NOT EXISTS, serial consistency LOCAL_SERIAL):
+     * of simultaneous callers, on any pods, exactly one writes. Null values are left out. True when written; false
+     * when the row already existed (it is then left as it was).
+     */
+    Mono<Boolean> insertRecordIfNotExists(String keyspace, String table, Map<String, Object> request);
+
     /** DELETE the row(s) with this (partial) primary key. */
     Mono<Void> deleteRecord(String keyspace, String table, Map<String, Object> compositeKey);
 }

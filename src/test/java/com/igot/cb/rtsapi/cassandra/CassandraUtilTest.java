@@ -78,4 +78,13 @@ class CassandraUtilTest {
         assertThrows(IllegalArgumentException.class,
                 () -> CassandraUtil.getPreparedStatement("ks", "t", Map.of()));
     }
+
+    @Test
+    void insertIfNotExistsIsAConditionalInsert() {
+        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("program_id", "p");
+        row.put("rts_code", "123456");
+        assertEquals("INSERT INTO ks.rts_session_link (program_id,rts_code) VALUES (?,?) IF NOT EXISTS",
+                CassandraUtil.getInsertIfNotExistsStatement("ks", "rts_session_link", row));
+    }
 }

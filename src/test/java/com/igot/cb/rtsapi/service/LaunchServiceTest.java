@@ -1,0 +1,313 @@
+package com.igot.cb.rtsapi.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igot.cb.rtsapi.FakeBatchRepository;
+import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
+import com.igot.cb.rtsapi.TestBatches;
+import com.igot.cb.rtsapi.TestSettings;
+import com.igot.cb.rtsapi.access.AccessPolicy;
+import com.igot.cb.rtsapi.auth.RequestUser;
+import com.igot.cb.rtsapi.common.RtsApiException;
+import com.igot.cb.rtsapi.integration.ProgramView;
+import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.LaunchRepository;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
+import com.igot.cb.rtsapi.service.LaunchService.Launched;
+import com.igot.cb.rtsapi.service.LaunchService.Target;
+import com.igot.cb.rtsapi.support.IdGenerator;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Mono;
+
+/** #14 LAUNCH / JOIN: lock once, one launch row per batch session, and who may launch or join. */
+class LaunchServiceTest {
+
+    static final ObjectMapper MAPPER = new ObjectMapper();
+    static final Instant V1 = Instant.parse("2026-12-01T10:00:00Z");
+    /** do_100 has sessions do_300 and do_301; NLT manages own batches. */
+    static final String PROGRAM = """
+            { "identifier": "do_100", "createdBy": "cc1",
+              "batchSettings": [ { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] } ],
+              "children": [ { "identifier": "do_300", "primaryCategory": "Offline Session" },
+                            { "identifier": "do_301", "primaryCategory": "Offline Session" } ] }
+            """;
+
+    final FakeQuestionGroupRepository groups = new FakeQuestionGroupRepository();
+    final FakeLaunches launches = new FakeLaunches();
+    final Map<String, BatchView> batchRows = new HashMap<>();
+    final FakeBatchRepository batches = new FakeBatchRepository(
+            (p, b) -> Mono.justOrEmpty("do_100".equals(p) ? batchRows.get(b) : null));
+    final Map<String, String> members = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER");
+    final List<GroupDocument> indexed = new ArrayList<>();
+    LaunchService service;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM), MAPPER);
+        service = new LaunchService(id -> Mono.just(program), (p, token) -> Mono.just(members), batches, groups,
+                launches, d -> {
+                    indexed.add(d);
+                    return Mono.empty();
+                }, new AccessPolicy(TestSettings.settings()), new IdGenerator());
+        batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of()));
+        batchRows.put("b2", TestBatches.running("do_100", "b2", "someone", List.of()));
+        batchRows.put("bEnded", TestBatches.ended("do_100", "bEnded", "nlt1", List.of()));
+        batchRows.put("bSoon", TestBatches.upcoming("do_100", "bSoon", "nlt1", List.of()));
+        group("do_300", "g1", null, "ACTIVE");
+    }
+
+    void group(String session, String groupId, String batchId, String status) {
+        groups.store(new StoredGroup("do_100", session, groupId, batchId, "T", null, null, status, "cc1", V1, "cc1",
+                V1), List.of());
+    }
+
+    static RequestUser pc() {
+        return new RequestUser("pc1", "PC", List.of("PROGRAM_COORDINATOR"), "tok");
+    }
+
+    static RequestUser nlt() {
+        return new RequestUser("nlt1", "NLT", List.of("BP_PROGRAM_TRAINER"), "tok");
+    }
+
+    static RequestUser learner(String id) {
+        return new RequestUser(id, id, List.of("PUBLIC"), "tok");
+    }
+
+    static Target target(String batch, String session, String group) {
+        return new Target("do_100", batch, session, group);
+    }
+
+    static String code(Mono<?> call) {
+        try {
+            call.block();
+        } catch (RtsApiException e) {
+            return e.code();
+        }
+        return "OK";
+    }
+
+    String status(String session, String groupId) {
+        return groups.findGroup("do_100", session, groupId).map(StoredGroup::status).block();
+    }
+
+    // ── LAUNCH ──────────
+
+    @Test
+    void firstLaunchLocksTheGroupAndWritesOneLiveRowWithASixDigitCode() {
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("COORDINATOR", l.role());
+        assertEquals("LIVE", l.liveStatus());
+        assertTrue(l.rtsCode().matches("[0-9]{6}"));
+        assertEquals(V1, l.updatedOn(), "the portal compares this with the version it loaded");
+        assertEquals("T", l.title());
+        assertEquals("LOCKED", status("do_300", "g1"));
+        assertEquals("LOCKED", indexed.get(0).status(), "search lists it as locked");
+        LaunchRepository.Launch row = launches.rows.get("do_100|do_300|b1|g1");
+        assertEquals("pc1", row.launchedBy());
+        assertEquals("do_300", row.sourceSessionId());
+    }
+
+    @Test
+    void launchingAgainReturnsTheSameLaunch() {
+        Launched first = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        Launched second = service.launch(nlt(), target("b1", "do_300", "g1")).block();
+        assertEquals(first.rtsCode(), second.rtsCode());
+        assertEquals(first.launchedOn(), second.launchedOn());
+        assertEquals(1, launches.rows.size());
+        assertEquals(1, indexed.size(), "locked once");
+    }
+
+    @Test
+    void simultaneousLaunchesOfOneBatchSessionShareOneRow() {
+        // another pod's launch is written between this one's lock and its insert
+        launches.beforeInsert = () -> launches.rows.putIfAbsent("do_100|do_300|b1|g1",
+                new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", "do_100", "do_300", "111111", "LIVE",
+                        "nlt1", V1, null, null));
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("111111", l.rtsCode(), "the winner's code");
+        assertEquals("nlt1", launches.rows.get("do_100|do_300|b1|g1").launchedBy());
+    }
+
+    @Test
+    void otherBatchesLaunchTheSameGroupWithTheirOwnRows() {
+        service.launch(pc(), target("b1", "do_300", "g1")).block();
+        Launched b2 = service.launch(pc(), target("b2", "do_300", "g1")).block();
+        assertEquals("LIVE", b2.liveStatus());
+        assertEquals(2, launches.rows.size());
+        assertEquals(1, indexed.size(), "already LOCKED: not locked or indexed again");
+    }
+
+    @Test
+    void aReusedGroupIsFoundInItsProgramAndLaunchedUnderTheCurrentSession() {
+        // g1's row is under do_300; it is reused in do_301 and launched there with only the current ids
+        Launched l = service.launch(pc(), target("b1", "do_301", "g1")).block();
+        assertEquals("LIVE", l.liveStatus());
+        LaunchRepository.Launch row = launches.rows.get("do_100|do_301|b1|g1");
+        assertEquals("do_300", row.sourceSessionId(), "the session holding the group is recorded");
+        assertEquals("do_100", row.sourceProgramId());
+        assertEquals("LOCKED", status("do_300", "g1"));
+    }
+
+    @Test
+    void aBatchInteractionRunsOnlyInItsOwnSession() {
+        group("do_300", "gB1", "b1", "ACTIVE");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gB1"))));
+        assertEquals("OK", code(service.launch(pc(), target("b1", "do_300", "gB1"))));
+    }
+
+    @Test
+    void launchAfterTheRunEndedIsRefused() {
+        service.launch(pc(), target("b1", "do_300", "g1")).block();
+        service.end(target("b1", "do_300", "g1"), "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 3).block();
+        assertEquals("RTS_RUN_ENDED", code(service.launch(pc(), target("b1", "do_300", "g1"))));
+    }
+
+    @Test
+    void whoMayLaunch() {
+        assertEquals("RTS_FORBIDDEN", code(service.launch(learner("u1"), target("b1", "do_300", "g1"))));
+        RequestUser stranger = new RequestUser("x9", "X", List.of("PROGRAM_COORDINATOR"), "tok");
+        assertEquals("RTS_FORBIDDEN", code(service.launch(stranger, target("b1", "do_300", "g1"))),
+                "a coordinator of another program");
+        assertEquals("RTS_FORBIDDEN", code(service.launch(nlt(), target("b2", "do_300", "g1"))),
+                "NLT: own batches only");
+        assertEquals("OK", code(service.launch(nlt(), target("b1", "do_300", "g1"))));
+        assertEquals("OK", code(service.launch(pc(), target("b2", "do_300", "g1"))), "PC: every batch");
+        assertTrue(launches.rows.containsKey("do_100|do_300|b2|g1"));
+    }
+
+    @Test
+    void launchChecksBatchSessionAndGroup() {
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("bX", "do_300", "g1"))));
+        assertEquals("RTS_BATCH_CLOSED", code(service.launch(pc(), target("bEnded", "do_300", "g1"))));
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_999", "g1"))), "session");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_300", "gX"))), "group");
+        group("do_300", "gDel", null, "DELETED");
+        assertEquals("RTS_GROUP_DELETED", code(service.launch(pc(), target("b1", "do_300", "gDel"))));
+        group("do_300", "gB2", "b2", "ACTIVE");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_300", "gB2"))),
+                "a batch interaction runs only in its own batch");
+        assertTrue(launches.rows.isEmpty(), "nothing launched");
+    }
+
+    @Test
+    void aDeleteThatGetsThereFirstStopsTheLaunch() {
+        groups.beforeWrite = () -> group("do_300", "g1", null, "DELETED");
+        assertEquals("RTS_GROUP_DELETED", code(service.launch(pc(), target("b1", "do_300", "g1"))));
+        assertTrue(launches.rows.isEmpty(), "no launch row for a deleted group");
+    }
+
+    @Test
+    void aSimultaneousLaunchInAnotherBatchThatLockedFirstIsFine() {
+        groups.beforeWrite = () -> group("do_300", "g1", null, "LOCKED");
+        assertEquals("LIVE", service.launch(pc(), target("b1", "do_300", "g1")).block().liveStatus());
+    }
+
+    // ── JOIN ──────────
+
+    @Test
+    void coordinatorsSeeTheStateBeforeAndAfterLaunch() {
+        Launched before = service.join(nlt(), target("b2", "do_300", "g1"), null, false).block();
+        assertEquals("NOT_STARTED", before.liveStatus());
+        assertNull(before.rtsCode());
+        Launched launched = service.launch(pc(), target("b2", "do_300", "g1")).block();
+        Launched after = service.join(nlt(), target("b2", "do_300", "g1"), null, true).block();
+        assertEquals("LIVE", after.liveStatus());
+        assertEquals(launched.rtsCode(), after.rtsCode());
+    }
+
+    @Test
+    void noLaunchOrJoinOutsideTheBatchDates() {
+        assertEquals("RTS_BATCH_NOT_STARTED", code(service.launch(pc(), target("bSoon", "do_300", "g1"))));
+        assertEquals("RTS_BATCH_NOT_STARTED", code(service.launch(nlt(), target("bSoon", "do_300", "g1"))));
+        assertEquals("RTS_BATCH_CLOSED", code(service.launch(nlt(), target("bEnded", "do_300", "g1"))));
+        assertTrue(launches.rows.isEmpty(), "no launch row, no code, no QR");
+        assertEquals("ACTIVE", groups.findGroup("do_100", "do_300", "g1").block().status(), "not locked either");
+        assertEquals("RTS_BATCH_NOT_STARTED", code(service.join(pc(), target("bSoon", "do_300", "g1"), null, false)));
+        assertEquals("RTS_BATCH_CLOSED", code(service.join(pc(), target("bEnded", "do_300", "g1"), null, false)));
+        batches.enrolments.add("u1|do_100|bSoon");
+        batches.enrolments.add("u1|do_100|bEnded");
+        assertEquals("RTS_BATCH_NOT_STARTED",
+                code(service.join(learner("u1"), target("bSoon", "do_300", "g1"), "123456", false)));
+        assertEquals("RTS_BATCH_CLOSED",
+                code(service.join(learner("u1"), target("bEnded", "do_300", "g1"), "123456", false)));
+    }
+
+    @Test
+    void learnersNeedEnrolmentALiveRunAndTheRightCode() {
+        Target t = target("b1", "do_300", "g1");
+        assertEquals("RTS_NOT_ENROLLED", code(service.join(learner("u1"), t, "123456", false)));
+        batches.enrolments.add("u1|do_100|b1");
+        assertEquals("RTS_SESSION_NOT_LIVE", code(service.join(learner("u1"), t, "123456", false)));
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        String wrong = rtsCode.equals("000000") ? "000001" : "000000";
+        assertEquals("RTS_INVALID_CODE", code(service.join(learner("u1"), t, wrong, false)));
+        assertEquals("RTS_INVALID_CODE", code(service.join(learner("u1"), t, null, false)));
+        assertEquals("RTS_FORBIDDEN", code(service.join(learner("u1"), t, rtsCode, true)), "Stage View");
+        Launched ok = service.join(learner("u1"), t, rtsCode, false).block();
+        assertEquals("PARTICIPANT", ok.role());
+        assertNull(ok.rtsCode(), "learners are not given the code back");
+        assertNotNull(ok.launchedOn());
+        service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 1).block();
+        assertEquals("RTS_RUN_ENDED", code(service.join(learner("u1"), t, rtsCode, false)));
+        assertEquals("RTS_RUN_ENDED", code(service.join(pc(), t, null, false)));
+    }
+
+    @Test
+    void endIsRecordedOnce() {
+        Target t = target("b1", "do_300", "g1");
+        service.launch(pc(), t).block();
+        assertTrue(service.end(t, "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 5).block());
+        assertFalse(service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 5).block());
+        assertEquals("ENDED_BY_COORDINATOR", launches.rows.get("do_100|do_300|b1|g1").endReason());
+    }
+
+    /** rts_session_link with the Cassandra semantics: insert if absent, end only while LIVE. */
+    static final class FakeLaunches implements LaunchRepository {
+        final Map<String, Launch> rows = new ConcurrentHashMap<>();
+        Runnable beforeInsert = () -> { };
+
+        static String key(String p, String s, String b, String g) {
+            return p + "|" + s + "|" + b + "|" + g;
+        }
+
+        @Override
+        public Mono<Launch> findLaunch(String p, String s, String b, String g) {
+            return Mono.justOrEmpty(rows.get(key(p, s, b, g)));
+        }
+
+        @Override
+        public Mono<Boolean> insertLaunch(Launch l) {
+            return Mono.fromSupplier(() -> {
+                beforeInsert.run();
+                return rows.putIfAbsent(key(l.programId(), l.sessionId(), l.batchId(), l.groupId()), l) == null;
+            });
+        }
+
+        @Override
+        public Mono<Boolean> endLaunch(String p, String s, String b, String g, String endedBy, Instant endedOn,
+                String endReason, Integer joinedCount) {
+            return Mono.fromSupplier(() -> {
+                Launch l = rows.get(key(p, s, b, g));
+                if (l == null || !"LIVE".equals(l.liveStatus())) {
+                    return false;
+                }
+                rows.put(key(p, s, b, g), new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(),
+                        l.rtsCode(), "ENDED", l.launchedBy(), l.launchedOn(), endedOn, endReason));
+                return true;
+            });
+        }
+    }
+}
