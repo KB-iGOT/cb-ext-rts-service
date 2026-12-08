@@ -260,7 +260,7 @@ class SurveyFlowTest {
 
     /** Dev mode: the room's ids in the URL (the group id is the test's room name); roomKey is computed. */
     private Client connect(String code, String user, String role) {
-        return connectRaw("/ws?programId=do_P1&batchId=B1&sessionId=S1&groupId=" + code + "&userId=" + user
+        return connectRaw("/ws?programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + code + "&userId=" + user
                 + "&role=" + role + "&name=" + user);
     }
 

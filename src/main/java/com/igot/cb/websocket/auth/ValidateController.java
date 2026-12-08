@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.auth;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.support.RateLimiter;
 
@@ -26,7 +27,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -38,8 +38,8 @@ import reactor.core.scheduler.Schedulers;
  * #14 validate (Tech Design 4.4, 7.5), in the REST module of this service: called before every WebSocket connection
  * and reconnection. Checks the caller's token, then {@link SessionAccess} (batch, session, link row, role or
  * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. The WebSocket module accepts only
- * that pass. Path: {@code /rtsapi/v1/program/{p}/batch/{b}/session/{s}/groups/{g}/validate} (portal:
- * /apis/proxies/v8/rtsapi/v1/… through uiproxy; app: /api/rtsapi/v1/… through Kong).
+ * that pass. Path: {@code POST /rts/v1/batch/session/validate}, ids in the body (portal:
+ * /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
  */
 @RestController
 public class ValidateController {
@@ -48,17 +48,20 @@ public class ValidateController {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern CODE = Pattern.compile("[0-9]{6}");
     /** #14 in the API contract (ids in the body); same /rts/v1 prefix as the REST APIs. */
-    static final String VALIDATE_PATH = "/rts/v1/batch/session/groups/validate";
+    static final String VALIDATE_PATH = "/rts/v1/batch/session/validate";
     private static final List<String> ACTIONS = List.of(AuthStore.LAUNCH, AuthStore.JOIN);
+    /** Join link placeholder of the interaction id; {groupId} still read so older rts.auth.join-link values work. */
+    static final String JOIN_LINK_GROUP_ID = "{" + Constants.KEY_GROUP_ID + "}";
+    private static final String JOIN_LINK_GROUP_ID_OLD = "{" + Constants.LEGACY_KEY_GROUP_ID + "}";
 
     /**
-     * {"request": {"programId": "do_…", "batchId": "…", "sessionId": "do_…", "groupId": "do_…", "action": "LAUNCH" |
+     * {"request": {"programId": "do_…", "batchId": "…", "sessionId": "do_…", "rtsQuestionGroupId": "do_…", "action": "LAUNCH" |
      * "JOIN", "view": "DECK" | "STAGE", "rtsCode": "482761"}}. The ids are those of where it runs (the batch session);
-     * an interaction reused from another session of the program is found by RTS. The ids are only read from the body
-     * on the body route (#14); on the older path route they come from the path.
+     * an interaction reused from another session of the program is found by RTS.
      */
     public record ValidateRequest(Body request) {
-        public record Body(String programId, String batchId, String sessionId, String groupId, String action,
+        public record Body(String programId, String batchId, String sessionId,
+                @JsonProperty(Constants.KEY_GROUP_ID) String groupId, String action,
                 String view, String rtsCode) {
         }
     }
@@ -97,7 +100,7 @@ public class ValidateController {
                 "coordinatorRole", demo && !pc.isEmpty() ? pc.get(0).trim() : null);
     }
 
-    /** #14 (contract): POST /rts/v1/batch/session/groups/validate, ids in the body. */
+    /** #14 (contract): POST /rts/v1/batch/session/validate, ids in the body. */
     @PostMapping(VALIDATE_PATH)
     public Mono<ResponseEntity<Map<String, Object>>> validate(
             @RequestHeader(name = "x-authenticated-user-token", required = false) String userToken,
@@ -106,21 +109,6 @@ public class ValidateController {
             @RequestBody(required = false) ValidateRequest body) {
         ValidateRequest.Body req = body(body);
         return validate(req.programId(), req.batchId(), req.sessionId(), req.groupId(), userToken, authorization, req,
-                ApiResponses.msgId(requestId));
-    }
-
-    /**
-     * Older route, ids in the path (the demo page and load tools use it). Same checks and answer as {@link
-     * #validate(String, String, ValidateRequest)}; ids in the body are ignored here.
-     */
-    @PostMapping("/rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate")
-    public Mono<ResponseEntity<Map<String, Object>>> validateByPath(@PathVariable String programId,
-            @PathVariable String batchId, @PathVariable String sessionId, @PathVariable String groupId,
-            @RequestHeader(name = "x-authenticated-user-token", required = false) String userToken,
-            @RequestHeader(name = "Authorization", required = false) String authorization,
-            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
-            @RequestBody(required = false) ValidateRequest body) {
-        return validate(programId, batchId, sessionId, groupId, userToken, authorization, body(body),
                 ApiResponses.msgId(requestId));
     }
 
@@ -207,7 +195,8 @@ public class ValidateController {
             return null;
         }
         return joinLink.replace("{programId}", encode(ids.programId())).replace("{batchId}", encode(ids.batchId()))
-                .replace("{sessionId}", encode(ids.sessionId())).replace("{groupId}", encode(ids.groupId()))
+                .replace("{sessionId}", encode(ids.sessionId())).replace(JOIN_LINK_GROUP_ID, encode(ids.groupId()))
+                .replace(JOIN_LINK_GROUP_ID_OLD, encode(ids.groupId()))
                 .replace("{code}", encode(code));
     }
 

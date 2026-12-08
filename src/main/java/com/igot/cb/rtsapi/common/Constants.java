@@ -74,7 +74,8 @@ public final class Constants {
     public static final String IN_WITH_QUE_MARK = " IN ?";
 
     // ── JSON fields: API responses, question body and library index ──────────
-    public static final String KEY_GROUP_ID = "groupId";
+    /** API name of an interaction's id (request / response fields, path variable); stored as group_id. */
+    public static final String KEY_GROUP_ID = "rtsQuestionGroupId";
     public static final String KEY_PROGRAM_ID = "programId";
     public static final String KEY_SESSION_ID = "sessionId";
     public static final String KEY_BATCH_ID = "batchId";
@@ -96,7 +97,9 @@ public final class Constants {
     public static final String KEY_IMAGE_URL = "imageUrl";
     public static final String KEY_CORRECT_OPTION_IDS = "correctOptionIds";
     public static final String KEY_MAX_CHARS = "maxChars";
-    public static final String KEY_SOURCE_GROUP_ID = "sourceGroupId";
+    public static final String KEY_SOURCE_GROUP_ID = "sourceRtsQuestionGroupId";
+    /** The interaction id's name before 8 Dec 2026, still read where old values may be around (queued events). */
+    public static final String LEGACY_KEY_GROUP_ID = "groupId";
     public static final String KEY_LOCKED = "locked";
 
     // ── Status values ──────────
@@ -124,6 +127,8 @@ public final class Constants {
     public static final String ES_SORT = "sort";
     public static final String ES_ORDER_DESC = "desc";
     public static final String ES_ORDER_ASC = "asc";
+    /** The interaction id field of the library index (mapping is dynamic: strict; internal, not the API name). */
+    public static final String ES_FIELD_GROUP_ID = "groupId";
     public static final String ES_SOURCE = "_source";
     public static final String ES_HITS = "hits";
     public static final String ES_TOTAL = "total";

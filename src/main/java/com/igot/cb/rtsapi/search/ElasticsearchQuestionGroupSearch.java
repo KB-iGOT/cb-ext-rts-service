@@ -32,7 +32,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
     private static final int ERROR_BODY_LOG_CHARS = 300;
     /** Listed in the library: ACTIVE, and LOCKED (launched; read-only, still copyable). */
     static final List<String> LISTED_STATUSES = List.of(Constants.STATUS_ACTIVE, Constants.STATUS_LOCKED);
-    static final List<String> SOURCE_FIELDS = List.of(Constants.KEY_GROUP_ID, Constants.KEY_TITLE,
+    static final List<String> SOURCE_FIELDS = List.of(Constants.ES_FIELD_GROUP_ID, Constants.KEY_TITLE,
             Constants.KEY_PROGRAM_ID, Constants.KEY_SESSION_ID, Constants.KEY_BATCH_ID, Constants.KEY_CREATED_BY,
             Constants.KEY_CREATED_ON, Constants.KEY_STATUS);
 
@@ -101,7 +101,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
         q.put(Constants.ES_SIZE, query.size());
         q.put(Constants.ES_QUERY, Map.of(Constants.ES_BOOL, bool));
         q.put(Constants.ES_SORT, List.of(Map.of(Constants.KEY_CREATED_ON, Constants.ES_ORDER_DESC),
-                Map.of(Constants.KEY_GROUP_ID, Constants.ES_ORDER_ASC)));
+                Map.of(Constants.ES_FIELD_GROUP_ID, Constants.ES_ORDER_ASC)));
         q.put(Constants.ES_SOURCE, SOURCE_FIELDS);
         return q;
     }
@@ -119,7 +119,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
         for (JsonNode h : hits.path(Constants.ES_HITS)) {
             JsonNode s = h.path(Constants.ES_SOURCE);
             String createdOn = text(s, Constants.KEY_CREATED_ON);
-            items.add(new Hit(text(s, Constants.KEY_GROUP_ID), text(s, Constants.KEY_TITLE),
+            items.add(new Hit(text(s, Constants.ES_FIELD_GROUP_ID), text(s, Constants.KEY_TITLE),
                     text(s, Constants.KEY_PROGRAM_ID), text(s, Constants.KEY_SESSION_ID), text(s, Constants.KEY_BATCH_ID),
                     text(s, Constants.KEY_CREATED_BY), instant(createdOn), text(s, Constants.KEY_STATUS)));
         }

@@ -172,7 +172,7 @@ class RoomRulesTest {
         Client pc = started(g);
         Client asha = connect(g, "asha", "PARTICIPANT");
         asha.next("SESSION_STATE");
-        Client stage = connectRaw("programId=do_P1&batchId=B1&sessionId=S1&groupId=" + g
+        Client stage = connectRaw("programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + g
                 + "&userId=pc&role=COORDINATOR&name=pc&view=STAGE");
         JsonNode st = stage.next("SESSION_STATE");
         assertEquals("STAGE", st.at("/data/view").asText());
@@ -279,7 +279,7 @@ class RoomRulesTest {
     }
 
     private Client connect(String g, String user, String role) {
-        return connectRaw("programId=do_P1&batchId=B1&sessionId=S1&groupId=" + g + "&userId=" + user + "&role="
+        return connectRaw("programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + g + "&userId=" + user + "&role="
                 + role + "&name=" + user);
     }
 

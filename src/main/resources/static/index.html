@@ -234,10 +234,11 @@ Not useful</textarea>
    */
   async function newPass() {
     const token = realToken() ? $('token').value.trim() : demoToken();
-    const url = `${base}rtsapi/v1/program/${DEMO.programId}/batch/${DEMO.batchId}/session/${DEMO.sessionId}/groups/${encodeURIComponent(me.code)}/validate`;
+    const url = `${base}rts/v1/batch/session/validate`;
     const r = await fetch(url, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-authenticated-user-token': token },
-      body: JSON.stringify({ request: { action: me.role === 'COORDINATOR' ? 'LAUNCH' : 'JOIN' } }) });
+      body: JSON.stringify({ request: { programId: DEMO.programId, batchId: DEMO.batchId, sessionId: DEMO.sessionId,
+        rtsQuestionGroupId: me.code, action: me.role === 'COORDINATOR' ? 'LAUNCH' : 'JOIN' } }) });
     const body = await r.json().catch(() => ({}));
     if (!r.ok) {
       const p = body.params || {};
@@ -294,7 +295,7 @@ Not useful</textarea>
     setStatus(retries ? `Reconnecting… (attempt ${retries})` : 'Connecting…');
     let params;
     if (auth.mode === 'dev') {
-      params = { ...DEMO, groupId: me.code, userId: me.userId, role: me.role, name: me.name };
+      params = { ...DEMO, rtsQuestionGroupId: me.code, userId: me.userId, role: me.role, name: me.name };
     } else {
       try {
         const p = await newPass();

@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.core;
 
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.presence.PodPresence;
 import com.igot.cb.websocket.events.RoomEvents;
 import com.igot.cb.websocket.events.RunEndRecorder;
@@ -273,7 +274,7 @@ public class SessionManager {
         return frames.event("SESSION_STATE", v.roomId(), map("status", v.status(),
                 "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK",
                 "programId", ids == null ? null : ids.programId(), "batchId", ids == null ? null : ids.batchId(),
-                "sessionId", ids == null ? null : ids.sessionId(), "groupId", ids == null ? null : ids.groupId(),
+                "sessionId", ids == null ? null : ids.sessionId(), Constants.KEY_GROUP_ID, ids == null ? null : ids.groupId(),
                 "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,

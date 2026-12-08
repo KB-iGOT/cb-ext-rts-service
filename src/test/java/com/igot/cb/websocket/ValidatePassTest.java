@@ -72,7 +72,7 @@ class ValidatePassTest {
 
         assertEquals("PARTICIPANT", ok(validate("asha", false, "JOIN", null)).path("role").asText());
         assertEquals("STAGE", ok(validate("meena", true, "JOIN", "STAGE")).path("view").asText());
-        assertEquals("RTS_UNAUTHORIZED", err(http.post().uri(path()).bodyValue(Map.of("request",
+        assertEquals("RTS_UNAUTHORIZED", err(http.post().uri(path()).bodyValue(request(
                 Map.of("action", "JOIN"))).exchange(), 401));
         assertEquals("RTS_INVALID_REQUEST", err(validate("meena", true, "START", null), 400));
     }
@@ -84,19 +84,19 @@ class ValidatePassTest {
         JsonNode st = pc.next("SESSION_STATE");
         assertEquals("COORDINATOR", st.at("/data/role").asText());
         assertEquals("WAITING", st.at("/data/status").asText(), "the lobby until Start");
-        assertEquals(group, st.at("/data/groupId").asText());
+        assertEquals(group, st.at("/data/rtsQuestionGroupId").asText());
         assertEquals(RoomKeys.of("do_P1", "B1", "S1", group), st.at("/data/roomKey").asText());
 
         // URL parameters claiming another identity or room are ignored
         String p = ok(validate("asha", false, "JOIN", null)).path("pass").asText();
         Client asha = new Client("ws://localhost:" + port + "/ws?pass=" + p + "&userId=meena&role=COORDINATOR"
-                + "&groupId=other", mapper);
+                + "&rtsQuestionGroupId=other", mapper);
         assertEquals("PARTICIPANT", asha.next("SESSION_STATE").at("/data/role").asText());
         assertEquals("asha", pc.next("PARTICIPANT_JOINED").at("/data/userId").asText(), "seen in the lobby");
 
         // the same pass again, a made-up one, none, or dev-mode URL identity: ERROR UNAUTHORIZED, close 4401
         for (String query : List.of("pass=" + p, "pass=made-up", "",
-                "programId=do_P1&batchId=B1&sessionId=S1&groupId=" + group + "&userId=x&role=COORDINATOR")) {
+                "programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + group + "&userId=x&role=COORDINATOR")) {
             Client c = new Client("ws://localhost:" + port + "/ws?" + query, mapper);
             assertEquals("UNAUTHORIZED", c.next("ERROR").at("/error/code").asText(), query);
             assertTrue(c.closed.await());
@@ -118,7 +118,14 @@ class ValidatePassTest {
     // ---------------------------------------------------------------- helpers
 
     private String path() {
-        return "/rtsapi/v1/program/do_P1/batch/B1/session/S1/groups/" + group + "/validate";
+        return "/rts/v1/batch/session/validate";
+    }
+
+    private Map<String, Object> request(Map<String, Object> fields) {
+        Map<String, Object> req = new java.util.HashMap<>(Map.of("programId", "do_P1", "batchId", "B1",
+                "sessionId", "S1", "rtsQuestionGroupId", group));
+        req.putAll(fields);
+        return Map.of("request", req);
     }
 
     /** The token says who the caller is (and, with access=demo, whether a coordinator). */
@@ -126,7 +133,7 @@ class ValidatePassTest {
         Map<String, Object> req = view == null ? Map.of("action", action) : Map.of("action", action, "view", view);
         return http.post().uri(path())
                 .header("x-authenticated-user-token", DemoTokens.token(userId, userId, coordinator))
-                .bodyValue(Map.of("request", req)).exchange();
+                .bodyValue(request(req)).exchange();
     }
 
     private JsonNode body(WebTestClient.ResponseSpec r, int status) {

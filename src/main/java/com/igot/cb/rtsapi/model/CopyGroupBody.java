@@ -1,6 +1,8 @@
 package com.igot.cb.rtsapi.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.igot.cb.rtsapi.common.Constants;
 
 /**
  * POST /rts/v1/question-group/copy body (#5 Copy). Parsed strictly like {@link CreateGroupBody}: unknown fields (also
@@ -9,10 +11,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 public record CopyGroupBody(String id, String ver, JsonNode ts, JsonNode params, Request request) {
 
     /**
-     * programId, sessionId, groupId: the interaction to copy (sessionId as returned by #6 search). target: where the
+     * programId, sessionId, rtsQuestionGroupId: the interaction to copy (sessionId as returned by #6 search). target: where the
      * copy goes. title: optional; without it the copy is named "source title (Copy)".
      */
-    public record Request(String programId, String sessionId, String groupId, Target target, String title) {
+    public record Request(String programId, String sessionId,
+            @JsonProperty(Constants.KEY_GROUP_ID) String groupId, Target target, String title) {
     }
 
     /**

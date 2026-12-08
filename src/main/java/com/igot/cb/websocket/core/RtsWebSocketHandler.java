@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.core;
 
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.auth.AuthStore;
 import com.igot.cb.websocket.auth.JoinPasses;
 import com.igot.cb.websocket.auth.ResumeTokens;
@@ -31,7 +32,7 @@ import reactor.core.publisher.Mono;
  * used or expired pass: ERROR UNAUTHORIZED, then close 4401, so the client calls #14 again for a new one.
  *
  * <p>rts.auth.mode=dev (local and load tests only, no checks):
- * {@code /ws?programId=P1&batchId=B1&sessionId=S1&groupId=grp_A&userId=asha&role=PARTICIPANT&name=Asha} (add
+ * {@code /ws?programId=P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=grp_A&userId=asha&role=PARTICIPANT&name=Asha} (add
  * {@code view=STAGE} for Stage View), or {@code roomKey=...} instead of the four ids. The old
  * {@code ?room=&clientId=&role=trainer|learner} form still works there for scripts/poc_test.py and
  * scripts/pod_load_test.py.
@@ -113,7 +114,7 @@ public class RtsWebSocketHandler implements WebSocketHandler {
     private Mono<Void> handle(WebSocketSession session, Map<String, String> q, AuthStore.Pass pass,
             long firstIssuedOn) {
         boolean legacy = pass == null && q.containsKey("room") && !q.containsKey("roomKey")
-                && !q.containsKey("rtsCode") && !q.containsKey("groupId");
+                && !q.containsKey("rtsCode") && !q.containsKey(Constants.KEY_GROUP_ID);
         String code;
         RoomKeys.Ids ids;
         String userId;
@@ -135,7 +136,8 @@ public class RtsWebSocketHandler implements WebSocketHandler {
             name = userId;
             view = AuthStore.DECK;
         } else {
-            ids = new RoomKeys.Ids(q.get("programId"), q.get("batchId"), q.get("sessionId"), q.get("groupId"));
+            ids = new RoomKeys.Ids(q.get("programId"), q.get("batchId"), q.get("sessionId"),
+                    q.get(Constants.KEY_GROUP_ID));
             // rtsCode=: older load tools (scripts/k6-rts-load.js, loadgen) name the room directly
             code = q.containsKey("roomKey") ? q.get("roomKey")
                     : q.containsKey("rtsCode") ? q.get("rtsCode") : ids.roomKey();
