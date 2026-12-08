@@ -306,7 +306,7 @@ public final class Constants {
     public static final String API_BASE_PATH = "/rts/v1";
     /** #1 Create: POST /rts/v1/question-group */
     public static final String PATH_QUESTION_GROUP = API_BASE_PATH + "/question-group";
-    /** #2 Read (GET), #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{groupId} */
+    /** #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{rtsQuestionGroupId} */
     public static final String PATH_PROGRAM_QUESTION_GROUP = API_BASE_PATH + "/program/{" + KEY_PROGRAM_ID
             + "}/question-group/{" + KEY_GROUP_ID + "}";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
@@ -314,6 +314,8 @@ public final class Constants {
     public static final String API_ID_GROUP_UPDATE = "api.rts.group.update";
     public static final String API_ID_GROUP_DELETE = "api.rts.group.delete";
     /** #6 Search interactions (library): POST /rts/v1/question-group/search */
+    /** #2 Read (POST, ids in the body) */
+    public static final String PATH_QUESTION_GROUP_READ = PATH_QUESTION_GROUP + "/read";
     public static final String PATH_QUESTION_GROUP_SEARCH = PATH_QUESTION_GROUP + "/search";
     public static final String API_ID_GROUP_SEARCH = "api.rts.group.search";
     // #6 search request / response

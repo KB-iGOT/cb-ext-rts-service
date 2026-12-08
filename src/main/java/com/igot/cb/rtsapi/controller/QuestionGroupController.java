@@ -16,6 +16,7 @@ import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
+import com.igot.cb.rtsapi.model.ReadGroupBody;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
@@ -30,7 +31,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -103,20 +103,30 @@ public class QuestionGroupController {
     }
 
     /**
-     * #2 Read interaction: {@code GET /rts/v1/program/{programId}/question-group/{groupId}?sessionId=}. Read only, so no
-     * write rate limit; ids are validated before use.
+     * #2 Read interaction: {@code POST /rts/v1/question-group/read} with
+     * {@code {"request": {programId, sessionId, rtsQuestionGroupId}}}. Read only, so no write rate limit; ids are
+     * validated before use.
      */
-    @GetMapping(Constants.PATH_PROGRAM_QUESTION_GROUP)
+    @PostMapping(Constants.PATH_QUESTION_GROUP_READ)
     public Mono<ResponseEntity<Map<String, Object>>> read(
             @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
             @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
-            @PathVariable(Constants.KEY_PROGRAM_ID) String programId,
-            @PathVariable(Constants.KEY_GROUP_ID) String groupId,
-            @RequestParam(name = Constants.KEY_SESSION_ID, required = false) String sessionId) {
+            ServerHttpRequest httpRequest,
+            @RequestBody(required = false) Flux<DataBuffer> body) {
         String msgId = ApiResponses.msgId(requestId);
-        return ApiCallLog.run(API_READ, msgId, ApiCallLog.ids(Constants.KEY_PROGRAM_ID, programId,
-                Constants.KEY_GROUP_ID, groupId, Constants.KEY_SESSION_ID, sessionId), users.resolve(token),
-                user -> service.read(user, programId, sessionId, groupId));
+        Map<String, Object> ids = ApiCallLog.ids();
+        return ApiCallLog.run(API_READ, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(read(body))
+                .map(json -> parse(json, ReadGroupBody.class))
+                .flatMap(parsed -> {
+                    ReadGroupBody.Request r = parsed.request() == null
+                            ? new ReadGroupBody.Request(null, null, null) : parsed.request();
+                    logIds(ids, r.programId(), r.sessionId());
+                    if (r.groupId() != null) {
+                        ids.put(Constants.KEY_GROUP_ID, r.groupId());
+                    }
+                    return service.read(user, r.programId(), r.sessionId(), r.groupId());
+                }));
     }
 
     /**

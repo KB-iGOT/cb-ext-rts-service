@@ -609,17 +609,53 @@ class QuestionGroupControllerTest {
                         "WORD_CLOUD", null, "{\"text\":\"One word\"}", 20, "ACTIVE")));
     }
 
+    /**
+     * #2 Read through POST /rts/v1/question-group/read: the ids of a readPath(program, group, session) are sent in the
+     * body (the tests name an interaction by its path, as delete still does).
+     */
     JsonNode get(String token, String path, int status) throws Exception {
-        WebTestClient.RequestHeadersSpec<?> spec = client.get().uri(path);
-        if (token != null) {
-            spec = spec.header("x-authenticated-user-token", token);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("/rts/v1/program/([^/]*)/question-group/([^?]*)(?:\\?sessionId=(.*))?").matcher(path);
+        assertTrue(m.matches(), path);
+        Map<String, Object> req = new java.util.LinkedHashMap<>();
+        req.put("programId", m.group(1));
+        req.put("rtsQuestionGroupId", m.group(2));
+        if (m.group(3) != null) {
+            req.put("sessionId", java.net.URLDecoder.decode(m.group(3), java.nio.charset.StandardCharsets.UTF_8));
         }
-        byte[] bytes = spec.exchange().expectStatus().isEqualTo(status).expectBody().returnResult().getResponseBody();
+        return read(token, MAPPER.writeValueAsString(Map.of("request", req)), status);
+    }
+
+    JsonNode read(String token, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.post().uri("/rts/v1/question-group/read")
+                .contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
         return MAPPER.readTree(bytes);
     }
 
     static String readPath(String program, String group, String session) {
         return "/rts/v1/program/" + program + "/question-group/" + group + (session == null ? "" : "?sessionId=" + session);
+    }
+
+    @Test
+    void readIsAPostWithTheIdsInTheBody() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = read(cc(), """
+                {"request": {"programId": "do_100", "sessionId": "do_300", "rtsQuestionGroupId": "do_900"}}""", 200);
+        assertEquals(GROUP, r.at("/result/rtsQuestionGroupId").asText());
+        assertEquals("api.rts.group.read", r.at("/id").asText());
+        // the old GET is gone
+        client.get().uri(readPath("do_100", GROUP, "do_300")).header("x-authenticated-user-token", cc())
+                .exchange().expectStatus().isEqualTo(405);
+        // strict body: the old field name and unknown fields are refused
+        assertReadError(read(cc(), """
+                {"request": {"programId": "do_100", "sessionId": "do_300", "groupId": "do_900"}}""", 400),
+                "RTS_INVALID_REQUEST");
+        assertReadError(read(cc(), "{}", 400), "RTS_INVALID_REQUEST");
     }
 
     static void assertReadError(JsonNode r, String code) {
