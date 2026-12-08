@@ -88,6 +88,10 @@ public final class Constants {
     public static final String KEY_QUESTION_COUNT = "questionCount";
     public static final String KEY_QUESTIONS = "questions";
     public static final String KEY_QUESTION_ID = "questionId";
+    public static final String KEY_UPDATE_QUESTIONS = "updateQuestions";
+    public static final String KEY_ADD_QUESTIONS = "addQuestions";
+    public static final String KEY_REMOVE_QUESTION_IDS = "removeQuestionIds";
+    public static final String KEY_ADDED_QUESTION_IDS = "addedQuestionIds";
     public static final String KEY_TYPE = "type";
     public static final String KEY_MODE = "mode";
     public static final String KEY_TEXT = "text";
@@ -252,6 +256,13 @@ public final class Constants {
     // ── Validation messages: "<field path>: <problem>" (QuestionGroupValidator) ──────────
     public static final String VAL_REQUIRED = "%s: is required";
     public static final String VAL_QUESTIONS_COUNT = "%s: 1-%d questions are required";
+    public static final String VAL_LIST_SIZE = "%s: at most %d";
+    public static final String VAL_QUESTION_ID = "%s: must be a questionId returned by the last read";
+    public static final String VAL_DUPLICATE_QUESTION_ID = "%s: questionId given more than once";
+    public static final String VAL_NOTHING_TO_CHANGE =
+            "request: nothing to change (send title, description, updateQuestions, addQuestions or removeQuestionIds)";
+    public static final String VAL_NOT_A_QUESTION = "%s: %s is not a question of this interaction";
+    public static final String VAL_FINAL_QUESTIONS_COUNT = "questions: 1-%d questions must remain (would be %d)";
     public static final String VAL_TYPE = "%s: must be one of SINGLE, MULTI, TEXT, WORD_CLOUD";
     public static final String VAL_MODE = "%s: must be GRADED or POLL";
     public static final String VAL_FREE_TEXT_ONLY = "%s: only for TEXT and WORD_CLOUD";
@@ -315,6 +326,7 @@ public final class Constants {
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
     public static final String API_ID_GROUP_READ = "api.rts.group.read";
     public static final String API_ID_GROUP_UPDATE = "api.rts.group.update";
+    public static final String API_ID_GROUP_PATCH = "api.rts.group.patch";
     public static final String API_ID_GROUP_DELETE = "api.rts.group.delete";
     /** #6 Search interactions (library): POST /rts/v1/question-group/search */
     /** #2 Read (POST, ids in the body) */

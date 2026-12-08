@@ -18,6 +18,7 @@ import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
 import com.igot.cb.rtsapi.model.ReadGroupBody;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
+import com.igot.cb.rtsapi.model.PatchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
 import com.igot.cb.rtsapi.support.RateLimiter;
@@ -33,6 +34,7 @@ import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -56,6 +58,7 @@ public class QuestionGroupController {
     static final String API_CREATE = Constants.API_ID_GROUP_CREATE;
     static final String API_READ = Constants.API_ID_GROUP_READ;
     static final String API_UPDATE = Constants.API_ID_GROUP_UPDATE;
+    static final String API_PATCH = Constants.API_ID_GROUP_PATCH;
     static final String API_DELETE = Constants.API_ID_GROUP_DELETE;
     static final String API_SEARCH = Constants.API_ID_GROUP_SEARCH;
     static final String API_COPY = Constants.API_ID_GROUP_COPY;
@@ -149,6 +152,29 @@ public class QuestionGroupController {
                 .map(json -> parse(json, UpdateGroupBody.class))
                 .doOnNext(parsed -> logIds(ids, null, parsed.request() == null ? null : parsed.request().sessionId()))
                 .flatMap(parsed -> service.update(user, programId, groupId, parsed.request())));
+    }
+
+    /**
+     * #3a Partial update: {@code PATCH /rts/v1/program/{programId}/question-group/{rtsQuestionGroupId}} with
+     * {@code {"request": {sessionId, updatedOn, title?, description?, updateQuestions?, addQuestions?,
+     * removeQuestionIds?}}}. Edited questions keep their questionId; a write, so rate limited like update.
+     */
+    @PatchMapping(Constants.PATH_PROGRAM_QUESTION_GROUP)
+    public Mono<ResponseEntity<Map<String, Object>>> patch(
+            @RequestHeader(name = Constants.HEADER_USER_TOKEN, required = false) String token,
+            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
+            @PathVariable(Constants.KEY_PROGRAM_ID) String programId,
+            @PathVariable(Constants.KEY_GROUP_ID) String groupId,
+            ServerHttpRequest httpRequest,
+            @RequestBody(required = false) Flux<DataBuffer> body) {
+        String msgId = ApiResponses.msgId(requestId);
+        Map<String, Object> ids = ApiCallLog.ids(Constants.KEY_PROGRAM_ID, programId, Constants.KEY_GROUP_ID, groupId);
+        return ApiCallLog.run(API_PATCH, msgId, ids, users.resolve(token), user -> requireJson(httpRequest)
+                .then(rateLimiter.checkWrite(user.userId()))
+                .then(read(body))
+                .map(json -> parse(json, PatchGroupBody.class))
+                .doOnNext(parsed -> logIds(ids, null, parsed.request() == null ? null : parsed.request().sessionId()))
+                .flatMap(parsed -> service.patch(user, programId, groupId, parsed.request())));
     }
 
     /**
