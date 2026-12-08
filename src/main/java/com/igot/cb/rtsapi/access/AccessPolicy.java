@@ -136,8 +136,17 @@ public class AccessPolicy {
     }
 
     /**
-     * A content creator role (token user_roles), without a program. Only for reads of the caller's own data, such as
-     * #6 search of their own interactions in all their programs.
+     * A content creator or coordinator / trainer role (token user_roles), without a program. Only for reads of the
+     * caller's own data: #6 search of their own interactions in all their programs. Errors: 403.
+     */
+    public void requireAuthorRole(RequestUser user) {
+        if (!user.hasAnyRole(settings.contentCreatorRoles()) && !hasCoordinatorRole(user)) {
+            throw RtsApiException.forbidden(Constants.MSG_AUTHOR_ROLE_ONLY);
+        }
+    }
+
+    /**
+     * A content creator role (token user_roles), without a program. Only for reads of the caller's own data.
      */
     public void requireContentCreatorRole(RequestUser user) {
         if (!user.hasAnyRole(settings.contentCreatorRoles())) {
