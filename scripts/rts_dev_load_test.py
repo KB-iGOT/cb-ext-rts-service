@@ -127,12 +127,10 @@ class Run:
         async with sem:
             t = time.perf_counter()
             try:
-                # #14 validate (Tech Design 4.4): PCs LAUNCH, learners JOIN; the code is the rtsQuestionGroupId
-                path = "/rts/v1/live-interaction/connect"
+                # #14 validate (Tech Design 4.4): PCs LAUNCH, learners JOIN; the code is the question group id
+                path = f"/rtsapi/v1/program/load-program/batch/load-batch/session/load-session/groups/{p.code}/validate"
                 status, env = await self.http("POST", path,
-                                              {"request": {"programId": "load-program", "batchId": "load-batch",
-                                                           "sessionId": "load-session", "rtsQuestionGroupId": p.code,
-                                                           "action": "LAUNCH" if p.pc else "JOIN"}},
+                                              {"request": {"action": "LAUNCH" if p.pc else "JOIN"}},
                                               {"x-authenticated-user-token": self.demo_token(p)})
                 body = (env or {}).get("result") or {}
                 if status != 200 or "pass" not in body:
