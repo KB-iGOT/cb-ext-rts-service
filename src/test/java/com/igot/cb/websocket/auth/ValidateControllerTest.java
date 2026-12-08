@@ -88,7 +88,7 @@ class ValidateControllerTest {
 
     @Test
     void launchWithTheIdsInTheBody() throws Exception {
-        JsonNode r = post("/rts/v1/batch/session/validate", BODY_LAUNCH, 200);
+        JsonNode r = post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 200);
         assertEquals("api.rts.validate", r.at("/id").asText());
         assertEquals("req-123", r.at("/params/msgid").asText(), "the caller's X-Request-ID");
         assertEquals(36, r.at("/params/resmsgid").asText().length());
@@ -114,7 +114,7 @@ class ValidateControllerTest {
     @Test
     void learnersGetNoCodeAndNoQrData() throws Exception {
         access = (who, ids, ask) -> Mono.just(new SessionAccess.Access("PARTICIPANT", "LIVE", 1L, null, null, "T"));
-        JsonNode r = post("/rts/v1/batch/session/validate",
+        JsonNode r = post("/rts/v1/live-interaction/connect",
                 BODY_LAUNCH.replace("\"action\": \"LAUNCH\"", "\"action\": \"JOIN\", \"rtsCode\": \"482913\""), 200);
         assertTrue(r.at("/result/qrData").isMissingNode());
         assertTrue(r.at("/result/qrImage").isMissingNode());
@@ -129,23 +129,23 @@ class ValidateControllerTest {
         client.post().uri("/rts/v1/batch/session/groups/validate")
                 .header("x-authenticated-user-token", "good").contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(BODY_LAUNCH).exchange().expectStatus().isNotFound();
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH.replace("rtsQuestionGroupId", "groupId"), 400);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH.replace("rtsQuestionGroupId", "groupId"), 400);
         assertTrue(checkedIds.isEmpty());
     }
 
     @Test
     void theInteractionIdIsReadFromRtsQuestionGroupId() throws Exception {
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH, 200);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 200);
         assertEquals(new RoomKeys.Ids("do_100", "b1", "do_300", "g1"), checkedIds.get(0));
     }
 
     @Test
     void missingOrMalformedIdsAndCodesAre400() throws Exception {
-        post("/rts/v1/batch/session/validate", "{\"request\": {\"action\": \"LAUNCH\"}}", 400);
-        post("/rts/v1/batch/session/validate", "{}", 400);
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH.replace("\"g1\"", "\"g 1;drop\""), 400);
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH.replace("LAUNCH", "END"), 400);
-        JsonNode r = post("/rts/v1/batch/session/validate",
+        post("/rts/v1/live-interaction/connect", "{\"request\": {\"action\": \"LAUNCH\"}}", 400);
+        post("/rts/v1/live-interaction/connect", "{}", 400);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH.replace("\"g1\"", "\"g 1;drop\""), 400);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH.replace("LAUNCH", "END"), 400);
+        JsonNode r = post("/rts/v1/live-interaction/connect",
                 BODY_LAUNCH.replace("\"action\": \"LAUNCH\"", "\"action\": \"JOIN\", \"rtsCode\": \"12ab\""), 400);
         assertEquals("RTS_INVALID_REQUEST", r.at("/params/err").asText());
         assertTrue(checkedIds.isEmpty(), "nothing checked for a malformed request");
@@ -155,11 +155,11 @@ class ValidateControllerTest {
     void accessErrorsKeepTheirCodeAndStatus() throws Exception {
         access = (who, ids, ask) -> Mono.error(new RtsError("RTS_GROUP_DELETED", "deleted"));
         assertEquals("RTS_GROUP_DELETED",
-                post("/rts/v1/batch/session/validate", BODY_LAUNCH, 409).at("/params/err").asText());
+                post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 409).at("/params/err").asText());
         access = (who, ids, ask) -> Mono.error(new RtsError("RTS_NOT_ENROLLED", "no"));
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH, 403);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 403);
         access = (who, ids, ask) -> Mono.error(new RtsError("RTS_INVALID_CODE", "no"));
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH, 400);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 400);
         assertTrue(passes.isEmpty(), "no pass when access is refused");
     }
 
@@ -170,7 +170,7 @@ class ValidateControllerTest {
     void overThePerUserLimitIs429AndNothingIsChecked() throws Exception {
         when(limiter.checkValidate("pc1")).thenReturn(Mono.error(new RtsApiException(HttpStatus.TOO_MANY_REQUESTS,
                 ErrorCodes.TOO_MANY_REQUESTS, "slow down")));
-        JsonNode r = post("/rts/v1/batch/session/validate", BODY_LAUNCH, 429);
+        JsonNode r = post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 429);
         assertEquals(ErrorCodes.TOO_MANY_REQUESTS, r.at("/params/err").asText());
         assertTrue(checkedIds.isEmpty(), "access not checked when over the limit");
         assertTrue(passes.isEmpty());
@@ -179,7 +179,7 @@ class ValidateControllerTest {
     @Test
     void lockedOutAfterWrongCodesIs429() throws Exception {
         when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(true));
-        JsonNode r = post("/rts/v1/batch/session/validate", BODY_JOIN, 429);
+        JsonNode r = post("/rts/v1/live-interaction/connect", BODY_JOIN, 429);
         assertEquals(ErrorCodes.TOO_MANY_REQUESTS, r.at("/params/err").asText());
         assertTrue(checkedIds.isEmpty(), "a locked user can't keep guessing");
     }
@@ -187,26 +187,26 @@ class ValidateControllerTest {
     @Test
     void launchIsNotSubjectToTheWrongCodeLockout() throws Exception {
         when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(true));
-        post("/rts/v1/batch/session/validate", BODY_LAUNCH, 200);
+        post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 200);
     }
 
     @Test
     void aWrongCodeIsCounted() throws Exception {
         access = (who, ids, ask) -> Mono.error(new RtsError(ErrorCodes.INVALID_CODE, "no"));
-        post("/rts/v1/batch/session/validate", BODY_JOIN, 400);
+        post("/rts/v1/live-interaction/connect", BODY_JOIN, 400);
         verify(limiter).recordWrongCode(org.mockito.ArgumentMatchers.eq("pc1"), anyString());
     }
 
     @Test
     void otherRefusalsAreNotCountedAsWrongCodes() throws Exception {
         access = (who, ids, ask) -> Mono.error(new RtsError("RTS_NOT_ENROLLED", "no"));
-        post("/rts/v1/batch/session/validate", BODY_JOIN, 403);
+        post("/rts/v1/live-interaction/connect", BODY_JOIN, 403);
         verify(limiter, never()).recordWrongCode(anyString(), anyString());
     }
 
     @Test
     void aBadTokenIs401() throws Exception {
-        byte[] r = client.post().uri("/rts/v1/batch/session/validate").header("x-authenticated-user-token", "x")
+        byte[] r = client.post().uri("/rts/v1/live-interaction/connect").header("x-authenticated-user-token", "x")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(BODY_LAUNCH)
                 .exchange().expectStatus().isEqualTo(401).expectBody().returnResult().getResponseBody();
         assertEquals("RTS_UNAUTHORIZED", MAPPER.readTree(r).at("/params/err").asText());

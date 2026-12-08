@@ -38,7 +38,7 @@ import reactor.core.scheduler.Schedulers;
  * #14 validate (Tech Design 4.4, 7.5), in the REST module of this service: called before every WebSocket connection
  * and reconnection. Checks the caller's token, then {@link SessionAccess} (batch, session, link row, role or
  * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. The WebSocket module accepts only
- * that pass. Path: {@code POST /rts/v1/batch/session/validate}, ids in the body (portal:
+ * that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body (portal:
  * /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
  */
 @RestController
@@ -48,7 +48,7 @@ public class ValidateController {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern CODE = Pattern.compile("[0-9]{6}");
     /** #14 in the API contract (ids in the body); same /rts/v1 prefix as the REST APIs. */
-    static final String VALIDATE_PATH = "/rts/v1/batch/session/validate";
+    static final String VALIDATE_PATH = "/rts/v1/live-interaction/connect";
     private static final List<String> ACTIONS = List.of(AuthStore.LAUNCH, AuthStore.JOIN);
     /** Join link placeholder of the interaction id; {groupId} still read so older rts.auth.join-link values work. */
     static final String JOIN_LINK_GROUP_ID = "{" + Constants.KEY_GROUP_ID + "}";
@@ -100,7 +100,7 @@ public class ValidateController {
                 "coordinatorRole", demo && !pc.isEmpty() ? pc.get(0).trim() : null);
     }
 
-    /** #14 (contract): POST /rts/v1/batch/session/validate, ids in the body. */
+    /** #14 (contract): POST /rts/v1/live-interaction/connect, ids in the body. */
     @PostMapping(VALIDATE_PATH)
     public Mono<ResponseEntity<Map<String, Object>>> validate(
             @RequestHeader(name = "x-authenticated-user-token", required = false) String userToken,

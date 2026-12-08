@@ -128,7 +128,7 @@ class Run:
             t = time.perf_counter()
             try:
                 # #14 validate (Tech Design 4.4): PCs LAUNCH, learners JOIN; the code is the rtsQuestionGroupId
-                path = "/rts/v1/batch/session/validate"
+                path = "/rts/v1/live-interaction/connect"
                 status, env = await self.http("POST", path,
                                               {"request": {"programId": "load-program", "batchId": "load-batch",
                                                            "sessionId": "load-session", "rtsQuestionGroupId": p.code,

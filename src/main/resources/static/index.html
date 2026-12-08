@@ -234,7 +234,7 @@ Not useful</textarea>
    */
   async function newPass() {
     const token = realToken() ? $('token').value.trim() : demoToken();
-    const url = `${base}rts/v1/batch/session/validate`;
+    const url = `${base}rts/v1/live-interaction/connect`;
     const r = await fetch(url, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-authenticated-user-token': token },
       body: JSON.stringify({ request: { programId: DEMO.programId, batchId: DEMO.batchId, sessionId: DEMO.sessionId,

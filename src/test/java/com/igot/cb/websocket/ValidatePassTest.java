@@ -118,7 +118,7 @@ class ValidatePassTest {
     // ---------------------------------------------------------------- helpers
 
     private String path() {
-        return "/rts/v1/batch/session/validate";
+        return "/rts/v1/live-interaction/connect";
     }
 
     private Map<String, Object> request(Map<String, Object> fields) {
