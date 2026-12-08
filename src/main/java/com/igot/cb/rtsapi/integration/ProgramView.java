@@ -22,8 +22,11 @@ public final class ProgramView {
     public static final String OFFLINE_SESSION = Constants.PRIMARY_CATEGORY_OFFLINE_SESSION;
     private static final int MAX_NODES = 20_000;
 
-    /** An offline session node; resourceCount = entries in its sessionResources. */
-    public record Session(String identifier, int resourceCount) {
+    /**
+     * An offline session node; resourceCount = entries in its sessionResources; contentUploadEnabled = the session lets
+     * coordinators / trainers add their own program-level interactions (true or "true" in the hierarchy).
+     */
+    public record Session(String identifier, int resourceCount, boolean contentUploadEnabled) {
     }
 
     private final String identifier;
@@ -122,6 +125,11 @@ public final class ProgramView {
         return userId != null && creators.contains(userId);
     }
 
+    /** The program's creators (createdBy, creatorIDs, creatorContacts): the Content Creators' user ids. */
+    public Set<String> creators() {
+        return creators;
+    }
+
     /** The node with this identifier anywhere under the program, if it is an Offline Session. */
     public Optional<Session> findOfflineSession(String sessionId) {
         Deque<JsonNode> todo = new ArrayDeque<>();
@@ -134,7 +142,9 @@ public final class ProgramView {
                     return Optional.empty();
                 }
                 JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
-                return Optional.of(new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0));
+                JsonNode upload = node.get(Constants.CONTENT_UPLOAD_ENABLED);
+                return Optional.of(new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0,
+                        upload != null && Boolean.parseBoolean(upload.asText())));
             }
             JsonNode children = node.get(Constants.CONTENT_CHILDREN);
             if (children != null && children.isArray()) {

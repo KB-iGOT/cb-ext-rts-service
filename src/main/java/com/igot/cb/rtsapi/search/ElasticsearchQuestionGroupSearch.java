@@ -69,7 +69,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
     }
 
     /**
-     * {from, size, query: {bool: {filter: [programId?, sessionId?, batchId?, status ACTIVE or LOCKED, createdBy?], must_not:
+     * {from, size, query: {bool: {filter: [programId?, sessionId?, batchId?, status ACTIVE or LOCKED, createdBy?, createdBy in createdByAny?], must_not:
      * [exists batchId] when no batchId is asked}}, sort: [createdOn desc, groupId asc], _source: the returned fields}.
      * groupId breaks createdOn ties, so pages are stable. programId null = all programs (the service then always sets
      * createdBy).
@@ -88,6 +88,11 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
         filter.add(Map.of(Constants.ES_TERMS, Map.of(Constants.KEY_STATUS, LISTED_STATUSES)));
         if (query.createdBy() != null) {
             filter.add(term(Constants.KEY_CREATED_BY, query.createdBy()));
+        }
+        if (query.createdByAny() != null) {
+            // sorted, so the same caller always sends the same query
+            filter.add(Map.of(Constants.ES_TERMS, Map.of(Constants.KEY_CREATED_BY,
+                    query.createdByAny().stream().sorted().toList())));
         }
         Map<String, Object> bool = new LinkedHashMap<>();
         bool.put(Constants.ES_FILTER, filter);

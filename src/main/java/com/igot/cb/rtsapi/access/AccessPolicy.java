@@ -65,6 +65,18 @@ public class AccessPolicy {
         return role;
     }
 
+    /**
+     * May change a coordinator's / trainer's program-level interaction (no batchId, created by someone who is not a
+     * creator of the program): a program member (requireProgramMember) who created it, or any Program Coordinator of the
+     * program. A trainer changes only their own. Errors: 403.
+     */
+    public void requireProgramItemManager(RequestUser user, Map<String, String> coordinators, String createdBy) {
+        String role = requireProgramMember(user, coordinators);
+        if (!user.userId().equals(createdBy) && !Constants.ROLE_PROGRAM_COORDINATOR.equals(role)) {
+            throw RtsApiException.forbidden(Constants.MSG_PROGRAM_ITEM_OWNER_ONLY);
+        }
+    }
+
     /** A coordinator role in the token (rtsapi.coordination.roles); says nothing about any program yet. */
     public boolean hasCoordinatorRole(RequestUser user) {
         return user.hasAnyRole(settings.coordination().roles());
