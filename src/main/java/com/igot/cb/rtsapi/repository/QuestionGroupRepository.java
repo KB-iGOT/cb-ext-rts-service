@@ -106,11 +106,13 @@ public interface QuestionGroupRepository {
     Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
 
     /**
-     * First launch: status LOCKED on the group row, only if it is still ACTIVE (lightweight transaction). updated_on is
-     * not touched (it versions the questions; see currentQuestions). False when it was not ACTIVE (already LOCKED by
-     * another launch, or DELETED): the caller reads the row again. Errors: RTS_TRY_AGAIN.
+     * First launch: status LOCKED on the group row, only if it is still ACTIVE and still at the version the launch read
+     * (updated_on = expectedUpdatedOn; lightweight transaction), so an update that claimed a newer version first
+     * makes the lock fail instead of changing questions after it. updated_on is not touched (it versions the
+     * questions; see currentQuestions). False when it was not ACTIVE (already LOCKED by another launch, or DELETED) or
+     * was edited meanwhile: the caller reads the row again. expectedUpdatedOn null: status only. Errors: RTS_TRY_AGAIN.
      */
-    Mono<Boolean> lock(String programId, String sessionId, String groupId);
+    Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn);
 
     /** ACTIVE interactions this batch has added to this session (rts_question_group rows with this batch_id). */
     Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId);
