@@ -1430,12 +1430,29 @@ class QuestionGroupControllerTest {
     }
 
     @Test
+    void coordinatorsAndTrainersSearchTheirOwnInAllProgramsWithoutProgramId() throws Exception {
+        search(pc(), "{\"request\": {\"filters\": {}, \"page\": 0, \"limit\": 10}}", 200);
+        search(trainer("nlt1"), "{\"request\": {}}", 200);
+        assertEquals(java.util.Arrays.asList(null, "pc1", 0, 10), searches.get(0), "createdBy from the token");
+        assertEquals(java.util.Arrays.asList(null, "nlt1", 0, 20), searches.get(1));
+        assertNull(queries.get(0).batchId(), "program-level only");
+        assertEquals(0, programCalls.get(), "no program to check");
+        assertEquals(0, coordinatorCalls.get(), "no program membership to check");
+        // still never someone else's
+        assertSearchError(search(pc(), "{\"request\": {\"filters\": {\"createdBy\": \"cc1\"}}}", 400),
+                "RTS_INVALID_REQUEST");
+        assertEquals(2, searches.size());
+    }
+
+    @Test
     void searchWithoutProgramIdNeverListsSomeoneElses() throws Exception {
         String body = "{\"request\": {\"filters\": {\"createdBy\": \"cc3\"}}}";
         JsonNode r = search(cc(), body, 400);
         assertSearchError(r, "RTS_INVALID_REQUEST");
         assertTrue(r.at("/params/errmsg").asText().contains("filters.createdBy: must be your own user id"), r.toString());
-        assertSearchError(search(token("cc1", List.of("PUBLIC")), "{\"request\": {}}", 403), "RTS_FORBIDDEN");
+        JsonNode learner = search(token("cc1", List.of("PUBLIC")), "{\"request\": {}}", 403);
+        assertSearchError(learner, "RTS_FORBIDDEN");
+        assertEquals("Only a content creator, coordinator or trainer can do this", learner.at("/params/errmsg").asText());
         assertSearchError(search(null, "{\"request\": {}}", 401), "RTS_UNAUTHORIZED");
         assertTrue(searches.isEmpty());
     }

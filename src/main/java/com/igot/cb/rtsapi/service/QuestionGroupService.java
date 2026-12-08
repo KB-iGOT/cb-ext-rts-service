@@ -403,11 +403,12 @@ public class QuestionGroupService {
     /**
      * #6 without programId ("Use existing"): the caller's own ACTIVE program-level interactions in all programs.
      * createdBy always comes from the token; a filters.createdBy naming someone else is rejected (400), so no other
-     * user's interactions can be listed. Needs a content creator role only, as nothing beyond the caller's own work is
-     * returned.
+     * user's interactions can be listed. Needs a content creator or coordinator / trainer role only, as nothing beyond
+     * the caller's own work is returned (for a coordinator / trainer: the program-level ones they created without a
+     * batchId).
      */
     private Mono<Map<String, Object>> searchOwn(RequestUser user, GroupSearch q) {
-        access.requireContentCreatorRole(user);
+        access.requireAuthorRole(user);
         if (q.createdBy() != null && !q.createdBy().equals(user.userId())) {
             return Mono.error(RtsApiException.invalid(String.format(Constants.VAL_CREATED_BY_SELF,
                     String.format(Constants.FIELD_CHILD, Constants.KEY_FILTERS, Constants.KEY_CREATED_BY))));
