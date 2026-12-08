@@ -83,16 +83,28 @@ public class AccessPolicy {
      */
     public void requireBatchRights(RequestUser user, ProgramView program, Map<String, String> coordinators,
             BatchView batch) {
-        String role = requireProgramMember(user, coordinators);
-        if (Constants.ROLE_PROGRAM_COORDINATOR.equals(role)) {
-            return;
-        }
-        Set<String> activities = program.batchActivities(role);
-        boolean all = activities.contains(Constants.MANAGE_ALL_BATCHES);
-        boolean own = activities.contains(Constants.MANAGE_OWN_BATCHES) && user.userId().equals(batch.createdBy());
-        if (!all && !own) {
+        requireProgramMember(user, coordinators);
+        if (!canManageBatch(user, program, coordinators, batch)) {
             throw RtsApiException.forbidden(Constants.MSG_BATCH_MANAGER_ONLY);
         }
+    }
+
+    /**
+     * The rule of requireBatchRights as a yes/no, without throwing: a member of the program whose role covers this
+     * batch (Program Coordinator: every batch; trainer: per the program's batchSettings).
+     */
+    public boolean canManageBatch(RequestUser user, ProgramView program, Map<String, String> coordinators,
+            BatchView batch) {
+        String role = user.hasAnyRole(settings.coordination().roles()) ? coordinators.get(user.userId()) : null;
+        if (role == null) {
+            return false;
+        }
+        if (Constants.ROLE_PROGRAM_COORDINATOR.equals(role)) {
+            return true;
+        }
+        Set<String> activities = program.batchActivities(role);
+        return activities.contains(Constants.MANAGE_ALL_BATCHES)
+                || (activities.contains(Constants.MANAGE_OWN_BATCHES) && user.userId().equals(batch.createdBy()));
     }
 
     /**

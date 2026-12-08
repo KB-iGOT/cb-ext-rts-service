@@ -28,6 +28,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
@@ -219,13 +221,81 @@ class LaunchServiceTest {
 
     @Test
     void coordinatorsSeeTheStateBeforeAndAfterLaunch() {
-        Launched before = service.join(nlt(), target("b2", "do_300", "g1"), null, false).block();
+        // nlt1 created b1 (MANAGE_OWN_BATCHES): rights on it
+        Launched before = service.join(nlt(), target("b1", "do_300", "g1"), null, false).block();
         assertEquals("NOT_STARTED", before.liveStatus());
         assertNull(before.rtsCode());
-        Launched launched = service.launch(pc(), target("b2", "do_300", "g1")).block();
-        Launched after = service.join(nlt(), target("b2", "do_300", "g1"), null, true).block();
-        assertEquals("LIVE", after.liveStatus());
-        assertEquals(launched.rtsCode(), after.rtsCode());
+        assertEquals("T", before.title());
+        Launched launched = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        Launched deck = service.join(nlt(), target("b1", "do_300", "g1"), null, false).block();
+        assertEquals("LIVE", deck.liveStatus());
+        assertEquals(launched.rtsCode(), deck.rtsCode());
+        Launched stage = service.join(pc(), target("b1", "do_300", "g1"), null, true).block();
+        assertEquals(launched.rtsCode(), stage.rtsCode(), "PC: every batch");
+    }
+
+    @Test
+    void membersWithoutRightsOnTheBatchOnlyWatchInStageViewWithoutTheCode() {
+        // b2 was created by someone else: nlt1 (own batches only) has no rights on it
+        assertEquals("RTS_FORBIDDEN", code(service.join(nlt(), target("b2", "do_300", "g1"), null, false)),
+                "no Deck (the coordinator's controls)");
+        Launched before = service.join(nlt(), target("b2", "do_300", "g1"), null, true).block();
+        assertEquals("NOT_STARTED", before.liveStatus());
+        service.launch(pc(), target("b2", "do_300", "g1")).block();
+        Launched watching = service.join(nlt(), target("b2", "do_300", "g1"), null, true).block();
+        assertEquals("COORDINATOR", watching.role());
+        assertEquals("LIVE", watching.liveStatus());
+        assertNull(watching.rtsCode(), "no join code to pass on");
+        assertEquals("RTS_FORBIDDEN", code(service.join(nlt(), target("b2", "do_300", "g1"), null, false)));
+    }
+
+    @Test
+    void coordinatorJoinChecksTheGroupLikeLaunch() {
+        assertEquals("RTS_NOT_FOUND", code(service.join(pc(), target("b1", "do_300", "gX"), null, false)));
+        group("do_300", "gDel", null, "DELETED");
+        assertEquals("RTS_GROUP_DELETED", code(service.join(pc(), target("b1", "do_300", "gDel"), null, false)));
+        group("do_300", "gB2", "b2", "ACTIVE");
+        assertEquals("RTS_NOT_FOUND", code(service.join(pc(), target("b1", "do_300", "gB2"), null, false)),
+                "a batch interaction of another batch");
+        assertEquals("RTS_NOT_FOUND", code(service.join(pc(), target("b2", "do_301", "gB2"), null, false)),
+                "a batch interaction of another session");
+    }
+
+    @Test
+    void joinsReadTheGroupByItsKeyNotTheProgramPartition() {
+        Target t = target("b1", "do_300", "g1");
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        batches.enrolments.add("u1|do_100|b1");
+        groups.programLookups = 0;
+        assertEquals("T", service.join(learner("u1"), t, rtsCode, false).block().title());
+        assertEquals("T", service.join(pc(), t, null, false).block().title());
+        assertEquals(0, groups.programLookups, "one row by full key, from the launch row's source ids");
+    }
+
+    @Test
+    void anEditWhileLockingIsLockedAtItsNewVersion() {
+        Instant v2 = V1.plusSeconds(60);
+        AtomicBoolean once = new AtomicBoolean();
+        groups.beforeWrite = () -> {
+            if (once.compareAndSet(false, true)) {
+                groups.store(new StoredGroup("do_100", "do_300", "g1", null, "T2", null, null, "ACTIVE", "cc1", V1,
+                        "cc1", v2), List.of());
+            }
+        };
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("LIVE", l.liveStatus());
+        assertEquals("LOCKED", status("do_300", "g1"));
+        assertEquals(v2, l.updatedOn(), "the version that was locked");
+    }
+
+    @Test
+    void editedAgainWhileLockingIsAConflict() {
+        AtomicLong n = new AtomicLong();
+        groups.beforeWrite = () -> groups.store(new StoredGroup("do_100", "do_300", "g1", null, "T", null, null,
+                "ACTIVE", "cc1", V1, "cc1", V1.plusSeconds(n.incrementAndGet())), List.of());
+        assertEquals("RTS_CONFLICT", code(service.launch(pc(), target("b1", "do_300", "g1"))));
+        assertTrue(launches.rows.isEmpty(), "no launch row");
+        assertEquals("ACTIVE", status("do_300", "g1"));
     }
 
     @Test

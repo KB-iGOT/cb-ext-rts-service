@@ -626,11 +626,19 @@ public class SessionManager {
                 log.info("Room {} ended: {}", code, reason);
                 statusCache.put(code, Status.ENDED);
                 long endedOn = System.currentTimeMillis();
-                return bus.publish(new Event(code, "SESSION_ENDED", ALL, null, true,
+                Mono<Void> notify = bus.publish(new Event(code, "SESSION_ENDED", ALL, null, true,
                         frames.event("SESSION_ENDED", before.roomId(), map("reason", reason))))
-                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn))
-                        .then(store.joinedCount(code).defaultIfEmpty(0L)
-                                .flatMap(n -> runEnds.ended(before.ids(), reason, endedBy, endedOn, n)));
+                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn));
+                // the Cassandra record does not wait for, or depend on, the room events and Kafka (each runs to the
+                // end; an error of either is reported after both); a joined count that can't be read counts as 0
+                Mono<Void> record = store.joinedCount(code)
+                        .onErrorResume(e -> {
+                            log.warn("Room {} joined count not read: {}", code, e.toString());
+                            return Mono.just(0L);
+                        })
+                        .defaultIfEmpty(0L)
+                        .flatMap(n -> runEnds.ended(before.ids(), reason, endedBy, endedOn, n));
+                return Mono.whenDelayError(notify, record);
             });
         });
     }

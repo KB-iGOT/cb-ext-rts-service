@@ -245,6 +245,20 @@ class CassandraQuestionGroupRepositoryTest {
     }
 
     @Test
+    void lockNeedsActiveAndTheVersionTheLaunchRead() {
+        ReadingCassandra c = new ReadingCassandra();
+        Instant v1 = Instant.parse("2026-12-03T09:00:00Z");
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        assertEquals(Boolean.TRUE, repo.lock("do_100", "do_300", "do_g1", v1).block(Duration.ofSeconds(5)));
+        CassandraOperation.TableUpdate u = c.conditionalUpdates.get(0);
+        assertEquals(Map.of("status", "LOCKED"), u.updateAttributes(), "updated_on is not touched");
+        assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), u.compositeKey());
+        assertEquals(Map.of("status", "ACTIVE", "updated_on", v1), c.conditions.get(0));
+        repo.lock("do_100", "do_300", "do_g1", null).block(Duration.ofSeconds(5));
+        assertEquals(Map.of("status", "ACTIVE"), c.conditions.get(1), "no version: status only");
+    }
+
+    @Test
     void currentQuestionsAreTheSetOfTheGroupsVersion() {
         Instant v1 = Instant.parse("2026-12-03T09:00:00Z");
         Instant v2 = v1.plusSeconds(1);
