@@ -159,6 +159,8 @@ public final class Constants {
     public static final String MSG_INVALID_CODE = "The join code is not correct";
     public static final String MSG_NOT_ENROLLED = "You are not enrolled in this batch";
     public static final String MSG_STAGE_COORDINATORS_ONLY = "Stage View is for coordinators";
+    public static final String MSG_STAGE_ONLY_WITHOUT_BATCH_RIGHTS = "You can watch this batch's live interaction in Stage View only";
+    public static final String MSG_EDITED_WHILE_LAUNCHING = "This interaction was just edited, please launch again";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
