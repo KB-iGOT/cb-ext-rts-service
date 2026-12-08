@@ -278,7 +278,9 @@ public class SessionManager {
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,
                 "currentPush", current,
-                "myAnswer", myAnswer == null ? null : map("status", myAnswer)));
+                "myAnswer", myAnswer == null ? null : map("status", myAnswer),
+                "resumeToken", c.resumeToken,
+                "resumeExpiresIn", c.resumeToken == null ? null : c.resumeExpiresIn));
     }
 
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */

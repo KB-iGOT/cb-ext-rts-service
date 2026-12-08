@@ -88,4 +88,61 @@ class RateLimiterTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new RtsApiSettings.RateLimit(60, Duration.ofMinutes(1), Duration.ofMinutes(1), null));
     }
+
+    static RtsApiSettings.RateLimit limits(int validatePerMinute, int wrongCodes) {
+        return new RtsApiSettings.RateLimit(60, Duration.ofMinutes(1), Duration.ofMinutes(2), Duration.ofSeconds(1),
+                validatePerMinute, wrongCodes, Duration.ofMinutes(10));
+    }
+
+    @Test
+    void validateHasItsOwnPerUserLimit() {
+        when(ops.increment(anyString())).thenReturn(Mono.just(31L));
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
+        RtsApiException e = assertThrows(RtsApiException.class,
+                () -> limiter.checkValidate("u1").block(Duration.ofSeconds(5)));
+        assertEquals(429, e.status().value());
+        verify(ops).increment(startsWith("rts:rl:validate:u1:"));
+        when(ops.increment(anyString())).thenReturn(Mono.just(30L));
+        limiter.checkValidate("u1").block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void wrongCodesLockTheUserOutOfThatRoom() {
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
+        when(ops.get("rts:rl:code:u1:room1")).thenReturn(Mono.just("4"));
+        assertEquals(false, limiter.wrongCodeLocked("u1", "room1").block(Duration.ofSeconds(5)));
+        when(ops.get("rts:rl:code:u1:room1")).thenReturn(Mono.just("5"));
+        assertEquals(true, limiter.wrongCodeLocked("u1", "room1").block(Duration.ofSeconds(5)));
+        when(ops.get("rts:rl:code:u1:room2")).thenReturn(Mono.empty());
+        assertEquals(false, limiter.wrongCodeLocked("u1", "room2").block(Duration.ofSeconds(5)));
+    }
+
+    @Test
+    void theLockoutRunsFromTheFirstWrongCode() {
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
+        when(ops.increment("rts:rl:code:u1:room1")).thenReturn(Mono.just(1L));
+        limiter.recordWrongCode("u1", "room1").block(Duration.ofSeconds(5));
+        verify(redis).expire("rts:rl:code:u1:room1", Duration.ofMinutes(10));
+        when(ops.increment("rts:rl:code:u1:room1")).thenReturn(Mono.just(2L));
+        limiter.recordWrongCode("u1", "room1").block(Duration.ofSeconds(5));
+        verify(redis, times(1)).expire("rts:rl:code:u1:room1", Duration.ofMinutes(10));
+    }
+
+    @Test
+    void wrongCodeChecksFailOpenWhenRedisIsDown() {
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
+        when(ops.get(anyString())).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        when(ops.increment(anyString())).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        assertEquals(false, limiter.wrongCodeLocked("u1", "room1").block(Duration.ofSeconds(5)));
+        limiter.recordWrongCode("u1", "room1").block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void zeroAttemptsTurnsTheLockoutOff() {
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(0, 0)));
+        assertEquals(false, limiter.wrongCodeLocked("u1", "room1").block(Duration.ofSeconds(5)));
+        limiter.recordWrongCode("u1", "room1").block(Duration.ofSeconds(5));
+        limiter.checkValidate("u1").block(Duration.ofSeconds(5));
+        verify(redis, times(0)).opsForValue();
+    }
 }

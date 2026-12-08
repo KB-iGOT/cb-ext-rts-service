@@ -1,6 +1,8 @@
 package com.igot.cb.rtsapi.service;
 
 import com.igot.cb.rtsapi.access.AccessPolicy;
+import com.igot.cb.rtsapi.integration.CachedProgramClient;
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
@@ -65,7 +67,7 @@ public class LaunchService {
     private final AccessPolicy access;
     private final IdGenerator ids;
 
-    public LaunchService(ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
+    public LaunchService(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
             QuestionGroupRepository groups, LaunchRepository launches, QuestionGroupIndexer indexer,
             AccessPolicy access, IdGenerator ids) {
         this.programs = programs;
@@ -103,7 +105,7 @@ public class LaunchService {
     /**
      * JOIN. First, for everyone: batch found (404) and running today (409 RTS_BATCH_NOT_STARTED / RTS_BATCH_CLOSED).
      * A coordinator / trainer of the program: the group must be found, not deleted, and of this batch session if it is
-     * a batch interaction (404 / 409); with rights on the batch (requireBatchRights' rule) the launch's state and code,
+     * a batch interaction (404 / 409); with rights on the batch (AccessPolicy.batchAccess MANAGER) the launch's state and code,
      * also before it is launched (Lobby); without them, Stage View only (403 on Deck) and no code. 409 RTS_RUN_ENDED
      * after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch LIVE (409
      * RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), code right (400 RTS_INVALID_CODE); Stage View is for coordinators.
@@ -231,8 +233,11 @@ public class LaunchService {
      */
     private Mono<Launched> coordinatorJoin(RequestUser user, Target t, Map<String, String> members, BatchView batch,
             boolean stage) {
-        return programs.readDraftHierarchy(t.programId())
-                .map(program -> access.canManageBatch(user, program, members, batch))
+        // the program (batchSettings) is read only for trainers; a Program Coordinator manages every batch
+        Mono<AccessPolicy.BatchAccess> rights = access.needsProgram(user, members)
+                ? programs.readDraftHierarchy(t.programId()).map(p -> access.batchAccess(user, p, members, batch))
+                : Mono.fromCallable(() -> access.batchAccess(user, null, members, batch));
+        return rights.map(r -> r == AccessPolicy.BatchAccess.MANAGER)
                 .flatMap(manager -> {
                     if (!manager && !stage) {
                         return Mono.error(RtsApiException.forbidden(Constants.MSG_STAGE_ONLY_WITHOUT_BATCH_RIGHTS));

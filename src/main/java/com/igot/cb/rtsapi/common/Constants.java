@@ -218,6 +218,7 @@ public final class Constants {
     public static final int MAX_LOGGED_VALUE_CHARS = 40;
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
+    public static final String MSG_TOO_MANY_WRONG_CODES = "Too many wrong codes, please try again later";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";
     public static final String MSG_BODY_REQUIRED = "request body is required";
     public static final String MSG_BODY_TOO_LARGE = "Request body is larger than %d bytes";
@@ -351,6 +352,8 @@ public final class Constants {
     public static final String PATH_SEPARATOR = "/";
     public static final String PARENT_PATH_SEGMENT = "/../";
     public static final String RATE_LIMIT_KEY_PREFIX = "rts:rl:write:";
+    public static final String RATE_LIMIT_VALIDATE_KEY_PREFIX = "rts:rl:validate:";
+    public static final String WRONG_CODE_KEY_PREFIX = "rts:rl:code:";
     public static final String COLON = ":";
     public static final String GROUP_ID_PREFIX = "do_";
     public static final String GROUP_ID_RANDOM_FORMAT = "%06d";

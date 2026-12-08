@@ -3,12 +3,21 @@ package com.igot.cb.websocket.auth;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.IdentityVerifier;
 import com.igot.cb.IdentityVerifier.Identity;
 import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.common.ErrorCodes;
+import com.igot.cb.rtsapi.common.RtsApiException;
+import com.igot.cb.rtsapi.support.RateLimiter;
+import org.springframework.http.HttpStatus;
 import com.igot.cb.websocket.common.RtsError;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Duration;
@@ -41,9 +50,13 @@ class ValidateControllerTest {
                 1_795_000_000_000L, "Design Understanding"));
     };
     WebTestClient client;
+    final RateLimiter limiter = mock(RateLimiter.class);
 
     @BeforeEach
     void setUp() {
+        when(limiter.checkValidate(anyString())).thenReturn(Mono.empty());
+        when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(false));
+        when(limiter.recordWrongCode(anyString(), anyString())).thenReturn(Mono.empty());
         RtsSettings settings = new RtsSettings(null, null, null, null,
                 new RtsSettings.Auth("pass", "jwt", null, Duration.ofSeconds(60), "cassandra", "/rts/ws", List.of()),
                 null);
@@ -61,7 +74,7 @@ class ValidateControllerTest {
                 ? Mono.just(new Identity("pc1", "PC", true))
                 : Mono.error(IdentityVerifier.unauthenticated("bad token"));
         client = WebTestClient.bindToController(new ValidateController(new JoinPasses(store, settings), identity,
-                (who, ids, ask) -> access.check(who, ids, ask), settings,
+                (who, ids, ask) -> access.check(who, ids, ask), settings, limiter,
                 "https://portal.example/app/live-interaction/join?programId={programId}&batchId={batchId}"
                         + "&sessionId={sessionId}&groupId={groupId}&code={code}", 300)).build();
     }
@@ -138,6 +151,47 @@ class ValidateControllerTest {
         access = (who, ids, ask) -> Mono.error(new RtsError("RTS_INVALID_CODE", "no"));
         post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 400);
         assertTrue(passes.isEmpty(), "no pass when access is refused");
+    }
+
+    static final String BODY_JOIN = BODY_LAUNCH.replace("\"action\": \"LAUNCH\"",
+            "\"action\": \"JOIN\", \"rtsCode\": \"482913\"");
+
+    @Test
+    void overThePerUserLimitIs429AndNothingIsChecked() throws Exception {
+        when(limiter.checkValidate("pc1")).thenReturn(Mono.error(new RtsApiException(HttpStatus.TOO_MANY_REQUESTS,
+                ErrorCodes.TOO_MANY_REQUESTS, "slow down")));
+        JsonNode r = post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 429);
+        assertEquals(ErrorCodes.TOO_MANY_REQUESTS, r.at("/params/err").asText());
+        assertTrue(checkedIds.isEmpty(), "access not checked when over the limit");
+        assertTrue(passes.isEmpty());
+    }
+
+    @Test
+    void lockedOutAfterWrongCodesIs429() throws Exception {
+        when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(true));
+        JsonNode r = post("/rts/v1/batch/session/groups/validate", BODY_JOIN, 429);
+        assertEquals(ErrorCodes.TOO_MANY_REQUESTS, r.at("/params/err").asText());
+        assertTrue(checkedIds.isEmpty(), "a locked user can't keep guessing");
+    }
+
+    @Test
+    void launchIsNotSubjectToTheWrongCodeLockout() throws Exception {
+        when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(true));
+        post("/rts/v1/batch/session/groups/validate", BODY_LAUNCH, 200);
+    }
+
+    @Test
+    void aWrongCodeIsCounted() throws Exception {
+        access = (who, ids, ask) -> Mono.error(new RtsError(ErrorCodes.INVALID_CODE, "no"));
+        post("/rts/v1/batch/session/groups/validate", BODY_JOIN, 400);
+        verify(limiter).recordWrongCode(org.mockito.ArgumentMatchers.eq("pc1"), anyString());
+    }
+
+    @Test
+    void otherRefusalsAreNotCountedAsWrongCodes() throws Exception {
+        access = (who, ids, ask) -> Mono.error(new RtsError("RTS_NOT_ENROLLED", "no"));
+        post("/rts/v1/batch/session/groups/validate", BODY_JOIN, 403);
+        verify(limiter, never()).recordWrongCode(anyString(), anyString());
     }
 
     @Test

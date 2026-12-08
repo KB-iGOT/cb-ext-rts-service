@@ -1,5 +1,8 @@
 package com.igot.cb.websocket.auth;
 
+import com.igot.cb.rtsapi.common.RtsApiException;
+import com.igot.cb.rtsapi.support.RateLimiter;
+
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.IdentityVerifier;
 import com.igot.cb.websocket.store.RoomKeys;
@@ -64,14 +67,17 @@ public class ValidateController {
     private final IdentityVerifier identity;
     private final SessionAccess access;
     private final RtsSettings settings;
+    /** Per-user validate limit and the wrong join code lockout (rtsapi.rate-limit.*). */
+    private final RateLimiter limiter;
     /** Template of qrData (rts.auth.join-link); empty = no qrData. */
     private final String joinLink;
     /** Pixel size of qrImage (rts.auth.qr-size); 0 = no qrImage. */
     private final int qrSize;
 
     public ValidateController(JoinPasses passes, IdentityVerifier identity, SessionAccess access,
-            RtsSettings settings, @Value("${rts.auth.join-link:}") String joinLink,
+            RtsSettings settings, RateLimiter limiter, @Value("${rts.auth.join-link:}") String joinLink,
             @Value("${rts.auth.qr-size:300}") int qrSize) {
+        this.limiter = limiter;
         this.joinLink = joinLink;
         this.qrSize = qrSize;
         this.passes = passes;
@@ -140,8 +146,13 @@ public class ValidateController {
         }
         String token = userToken != null && !userToken.isBlank() ? "Bearer " + userToken.trim() : authorization;
         return identity.verify(token)
-                .flatMap(who -> access.check(who, ids, new SessionAccess.Ask(action, view, req.rtsCode(),
-                        token)).flatMap(a -> {
+                .flatMap(who -> limits(who, ids, action, req.rtsCode())
+                        .then(Mono.defer(() -> access.check(who, ids, new SessionAccess.Ask(action, view,
+                                req.rtsCode(), token))))
+                        .onErrorResume(RtsError.class, e -> ErrorCodes.INVALID_CODE.equals(e.code)
+                                ? limiter.recordWrongCode(who.userId(), ids.roomKey()).then(Mono.error(e))
+                                : Mono.error(e))
+                        .flatMap(a -> {
                     String roomKey = ids.roomKey();
                     String passView = AuthStore.COORDINATOR.equals(a.role()) ? view : AuthStore.DECK;
                     Pass p = new Pass(who.userId(), who.name(), a.role(), passView, programId, batchId, sessionId,
@@ -168,6 +179,23 @@ public class ValidateController {
                     log.warn("Validate for {} failed: {}", ids.roomKey(), e.toString());
                     return Mono.just(error(new RtsError("RTS_TRY_AGAIN", "Temporary problem, please retry"), msgId));
                 });
+    }
+
+    /**
+     * Before LAUNCH / JOIN is checked: at most rtsapi.rate-limit.validate-per-minute calls per user (429), and a JOIN
+     * with a code is refused (429) while the user is locked out for this room after too many wrong codes.
+     */
+    private Mono<Void> limits(IdentityVerifier.Identity who, RoomKeys.Ids ids, String action, String rtsCode) {
+        Mono<Void> perUser = limiter.checkValidate(who.userId())
+                .onErrorMap(RtsApiException.class, e -> new RtsError(e.code(), e.getMessage()));
+        if (!AuthStore.JOIN.equals(action) || rtsCode == null) {
+            return perUser;
+        }
+        return perUser.then(limiter.wrongCodeLocked(who.userId(), ids.roomKey())
+                .flatMap(locked -> locked
+                        ? Mono.<Void>error(new RtsError(ErrorCodes.TOO_MANY_REQUESTS,
+                                Constants.MSG_TOO_MANY_WRONG_CODES))
+                        : Mono.<Void>empty()));
     }
 
     /**
@@ -217,6 +245,7 @@ public class ValidateController {
             case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.RUN_ENDED, ErrorCodes.BATCH_CLOSED,
                     ErrorCodes.BATCH_NOT_STARTED, ErrorCodes.GROUP_DELETED, ErrorCodes.CONFLICT -> HttpStatus.CONFLICT;
             case ErrorCodes.TRY_AGAIN -> HttpStatus.SERVICE_UNAVAILABLE;
+            case ErrorCodes.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(envelope(msgId, "FAILED", code, e.getMessage(), null));

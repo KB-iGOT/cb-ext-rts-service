@@ -50,7 +50,7 @@ import reactor.core.publisher.Mono;
 /**
  * Question groups: #1 Create, #2 Read, #3 Update, #4 Delete, #5 Copy, #6 Search. Content Creators work on program-level
  * interactions (no batchId); a Program Coordinator or trainer works on interactions of the batches they manage
- * (batchId set; see AccessPolicy.requireBatchRights) and may read the program-level ones. The group and its
+ * (batchId set; see AccessPolicy.batchAccess) and may read the program-level ones. The group and its
  * questions are saved together (one logged batch); the portal then adds the group to the session's sessionResources
  * (content update). No rts_session_link row is written here: that row is created only at Launch, and from then on the
  * interaction is locked (no update or delete; it can still be read and copied).

@@ -250,6 +250,32 @@ class LaunchServiceTest {
     }
 
     @Test
+    void aCoTrainerOfTheBatchManagesItWhenTheirTypeIsInBatchSettings() {
+        // bCo created by someone else, nlt1 is its co-trainer; NLT has MANAGE_OWN_BATCHES
+        batchRows.put("bCo", TestBatches.running("do_100", "bCo", "someone", List.of("nlt1")));
+        Launched launched = service.launch(nlt(), target("bCo", "do_300", "g1")).block();
+        Launched deck = service.join(nlt(), target("bCo", "do_300", "g1"), null, false).block();
+        assertEquals("COORDINATOR", deck.role());
+        assertEquals(launched.rtsCode(), deck.rtsCode());
+    }
+
+    @Test
+    void stageViewIsClosedToCoordinatorsOutsideTheProgram() {
+        service.launch(pc(), target("b1", "do_300", "g1")).block();
+        // a PC (role in the token) who is not on this program's coordinator list
+        RequestUser otherPc = new RequestUser("x9", "X", List.of("PROGRAM_COORDINATOR"), "tok");
+        assertEquals("RTS_FORBIDDEN", code(service.join(otherPc, target("b1", "do_300", "g1"), null, true)));
+        // a co-trainer of the batch who is not on the program's list: treated as a learner
+        batchRows.put("bCo", TestBatches.running("do_100", "bCo", "someone", List.of("co9")));
+        RequestUser coTrainer = new RequestUser("co9", "Co", List.of("BP_PROGRAM_TRAINER"), "tok");
+        assertEquals("RTS_FORBIDDEN", code(service.join(coTrainer, target("bCo", "do_300", "g1"), null, true)),
+                "no Stage View");
+        assertEquals("RTS_NOT_ENROLLED", code(service.join(coTrainer, target("bCo", "do_300", "g1"), "123456",
+                false)), "learner path: needs enrolment");
+        assertEquals("RTS_FORBIDDEN", code(service.launch(coTrainer, target("bCo", "do_300", "g1"))));
+    }
+
+    @Test
     void coordinatorJoinChecksTheGroupLikeLaunch() {
         assertEquals("RTS_NOT_FOUND", code(service.join(pc(), target("b1", "do_300", "gX"), null, false)));
         group("do_300", "gDel", null, "DELETED");

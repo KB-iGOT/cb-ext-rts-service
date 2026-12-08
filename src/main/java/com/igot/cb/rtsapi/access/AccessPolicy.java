@@ -70,51 +70,68 @@ public class AccessPolicy {
         return user.hasAnyRole(settings.coordination().roles());
     }
 
-    /**
-     * May manage this batch's interactions (create, and the checks under requireBatchManager): a program member
-     * (requireProgramMember) whose role covers the batch.
-     * <ul>
-     * <li>Program Coordinator: every batch of the program; batchSettings do not apply to them.</li>
-     * <li>Trainer (BP_PROGRAM_TRAINER: NLT, SLT, SMT ...): the program's batchSettings for their type:
-     * MANAGE_OWN_BATCHES = batches they created (course_batch.createdby; being a co-trainer does not count),
-     * MANAGE_ALL_BATCHES = every batch; a type that is not listed (or a program without batchSettings) gets nothing.</li>
-     * </ul>
-     * Viewing a batch's interactions needs program membership only (see QuestionGroupService). Errors: 403.
-     */
-    public void requireBatchRights(RequestUser user, ProgramView program, Map<String, String> coordinators,
-            BatchView batch) {
-        requireProgramMember(user, coordinators);
-        if (!canManageBatch(user, program, coordinators, batch)) {
-            throw RtsApiException.forbidden(Constants.MSG_BATCH_MANAGER_ONLY);
-        }
+    /** What the caller may do with one batch (see batchAccess). */
+    public enum BatchAccess {
+        /** May launch, control (Deck + join code) and change the batch's interactions. */
+        MANAGER,
+        /** A member of the program without rights on this batch: may view, and watch in Stage View only. */
+        MEMBER,
+        /** Not a coordinator / trainer of the program. */
+        NONE
     }
 
     /**
-     * The rule of requireBatchRights as a yes/no, without throwing: a member of the program whose role covers this
-     * batch (Program Coordinator: every batch; trainer: per the program's batchSettings).
+     * The one rule for a batch, used by every API (create / change of batch interactions, LAUNCH, JOIN):
+     * <ul>
+     * <li>NONE: no coordinator role in the token, or not in the program's coordinators (cb-ext).</li>
+     * <li>MANAGER: a Program Coordinator of the program (every batch; batchSettings do not apply to them), or a trainer
+     * whose type the program's batchSettings allow: MANAGE_ALL_BATCHES = every batch, MANAGE_OWN_BATCHES = batches they
+     * created or are a co-trainer of (course_batch.createdby / cotrainers).</li>
+     * <li>MEMBER: any other member of the program (a trainer type not in batchSettings, or not their batch).</li>
+     * </ul>
+     * program is only read for trainers, so it may be null for a Program Coordinator (see needsProgram).
      */
-    public boolean canManageBatch(RequestUser user, ProgramView program, Map<String, String> coordinators,
+    public BatchAccess batchAccess(RequestUser user, ProgramView program, Map<String, String> coordinators,
             BatchView batch) {
-        String role = user.hasAnyRole(settings.coordination().roles()) ? coordinators.get(user.userId()) : null;
+        String role = memberRole(user, coordinators);
         if (role == null) {
-            return false;
+            return BatchAccess.NONE;
         }
         if (Constants.ROLE_PROGRAM_COORDINATOR.equals(role)) {
-            return true;
+            return BatchAccess.MANAGER;
         }
-        Set<String> activities = program.batchActivities(role);
+        Set<String> activities = program == null ? Set.of() : program.batchActivities(role);
+        boolean own = user.userId().equals(batch.createdBy()) || batch.coTrainers().contains(user.userId());
         return activities.contains(Constants.MANAGE_ALL_BATCHES)
-                || (activities.contains(Constants.MANAGE_OWN_BATCHES) && user.userId().equals(batch.createdBy()));
+                || (activities.contains(Constants.MANAGE_OWN_BATCHES) && own) ? BatchAccess.MANAGER : BatchAccess.MEMBER;
     }
 
     /**
-     * May change this batch's interactions: requireBatchRights, and the batch's last day not passed (interactions can
-     * be prepared before the batch starts). Errors: 403, then 409 RTS_BATCH_CLOSED.
+     * Whether batchAccess needs the program (its batchSettings): only for trainers. A Program Coordinator, or someone
+     * who is not a member, is decided without it, so no content-service read is needed for them.
+     */
+    public boolean needsProgram(RequestUser user, Map<String, String> coordinators) {
+        String role = memberRole(user, coordinators);
+        return role != null && !Constants.ROLE_PROGRAM_COORDINATOR.equals(role);
+    }
+
+    /** The caller's role code in the program (coordinator role in the token and in cb-ext's list), else null. */
+    private String memberRole(RequestUser user, Map<String, String> coordinators) {
+        return hasCoordinatorRole(user) ? coordinators.get(user.userId()) : null;
+    }
+
+    /**
+     * May change or launch this batch's interactions: batchAccess MANAGER, and the batch's last day not passed
+     * (interactions can be prepared before the batch starts). Errors: 403 (not a member / no rights on the batch), then
+     * 409 RTS_BATCH_CLOSED.
      */
     public void requireBatchManager(RequestUser user, ProgramView program, Map<String, String> coordinators,
             BatchView batch) {
-        requireBatchRights(user, program, coordinators, batch);
-        requireNotEnded(batch);
+        switch (batchAccess(user, program, coordinators, batch)) {
+            case NONE -> throw RtsApiException.forbidden(Constants.MSG_COORDINATOR_ONLY);
+            case MEMBER -> throw RtsApiException.forbidden(Constants.MSG_BATCH_MANAGER_ONLY);
+            case MANAGER -> requireNotEnded(batch);
+        }
     }
 
     /**

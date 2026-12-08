@@ -97,10 +97,42 @@ class AccessPolicyTest {
     }
 
     @Test
-    void coTrainersOfABatchAreNotItsOwners() throws Exception {
-        // "own" = created by the trainer (course_batch.createdby); being a co-trainer is not enough (to confirm)
+    void aCoTrainerOfTheBatchCountsAsOwnWhenTheirTypeIsInBatchSettings() throws Exception {
+        // "own" = created the batch OR listed as its co-trainer (course_batch.mentors), since 8 Dec
         Map<String, String> members = Map.of("co1", "NATIONAL_LEAD_TRAINER");
-        forbidden(() -> access.requireBatchManager(trainer("co1"), program(SETTINGS), members, batch("pc1", 1)));
+        access.requireBatchManager(trainer("co1"), program(SETTINGS), members, batch("pc1", 1));
+        assertEquals(AccessPolicy.BatchAccess.MANAGER,
+                access.batchAccess(trainer("co1"), program(SETTINGS), members, batch("pc1", 1)));
+    }
+
+    @Test
+    void aCoTrainerIsNothingWithoutProgramMembershipOrBatchSettings() throws Exception {
+        // co-trainer of the batch but not on the program's coordinator list: a learner
+        assertEquals(AccessPolicy.BatchAccess.NONE,
+                access.batchAccess(trainer("co1"), program(SETTINGS), MEMBERS, batch("pc1", 1)));
+        // on the program, but their type is not in batchSettings: member only (Stage View, no controls)
+        Map<String, String> smt = Map.of("co1", "STATE_MASTER_TRAINER");
+        assertEquals(AccessPolicy.BatchAccess.MEMBER,
+                access.batchAccess(trainer("co1"), program(SETTINGS), smt, batch("pc1", 1)));
+        forbidden(() -> access.requireBatchManager(trainer("co1"), program(SETTINGS), smt, batch("pc1", 1)));
+    }
+
+    @Test
+    void batchAccessInOneCall() throws Exception {
+        RequestUser pc = new RequestUser("pc1", "PC", List.of("PROGRAM_COORDINATOR"));
+        // a PC needs no program read: null program is fine
+        assertFalse(access.needsProgram(pc, MEMBERS));
+        assertEquals(AccessPolicy.BatchAccess.MANAGER, access.batchAccess(pc, null, MEMBERS, batch("x", 1)));
+        // a PC of another program is not a member here
+        assertEquals(AccessPolicy.BatchAccess.NONE,
+                access.batchAccess(pc, null, Map.of("pc2", "PROGRAM_COORDINATOR"), batch("x", 1)));
+        // trainers need the program (batchSettings)
+        assertTrue(access.needsProgram(trainer("nlt1"), MEMBERS));
+        assertFalse(access.needsProgram(trainer("other"), MEMBERS), "non-members need no program read");
+        assertEquals(AccessPolicy.BatchAccess.MEMBER,
+                access.batchAccess(trainer("nlt1"), program(SETTINGS), MEMBERS, batch("pc1", 1)));
+        assertEquals(AccessPolicy.BatchAccess.MANAGER,
+                access.batchAccess(trainer("slt1"), program(SETTINGS), MEMBERS, batch("pc1", 1)));
     }
 
     @Test

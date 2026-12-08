@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -17,9 +18,11 @@ import reactor.core.publisher.Mono;
 /**
  * Program hierarchy from content-service ({@code GET /content/v3/hierarchy/{id}?mode=edit}). The base URL comes from
  * configuration only; the program id is pattern-checked by the caller before it reaches the path, and is passed as
- * a URI variable (encoded), so no request value can change the target host or path.
+ * a URI variable (encoded), so no request value can change the target host or path. Primary: the question-group APIs
+ * read it directly; LAUNCH / JOIN go through CachedProgramClient.
  */
 @Component
+@Primary
 public class ContentServiceProgramClient implements ProgramClient {
 
     private static final Logger log = LoggerFactory.getLogger(ContentServiceProgramClient.class);
