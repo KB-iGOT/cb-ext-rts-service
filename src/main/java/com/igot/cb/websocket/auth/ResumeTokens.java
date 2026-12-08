@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Base64;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
@@ -61,8 +62,9 @@ public class ResumeTokens {
 
     @Autowired
     public ResumeTokens(ReactiveStringRedisTemplate redis, ObjectMapper mapper, RtsSettings settings,
-            @Value("${rts.auth.resume-max-age:4h}") Duration maxAge) {
-        this(redis, mapper, maxAge, settings.room().pcWaitTimeout().plus(GRACE_EXTRA), Clock.systemUTC());
+            @Value("${rts.auth.resume-max-age:4h}") String maxAge) {
+        this(redis, mapper, DurationStyle.detectAndParse(maxAge), settings.room().pcWaitTimeout().plus(GRACE_EXTRA),
+                Clock.systemUTC());
     }
 
     ResumeTokens(ReactiveStringRedisTemplate redis, ObjectMapper mapper, Duration maxAge, Duration grace,

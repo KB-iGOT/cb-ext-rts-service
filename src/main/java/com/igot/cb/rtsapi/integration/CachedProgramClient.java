@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -36,8 +37,8 @@ public class CachedProgramClient implements ProgramClient {
 
     @Autowired
     public CachedProgramClient(ContentServiceProgramClient source,
-            @Value("${rtsapi.content-service.access-cache-ttl:5m}") Duration ttl) {
-        this(source, ttl, Clock.systemUTC());
+            @Value("${rtsapi.content-service.access-cache-ttl:5m}") String ttl) {
+        this(source, DurationStyle.detectAndParse(ttl), Clock.systemUTC());
     }
 
     /** With any source and clock, for tests. ttl 0 = no caching. */
