@@ -18,9 +18,7 @@ class ProgramViewTest {
                 { "identifier": "do_200", "primaryCategory": "Course Unit", "children": [
                     { "identifier": "do_300", "primaryCategory": "Offline Session",
                       "sessionResources": [ { "identifier": "do_A", "type": "LiveInteraction" } ] },
-                    { "identifier": "do_301", "primaryCategory": "Offline Session" },
-                    { "identifier": "do_302", "primaryCategory": "Offline Session", "contentUploadEnabled": true },
-                    { "identifier": "do_303", "primaryCategory": "Offline Session", "contentUploadEnabled": "true" } ] },
+                    { "identifier": "do_301", "primaryCategory": "Offline Session" } ] },
                 { "identifier": "do_400", "primaryCategory": "Learning Resource" } ] }
             """;
 
@@ -52,14 +50,6 @@ class ProgramViewTest {
         ProgramView p = program();
         assertEquals(1, p.findOfflineSession("do_300").orElseThrow().resourceCount());
         assertEquals(0, p.findOfflineSession("do_301").orElseThrow().resourceCount());
-    }
-
-    @Test
-    void contentUploadEnabledIsReadPerSession() throws Exception {
-        ProgramView p = program();
-        assertFalse(p.findOfflineSession("do_300").orElseThrow().contentUploadEnabled(), "not set");
-        assertTrue(p.findOfflineSession("do_302").orElseThrow().contentUploadEnabled());
-        assertTrue(p.findOfflineSession("do_303").orElseThrow().contentUploadEnabled(), "as a string");
     }
 
     @Test

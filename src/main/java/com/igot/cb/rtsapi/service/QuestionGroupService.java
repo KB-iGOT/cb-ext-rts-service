@@ -305,8 +305,7 @@ public class QuestionGroupService {
 
     /**
      * A Content Creator's program-level interaction: no batchId and created by one of the program's creators. Other
-     * program-level interactions were created by a coordinator / trainer (#1 without batchId, session with
-     * contentUploadEnabled).
+     * program-level interactions were created by a coordinator / trainer (#1 without batchId).
      */
     private static boolean contentCreatorItem(ProgramView program, StoredGroup group) {
         return group.batchId() == null && program.isCreator(group.createdBy());
@@ -743,8 +742,8 @@ public class QuestionGroupService {
      * <ul>
      * <li>Content Creator: fewer than rtsapi.limits.max-resources-per-session entries in the session's sessionResources
      * (409 RTS_RESOURCE_LIMIT_REACHED).</li>
-     * <li>coordinator / trainer of the program: the session has contentUploadEnabled (403). The portal records it in the
-     * batch's sessionDetails_v2 resources itself.</li>
+     * <li>coordinator / trainer of the program: no further check (no limit). The portal records it in the batch's
+     * sessionDetails_v2 resources itself.</li>
      * </ul>
      * sourceGroupId: the interaction this one was copied from (#5), null for #1 Create.
      */
@@ -756,10 +755,6 @@ public class QuestionGroupService {
                 throw new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.RESOURCE_LIMIT_REACHED,
                         String.format(Constants.MSG_SESSION_RESOURCE_LIMIT, maxResourcesPerSession));
             }
-        } else if (!session.contentUploadEnabled()) {
-            log.debug("Create: session does not take coordinators' interactions: program={} session={} user={}",
-                    group.programId(), group.sessionId(), user.userId());
-            throw RtsApiException.forbidden(Constants.MSG_SESSION_UPLOAD_DISABLED);
         }
         return write(user, group, sourceGroupId);
     }

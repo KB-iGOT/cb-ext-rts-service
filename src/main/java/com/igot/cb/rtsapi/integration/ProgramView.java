@@ -22,11 +22,8 @@ public final class ProgramView {
     public static final String OFFLINE_SESSION = Constants.PRIMARY_CATEGORY_OFFLINE_SESSION;
     private static final int MAX_NODES = 20_000;
 
-    /**
-     * An offline session node; resourceCount = entries in its sessionResources; contentUploadEnabled = the session lets
-     * coordinators / trainers add their own program-level interactions (true or "true" in the hierarchy).
-     */
-    public record Session(String identifier, int resourceCount, boolean contentUploadEnabled) {
+    /** An offline session node; resourceCount = entries in its sessionResources. */
+    public record Session(String identifier, int resourceCount) {
     }
 
     private final String identifier;
@@ -142,9 +139,7 @@ public final class ProgramView {
                     return Optional.empty();
                 }
                 JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
-                JsonNode upload = node.get(Constants.CONTENT_UPLOAD_ENABLED);
-                return Optional.of(new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0,
-                        upload != null && Boolean.parseBoolean(upload.asText())));
+                return Optional.of(new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0));
             }
             JsonNode children = node.get(Constants.CONTENT_CHILDREN);
             if (children != null && children.isArray()) {

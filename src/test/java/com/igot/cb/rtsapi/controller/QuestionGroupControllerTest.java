@@ -72,8 +72,7 @@ class QuestionGroupControllerTest {
               "creatorContacts": "[{\\"id\\":\\"cc3\\"}]",
               "batchSettings": [ { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] } ],
               "children": [ { "identifier": "do_200", "primaryCategory": "Course Unit", "children": [
-                  { "identifier": "do_300", "primaryCategory": "Offline Session", "sessionResources": [ {}, {} ],
-                    "contentUploadEnabled": true },
+                  { "identifier": "do_300", "primaryCategory": "Offline Session", "sessionResources": [ {}, {} ] },
                   { "identifier": "do_301", "primaryCategory": "Offline Session", "sessionResources": [ {}, {}, {} ] }
               ] } ] }
             """;
@@ -1139,7 +1138,7 @@ class QuestionGroupControllerTest {
     }
 
     @Test
-    void coordinatorsAndTrainersCreateWithoutABatchWhereTheSessionAllowsIt() throws Exception {
+    void coordinatorsAndTrainersCreateWithoutABatchInAnySession() throws Exception {
         JsonNode r = post(pc(), VALID, 200);
         assertTrue(r.at("/result/batchId").isNull(), r.toString());
         assertNull(savedGroups.get(0).batchId());
@@ -1147,16 +1146,14 @@ class QuestionGroupControllerTest {
         assertNull(indexed.get(0).batchId());
         post(trainer("smt1"), VALID, 200); // any trainer of the program
         assertEquals("smt1", savedGroups.get(1).createdBy());
-        // do_301 has no contentUploadEnabled
-        r = post(pc(), VALID.replace("do_300", "do_301"), 403);
-        assertError(r, "RTS_FORBIDDEN");
-        assertEquals("Adding interactions to this session is not enabled", r.at("/params/errmsg").asText());
+        // any offline session of the program, without the Content Creator's per-session limit (do_301 is full for them)
+        post(pc(), VALID.replace("do_300", "do_301"), 200);
         // not a coordinator of this program; no coordinator role at all
         assertError(post(token("pc9", List.of("PROGRAM_COORDINATOR")), VALID, 403), "RTS_FORBIDDEN");
         r = post(token("x1", List.of("PUBLIC")), VALID, 403);
         assertEquals("Only a content creator of this program can do this", r.at("/params/errmsg").asText());
         assertError(post(pc(), VALID.replace("do_300", "do_399"), 404), "RTS_NOT_FOUND");
-        assertEquals(2, savedGroups.size());
+        assertEquals(3, savedGroups.size());
     }
 
     @Test
@@ -1208,13 +1205,12 @@ class QuestionGroupControllerTest {
         assertNull(savedGroups.get(0).batchId());
         // ... and a trainer's one
         copy(trainer("smt1"), COPY.replace("do_900", "do_920"), 200);
-        // not into a session without contentUploadEnabled
-        r = copy(pc(), COPY.replace("\"sessionId\": \"do_300\", \"batchId\"", "\"sessionId\": \"do_301\", \"batchId\""),
-                403);
-        assertEquals("Adding interactions to this session is not enabled", r.at("/params/errmsg").asText());
+        // into another session of the program too
+        copy(pc(), COPY.replace("\"sessionId\": \"do_300\", \"batchId\"", "\"sessionId\": \"do_301\", \"batchId\""),
+                200);
         // a Content Creator can't see a coordinator's interaction
         assertCopyError(copy(cc(), COPY.replace("do_900", "do_920"), 404), "RTS_NOT_FOUND");
-        assertEquals(2, savedGroups.size());
+        assertEquals(3, savedGroups.size());
     }
 
     @Test
