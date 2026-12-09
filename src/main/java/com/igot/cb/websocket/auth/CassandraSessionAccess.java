@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * rts.auth.access=cassandra: the real #14 checks, against the RTS tables, course_batch, user_enrolments and cb-ext's
+ * rts.auth.access=cassandra: the real #14 checks, against the RTS tables, course_batch, user_enrolments(_v2) and cb-ext's
  * program coordinators (see {@link LaunchService}). Roles are read from the token at rtsapi.role-claim, as the REST
  * APIs do. REST errors become {@link RtsError} with the same code.
  */

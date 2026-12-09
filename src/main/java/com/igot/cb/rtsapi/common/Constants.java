@@ -213,8 +213,13 @@ public final class Constants {
     public static final String BATCH_END_DATE = "end_date";
     /** The zone batch days are set in (course-service saves them for IST). */
     public static final ZoneId BATCH_ZONE = ZoneId.of("Asia/Kolkata");
-    // sunbird_courses.user_enrolments (owned by course-service; read only). Key (userid, courseid, batchid).
+    // sunbird_courses enrolment tables (owned by course-service; read only). Key (userid, courseid, batchid).
+    // user_enrolments_v2 holds current enrolments (blended programs among them); user_enrolments the older ones.
+    public static final String TABLE_USER_ENROLMENTS_V2 = "user_enrolments_v2";
     public static final String TABLE_USER_ENROLMENTS = "user_enrolments";
+    /** rtsapi.cassandra.enrolment-tables when not set: v2 first, then the older table. */
+    public static final List<String> DEFAULT_ENROLMENT_TABLES = List.of(TABLE_USER_ENROLMENTS_V2,
+            TABLE_USER_ENROLMENTS);
     public static final String ENROLMENT_USER_ID = "userid";
     public static final String ENROLMENT_ACTIVE = "active";
     public static final int DEFAULT_SEARCH_LIMIT = 20;

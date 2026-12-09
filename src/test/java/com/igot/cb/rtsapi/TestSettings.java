@@ -34,7 +34,7 @@ public final class TestSettings {
     public static RtsApiSettings settings(int writesPerMinute, List<String> imageDomains) {
         return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
                 new RtsApiSettings.Cassandra(List.of("localhost:9042"), "datacenter1", "sunbird_courses", "", "",
-                        Duration.ofSeconds(2)),
+                        Duration.ofSeconds(2), null),
                 new RtsApiSettings.ContentService("http://localhost:1", "/content/v3/hierarchy/{id}?mode=edit",
                         Duration.ofSeconds(1), 1 << 20),
                 new RtsApiSettings.Elasticsearch("http://localhost:1", "rts_question_group", "", "",

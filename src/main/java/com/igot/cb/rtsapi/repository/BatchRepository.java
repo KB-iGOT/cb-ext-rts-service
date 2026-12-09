@@ -36,8 +36,8 @@ public interface BatchRepository {
     Mono<BatchView> findBatch(String programId, String batchId);
 
     /**
-     * True when the user has an active enrolment in this batch of this program (sunbird_courses.user_enrolments, key
-     * (userid, courseid, batchid); active = true). Errors: RTS_TRY_AGAIN.
+     * True when the user has an active enrolment in this batch of this program (rtsapi.cassandra.enrolment-tables:
+     * user_enrolments_v2, then user_enrolments; key (userid, courseid, batchid); active = true). Errors: RTS_TRY_AGAIN.
      */
     Mono<Boolean> isEnrolled(String userId, String programId, String batchId);
 }
