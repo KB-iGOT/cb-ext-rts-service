@@ -80,9 +80,16 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
         }
     }
 
-    /** contactPoints: host:port list. requestTimeout: per query. */
+    /**
+     * contactPoints: host:port list. requestTimeout: per query. enrolmentTables: the enrolment tables read in order, the
+     * first with a row decides (empty = Constants.DEFAULT_ENROLMENT_TABLES).
+     */
     public record Cassandra(List<String> contactPoints, String localDatacenter, String keyspace, String username,
-            String password, Duration requestTimeout) {
+            String password, Duration requestTimeout, List<String> enrolmentTables) {
+        public Cassandra {
+            enrolmentTables = enrolmentTables == null || enrolmentTables.isEmpty()
+                    ? Constants.DEFAULT_ENROLMENT_TABLES : List.copyOf(enrolmentTables);
+        }
     }
 
     /** hierarchyPath: draft hierarchy read, "{id}" is replaced by the program id. maxResponseSize: bytes. */

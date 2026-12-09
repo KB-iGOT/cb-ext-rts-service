@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -26,10 +27,13 @@ public class CassandraBatchRepository implements BatchRepository {
 
     private final CassandraOperation cassandra;
     private final String keyspace;
+    /** rtsapi.cassandra.enrolment-tables, in order. */
+    private final List<String> enrolmentTables;
 
     public CassandraBatchRepository(CassandraOperation cassandra, RtsApiSettings settings) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
+        this.enrolmentTables = settings.cassandra().enrolmentTables();
     }
 
     @Override
@@ -42,13 +46,19 @@ public class CassandraBatchRepository implements BatchRepository {
                 .map(CassandraBatchRepository::toBatch);
     }
 
+    /**
+     * The enrolment tables in order (user_enrolments_v2, then user_enrolments): the first one with a row for the key
+     * decides, so a later table is read only when the earlier ones have none, and an inactive v2 row is not overridden
+     * by an older active one.
+     */
     @Override
     public Mono<Boolean> isEnrolled(String userId, String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.ENROLMENT_USER_ID, userId);
         key.put(Constants.COURSE_ID, programId);
         key.put(Constants.COURSE_BATCH_ID, batchId);
-        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_USER_ENROLMENTS, key, ENROLMENT_FIELDS, 1)
+        return Flux.fromIterable(enrolmentTables)
+                .concatMap(table -> cassandra.getRecordsByProperties(keyspace, table, key, ENROLMENT_FIELDS, 1).take(1))
                 .next()
                 .map(r -> Boolean.TRUE.equals(r.get(Constants.ENROLMENT_ACTIVE)))
                 .defaultIfEmpty(false);
