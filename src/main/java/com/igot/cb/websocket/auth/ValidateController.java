@@ -253,7 +253,7 @@ public class ValidateController {
         params.put("err", err);
         params.put("errmsg", errmsg);
         Map<String, Object> m = new java.util.LinkedHashMap<>();
-        m.put("id", "api.rts.validate");
+        m.put("id", Constants.API_ID_CONNECT);
         m.put("ver", "v1");
         m.put("ts", Instant.now().toString());
         m.put("params", params);

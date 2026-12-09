@@ -347,6 +347,7 @@ public final class Constants {
     /** #5 Copy interaction: POST /rts/v1/question-group/copy */
     public static final String PATH_QUESTION_GROUP_COPY = PATH_QUESTION_GROUP + "/copy";
     public static final String API_ID_GROUP_COPY = "api.rts.group.copy";
+    public static final String API_ID_CONNECT = "api.rts.live-interaction.connect";
     // #5 copy request
     public static final String KEY_TARGET = "target";
     /** Added to the source title when the copy request has no title. */
