@@ -123,12 +123,15 @@ public class QuestionGroupController {
                 .map(json -> parse(json, ReadGroupBody.class))
                 .flatMap(parsed -> {
                     ReadGroupBody.Request r = parsed.request() == null
-                            ? new ReadGroupBody.Request(null, null, null) : parsed.request();
+                            ? new ReadGroupBody.Request(null, null, null, null) : parsed.request();
                     logIds(ids, r.programId(), r.sessionId());
                     if (r.groupId() != null) {
                         ids.put(Constants.KEY_GROUP_ID, r.groupId());
                     }
-                    return service.read(user, r.programId(), r.sessionId(), r.groupId());
+                    if (r.batchId() != null) {
+                        ids.put(Constants.KEY_BATCH_ID, r.batchId());
+                    }
+                    return service.read(user, r.programId(), r.sessionId(), r.batchId(), r.groupId());
                 }));
     }
 

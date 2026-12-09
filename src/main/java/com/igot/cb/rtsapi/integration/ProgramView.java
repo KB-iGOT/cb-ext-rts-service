@@ -1,6 +1,7 @@
 package com.igot.cb.rtsapi.integration;
 
 import com.igot.cb.rtsapi.common.Constants;
+import com.igot.cb.rtsapi.support.SessionResources;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -160,19 +161,24 @@ public final class ProgramView {
         return creators;
     }
 
-    /** The node with this identifier anywhere under the program, if it is an Offline Session. */
-    public Optional<Session> findOfflineSession(String sessionId) {
+    /**
+     * The sessionResources entry for groupId in this offline session of the program, if there is one (the interaction was
+     * added to the session, possibly linked from another session or program).
+     */
+    public Optional<SessionResources.Link> findSessionResource(String sessionId, String groupId) {
+        return offlineSessionNode(sessionId)
+                .flatMap(node -> SessionResources.find(node.get(Constants.CONTENT_SESSION_RESOURCES), groupId));
+    }
+
+    private Optional<JsonNode> offlineSessionNode(String sessionId) {
         Deque<JsonNode> todo = new ArrayDeque<>();
         todo.push(root);
         int seen = 0;
         while (!todo.isEmpty() && seen++ < MAX_NODES) {
             JsonNode node = todo.pop();
             if (node != root && sessionId.equals(text(node.get(Constants.CONTENT_IDENTIFIER)))) {
-                if (!OFFLINE_SESSION.equalsIgnoreCase(text(node.get(Constants.CONTENT_PRIMARY_CATEGORY)))) {
-                    return Optional.empty();
-                }
-                JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
-                return Optional.of(new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0));
+                return OFFLINE_SESSION.equalsIgnoreCase(text(node.get(Constants.CONTENT_PRIMARY_CATEGORY)))
+                        ? Optional.of(node) : Optional.empty();
             }
             JsonNode children = node.get(Constants.CONTENT_CHILDREN);
             if (children != null && children.isArray()) {
@@ -180,6 +186,14 @@ public final class ProgramView {
             }
         }
         return Optional.empty();
+    }
+
+    /** The node with this identifier anywhere under the program, if it is an Offline Session. */
+    public Optional<Session> findOfflineSession(String sessionId) {
+        return offlineSessionNode(sessionId).map(node -> {
+            JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
+            return new Session(sessionId, resources != null && resources.isArray() ? resources.size() : 0);
+        });
     }
 
     private static void addText(Set<String> out, JsonNode n) {

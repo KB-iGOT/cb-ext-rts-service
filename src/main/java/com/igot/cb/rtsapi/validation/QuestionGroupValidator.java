@@ -287,6 +287,16 @@ public class QuestionGroupValidator {
         errors.throwIfAny();
     }
 
+    /** #2 Read: the three ids as validateGroupKey, and batchId a batch id when given (optional). */
+    public void validateReadKey(String programId, String sessionId, String batchId, String groupId) {
+        Errors errors = new Errors();
+        contentId(errors, Constants.KEY_PROGRAM_ID, programId);
+        contentId(errors, Constants.KEY_SESSION_ID, sessionId);
+        contentId(errors, Constants.KEY_GROUP_ID, groupId);
+        batchId(errors, batchId);
+        errors.throwIfAny();
+    }
+
     /**
      * #6 library search: programId a content id or left out (all programs); filters.createdBy a user id, filters.sessionId
      * a content id and filters.batchId a batch id (each optional; sessionId and batchId only with programId); page 0 or more; limit

@@ -145,6 +145,27 @@ class CassandraBatchRepositoryTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void batchAttributesAreReadOnlyWhenAskedAndBlankIsEmpty() {
+        CassandraOperation cassandra = mock(CassandraOperation.class);
+        AtomicReference<List<String>> fields = new AtomicReference<>();
+        Map<String, Object> row = new HashMap<>();
+        row.put("batch_attributes", "{\"sessionDetails_v2\":[]}");
+        when(cassandra.getRecordsByProperties(eq("sunbird_courses"), eq("course_batch"), any(Map.class),
+                any(List.class), eq(1))).thenAnswer(i -> {
+                    fields.set(i.getArgument(3));
+                    return Flux.just(row);
+                });
+        CassandraBatchRepository repo = new CassandraBatchRepository(cassandra, TestSettings.settings());
+        assertEquals("{\"sessionDetails_v2\":[]}", repo.findBatchAttributes("do_100", "b1").block(Duration.ofSeconds(5)));
+        assertEquals(List.of("batch_attributes"), fields.get());
+        row.put("batch_attributes", " ");
+        assertNull(repo.findBatchAttributes("do_100", "b1").block(Duration.ofSeconds(5)));
+        row.remove("batch_attributes");
+        assertNull(repo.findBatchAttributes("do_100", "b1").block(Duration.ofSeconds(5)));
+    }
+
+    @Test
     void missingColumnsMeanNoDateLimit() {
         Map<String, Object> row = new HashMap<>();
         row.put("courseid", "do_100");

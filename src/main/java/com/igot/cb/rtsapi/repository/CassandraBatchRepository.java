@@ -15,13 +15,15 @@ import reactor.core.publisher.Mono;
 
 /**
  * course_batch read by its primary key (courseid, batchid) through {@link CassandraOperation}: one partition, one row,
- * non-blocking. Only the columns the access checks need are selected (batch_attributes can be large and is not read).
+ * non-blocking. Only the columns the access checks need are selected; batch_attributes (can be large) only by
+ * findBatchAttributes.
  */
 @Component
 public class CassandraBatchRepository implements BatchRepository {
 
     static final List<String> BATCH_FIELDS = List.of(Constants.COURSE_ID, Constants.COURSE_BATCH_ID,
             Constants.BATCH_CREATED_BY, Constants.BATCH_COTRAINERS, Constants.BATCH_START_DATE, Constants.BATCH_END_DATE);
+    static final List<String> BATCH_ATTRIBUTES_FIELDS = List.of(Constants.BATCH_ATTRIBUTES);
     /** Column read to check an enrolment. */
     static final List<String> ENROLMENT_FIELDS = List.of(Constants.ENROLMENT_ACTIVE);
 
@@ -62,6 +64,16 @@ public class CassandraBatchRepository implements BatchRepository {
                 .next()
                 .map(r -> Boolean.TRUE.equals(r.get(Constants.ENROLMENT_ACTIVE)))
                 .defaultIfEmpty(false);
+    }
+
+    @Override
+    public Mono<String> findBatchAttributes(String programId, String batchId) {
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.COURSE_ID, programId);
+        key.put(Constants.COURSE_BATCH_ID, batchId);
+        return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_COURSE_BATCH, key, BATCH_ATTRIBUTES_FIELDS, 1)
+                .next()
+                .mapNotNull(r -> r.get(Constants.BATCH_ATTRIBUTES) instanceof String s && !s.isBlank() ? s : null);
     }
 
     @SuppressWarnings("unchecked")

@@ -40,4 +40,10 @@ public interface BatchRepository {
      * user_enrolments_v2, then user_enrolments; key (userid, courseid, batchid); active = true). Errors: RTS_TRY_AGAIN.
      */
     Mono<Boolean> isEnrolled(String userId, String programId, String batchId);
+
+    /**
+     * The batch's batch_attributes JSON (sessionDetails_v2 among it); empty when the batch or the column is missing. Read
+     * only where a linked interaction is looked up, as the value can be large. Errors: RTS_TRY_AGAIN.
+     */
+    Mono<String> findBatchAttributes(String programId, String batchId);
 }

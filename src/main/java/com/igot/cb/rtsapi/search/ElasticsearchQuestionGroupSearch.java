@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -26,7 +27,7 @@ import reactor.util.retry.Retry;
  * detail stays in the log.
  */
 @Component
-public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
+public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch, QuestionGroupLocator {
 
     private static final Logger log = LoggerFactory.getLogger(ElasticsearchQuestionGroupSearch.class);
     private static final int ERROR_BODY_LOG_CHARS = 300;
@@ -66,6 +67,38 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch {
                     }
                     return RtsApiException.tryAgain();
                 });
+    }
+
+    /**
+     * {@code GET /{alias}/_doc/{groupId}}: the document's programId and sessionId. A missing document (404, or found
+     * false) is empty; other failures are retried like a search, then RTS_TRY_AGAIN.
+     */
+    @Override
+    public Mono<Location> locate(String groupId) {
+        return client.get().uri(Constants.ES_DOC_PATH, cfg.index(), groupId)
+                .retrieve().bodyToMono(JsonNode.class)
+                .timeout(cfg.timeout())
+                .onErrorResume(e -> e instanceof WebClientResponseException w
+                        && w.getStatusCode().value() == HttpStatus.NOT_FOUND.value(), e -> Mono.empty())
+                .retryWhen(Retry.backoff(cfg.retries(), Duration.ofMillis(Constants.ES_RETRY_BACKOFF_MILLIS))
+                        .filter(e -> !(e instanceof WebClientResponseException w && w.getStatusCode().is4xxClientError()))
+                        .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
+                .mapNotNull(ElasticsearchQuestionGroupSearch::location)
+                .onErrorMap(e -> !(e instanceof RtsApiException), e -> {
+                    log.error("Library lookup failed: group={} error={}", groupId, e.toString());
+                    return RtsApiException.tryAgain();
+                });
+    }
+
+    /** programId / sessionId of a found document; null when it is missing or lacks them. */
+    static Location location(JsonNode doc) {
+        if (!doc.path(Constants.ES_FOUND).asBoolean(false)) {
+            return null;
+        }
+        JsonNode s = doc.path(Constants.ES_SOURCE);
+        String programId = text(s, Constants.KEY_PROGRAM_ID);
+        String sessionId = text(s, Constants.KEY_SESSION_ID);
+        return programId == null || sessionId == null ? null : new Location(programId, sessionId);
     }
 
     /**
