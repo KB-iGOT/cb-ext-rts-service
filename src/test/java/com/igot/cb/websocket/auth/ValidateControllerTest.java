@@ -14,6 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.IdentityVerifier;
 import com.igot.cb.IdentityVerifier.Identity;
 import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.support.RateLimiter;
@@ -89,7 +90,7 @@ class ValidateControllerTest {
     @Test
     void launchWithTheIdsInTheBody() throws Exception {
         JsonNode r = post("/rts/v1/live-interaction/connect", BODY_LAUNCH, 200);
-        assertEquals("api.rts.validate", r.at("/id").asText());
+        assertEquals(Constants.API_ID_CONNECT, r.at("/id").asText());
         assertEquals("req-123", r.at("/params/msgid").asText(), "the caller's X-Request-ID");
         assertEquals(36, r.at("/params/resmsgid").asText().length());
         assertEquals("SUCCESSFUL", r.at("/params/status").asText());
