@@ -105,24 +105,39 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
     }
 
     /**
-     * Per-user limit of write calls (create / edit / delete), counted in Redis. writesPerMinute: calls allowed per
-     * window, 0 = off (the name is kept for compatibility; it counts per window). window: counting window. keyTtl: expiry
-     * of a window's Redis key, must be longer than window. redisTimeout: wait for Redis before the check is skipped.
+     * Per-user limits, counted in Redis. writesPerMinute: write calls (create / edit / delete) allowed per window, 0 = off
+     * (the name is kept for compatibility; it counts per window). window: counting window. keyTtl: expiry of a window's
+     * Redis key, must be longer than window. redisTimeout: wait for Redis before the check is skipped.
+     * validatePerMinute: #14 validate (LAUNCH / JOIN) calls per window, 0 = off. wrongCodeAttempts / wrongCodeLockout:
+     * after this many wrong join codes for one room, the learner is refused for the lockout (0 attempts = off).
      */
-    public record RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout) {
+    public record RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout,
+            Integer validatePerMinute, Integer wrongCodeAttempts, Duration wrongCodeLockout) {
 
         @ConstructorBinding
         public RateLimit {
             window = window == null ? Duration.ofMinutes(1) : window;
             keyTtl = keyTtl == null ? Duration.ofMinutes(2) : keyTtl;
             redisTimeout = redisTimeout == null ? Duration.ofSeconds(1) : redisTimeout;
+            validatePerMinute = validatePerMinute == null ? DEFAULT_VALIDATE_PER_MINUTE : validatePerMinute;
+            wrongCodeAttempts = wrongCodeAttempts == null ? DEFAULT_WRONG_CODE_ATTEMPTS : wrongCodeAttempts;
+            wrongCodeLockout = wrongCodeLockout == null ? DEFAULT_WRONG_CODE_LOCKOUT : wrongCodeLockout;
             if (window.isZero() || window.isNegative() || keyTtl.compareTo(window) <= 0) {
                 throw new IllegalArgumentException(
                         "rtsapi.rate-limit.key-ttl (" + keyTtl + ") must be longer than rtsapi.rate-limit.window (" + window + ")");
             }
         }
 
-        /** Default window (1 min), key TTL (2 min) and Redis timeout (1 s). */
+        public static final int DEFAULT_VALIDATE_PER_MINUTE = 30;
+        public static final int DEFAULT_WRONG_CODE_ATTEMPTS = 5;
+        public static final Duration DEFAULT_WRONG_CODE_LOCKOUT = Duration.ofMinutes(10);
+
+        /** Write limit with the given window, key TTL and Redis timeout; default validate and wrong-code limits. */
+        public RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout) {
+            this(writesPerMinute, window, keyTtl, redisTimeout, null, null, null);
+        }
+
+        /** Default window (1 min), key TTL (2 min), Redis timeout (1 s) and validate / wrong-code limits. */
         public RateLimit(int writesPerMinute) {
             this(writesPerMinute, null, null, null);
         }

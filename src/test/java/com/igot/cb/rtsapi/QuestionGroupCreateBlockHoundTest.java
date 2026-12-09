@@ -201,7 +201,7 @@ class QuestionGroupCreateBlockHoundTest {
                         .flatMap(u -> rateLimiter.checkWrite(u.userId()).then(service.copy(u, copy))))
                 .subscribeOn(Schedulers.parallel())
                 .block(Duration.ofSeconds(10));
-        assertEquals("do_g3", result.get("sourceGroupId"));
+        assertEquals("do_g3", result.get("sourceRtsQuestionGroupId"));
         assertEquals(1, result.get("questionCount"));
     }
 
@@ -228,7 +228,7 @@ class QuestionGroupCreateBlockHoundTest {
                         .flatMap(u -> rateLimiter.checkWrite(u.userId()).then(service.copy(u, copy))))
                 .subscribeOn(Schedulers.parallel())
                 .block(Duration.ofSeconds(10));
-        assertEquals("do_g4", copied.get("sourceGroupId"));
+        assertEquals("do_g4", copied.get("sourceRtsQuestionGroupId"));
         assertEquals("do_500", copied.get("programId"));
     }
 

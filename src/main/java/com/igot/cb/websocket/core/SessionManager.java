@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.core;
 
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.presence.PodPresence;
 import com.igot.cb.websocket.events.RoomEvents;
 import com.igot.cb.websocket.events.RunEndRecorder;
@@ -273,12 +274,14 @@ public class SessionManager {
         return frames.event("SESSION_STATE", v.roomId(), map("status", v.status(),
                 "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK",
                 "programId", ids == null ? null : ids.programId(), "batchId", ids == null ? null : ids.batchId(),
-                "sessionId", ids == null ? null : ids.sessionId(), "groupId", ids == null ? null : ids.groupId(),
+                "sessionId", ids == null ? null : ids.sessionId(), Constants.KEY_GROUP_ID, ids == null ? null : ids.groupId(),
                 "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,
                 "currentPush", current,
-                "myAnswer", myAnswer == null ? null : map("status", myAnswer)));
+                "myAnswer", myAnswer == null ? null : map("status", myAnswer),
+                "resumeToken", c.resumeToken,
+                "resumeExpiresIn", c.resumeToken == null ? null : c.resumeExpiresIn));
     }
 
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */
@@ -626,11 +629,19 @@ public class SessionManager {
                 log.info("Room {} ended: {}", code, reason);
                 statusCache.put(code, Status.ENDED);
                 long endedOn = System.currentTimeMillis();
-                return bus.publish(new Event(code, "SESSION_ENDED", ALL, null, true,
+                Mono<Void> notify = bus.publish(new Event(code, "SESSION_ENDED", ALL, null, true,
                         frames.event("SESSION_ENDED", before.roomId(), map("reason", reason))))
-                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn))
-                        .then(store.joinedCount(code).defaultIfEmpty(0L)
-                                .flatMap(n -> runEnds.ended(before.ids(), reason, endedBy, endedOn, n)));
+                        .then(events.sessionEnded(code, before.ids(), reason, endedBy, endedOn));
+                // the Cassandra record does not wait for, or depend on, the room events and Kafka (each runs to the
+                // end; an error of either is reported after both); a joined count that can't be read counts as 0
+                Mono<Void> record = store.joinedCount(code)
+                        .onErrorResume(e -> {
+                            log.warn("Room {} joined count not read: {}", code, e.toString());
+                            return Mono.just(0L);
+                        })
+                        .defaultIfEmpty(0L)
+                        .flatMap(n -> runEnds.ended(before.ids(), reason, endedBy, endedOn, n));
+                return Mono.whenDelayError(notify, record);
             });
         });
     }

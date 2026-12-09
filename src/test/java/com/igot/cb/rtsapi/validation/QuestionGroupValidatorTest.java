@@ -322,7 +322,7 @@ class QuestionGroupValidatorTest {
     void groupKeyNeedsThreeContentIds() {
         validator.validateGroupKey("do_1", "do_2", "do_3");
         RtsApiException e = assertThrows(RtsApiException.class, () -> validator.validateGroupKey("do_1", null, "x"));
-        assertTrue(e.getMessage().contains("sessionId") && e.getMessage().contains("groupId"), e.getMessage());
+        assertTrue(e.getMessage().contains("sessionId") && e.getMessage().contains("rtsQuestionGroupId"), e.getMessage());
         assertThrows(RtsApiException.class, () -> validator.validateGroupKey("../etc", "do_2", "do_3"));
         assertThrows(RtsApiException.class, () -> validator.validateGroupKey("do_1", "do_2' OR 1=1", "do_3"));
     }
@@ -365,7 +365,7 @@ class QuestionGroupValidatorTest {
         assertTrue(updateError("do_100", "do_g1", update(null, "2026-12-02T10:00:00.000Z", List.of(single())))
                 .contains("sessionId"));
         String e = updateError("prog", "g1", update("do_300", "2026-12-02T10:00:00.000Z", List.of(single())));
-        assertTrue(e.contains("programId") && e.contains("groupId"), e);
+        assertTrue(e.contains("programId") && e.contains("rtsQuestionGroupId"), e);
     }
 
     @Test
@@ -492,7 +492,7 @@ class QuestionGroupValidatorTest {
         assertTrue(copyError(copyReq("do_100", "do_301", null, "x".repeat(201))).contains("title: at most 200"));
         String both = copyError(new com.igot.cb.rtsapi.model.CopyGroupBody.Request("do_100", null, "g1",
                 new com.igot.cb.rtsapi.model.CopyGroupBody.Target("do_100", "do_301", null), null));
-        assertTrue(both.contains("sessionId: must be a content id") && both.contains("groupId: must be a content id"),
+        assertTrue(both.contains("sessionId: must be a content id") && both.contains("rtsQuestionGroupId: must be a content id"),
                 "all problems reported together: " + both);
     }
 

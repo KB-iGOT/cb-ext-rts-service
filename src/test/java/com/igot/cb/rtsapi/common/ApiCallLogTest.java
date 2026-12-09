@@ -46,14 +46,14 @@ class ApiCallLogTest {
     @Test
     void successIsOneInfoLineWithIdsAndCounts() {
         ResponseEntity<Map<String, Object>> r = ApiCallLog.run("api.rts.group.read", "m-1",
-                ApiCallLog.ids("programId", "do_100", "groupId", "do_9", "sessionId", null), caller,
-                u -> Mono.just(Map.of("groupId", "do_9", "questionCount", 3, "questions", List.of("q"))))
+                ApiCallLog.ids("programId", "do_100", "rtsQuestionGroupId", "do_9", "sessionId", null), caller,
+                u -> Mono.just(Map.of("rtsQuestionGroupId", "do_9", "questionCount", 3, "questions", List.of("q"))))
                 .block(Duration.ofSeconds(5));
         assertEquals(200, r.getStatusCode().value());
         ILoggingEvent e = only();
         assertEquals(Level.INFO, e.getLevel());
         String line = e.getFormattedMessage();
-        assertTrue(line.startsWith("RTS api=api.rts.group.read msgid=m-1 user=cc1 programId=do_100 groupId=do_9 "),
+        assertTrue(line.startsWith("RTS api=api.rts.group.read msgid=m-1 user=cc1 programId=do_100 rtsQuestionGroupId=do_9 "),
                 line);
         assertTrue(line.contains("questionCount=3 status=200 ms="), line);
         assertFalse(line.contains("questions="), "lists and content are never logged");

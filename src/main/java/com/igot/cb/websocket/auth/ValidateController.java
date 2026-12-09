@@ -1,5 +1,9 @@
 package com.igot.cb.websocket.auth;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.igot.cb.rtsapi.common.RtsApiException;
+import com.igot.cb.rtsapi.support.RateLimiter;
+
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.IdentityVerifier;
 import com.igot.cb.websocket.store.RoomKeys;
@@ -23,7 +27,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -35,8 +38,8 @@ import reactor.core.scheduler.Schedulers;
  * #14 validate (Tech Design 4.4, 7.5), in the REST module of this service: called before every WebSocket connection
  * and reconnection. Checks the caller's token, then {@link SessionAccess} (batch, session, link row, role or
  * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. The WebSocket module accepts only
- * that pass. Path: {@code /rtsapi/v1/program/{p}/batch/{b}/session/{s}/groups/{g}/validate} (portal:
- * /apis/proxies/v8/rtsapi/v1/… through uiproxy; app: /api/rtsapi/v1/… through Kong).
+ * that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body (portal:
+ * /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
  */
 @RestController
 public class ValidateController {
@@ -45,17 +48,20 @@ public class ValidateController {
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern CODE = Pattern.compile("[0-9]{6}");
     /** #14 in the API contract (ids in the body); same /rts/v1 prefix as the REST APIs. */
-    static final String VALIDATE_PATH = "/rts/v1/batch/session/groups/validate";
+    static final String VALIDATE_PATH = "/rts/v1/live-interaction/connect";
     private static final List<String> ACTIONS = List.of(AuthStore.LAUNCH, AuthStore.JOIN);
+    /** Join link placeholder of the interaction id; {groupId} still read so older rts.auth.join-link values work. */
+    static final String JOIN_LINK_GROUP_ID = "{" + Constants.KEY_GROUP_ID + "}";
+    private static final String JOIN_LINK_GROUP_ID_OLD = "{" + Constants.LEGACY_KEY_GROUP_ID + "}";
 
     /**
-     * {"request": {"programId": "do_…", "batchId": "…", "sessionId": "do_…", "groupId": "do_…", "action": "LAUNCH" |
+     * {"request": {"programId": "do_…", "batchId": "…", "sessionId": "do_…", "rtsQuestionGroupId": "do_…", "action": "LAUNCH" |
      * "JOIN", "view": "DECK" | "STAGE", "rtsCode": "482761"}}. The ids are those of where it runs (the batch session);
-     * an interaction reused from another session of the program is found by RTS. The ids are only read from the body
-     * on the body route (#14); on the older path route they come from the path.
+     * an interaction reused from another session of the program is found by RTS.
      */
     public record ValidateRequest(Body request) {
-        public record Body(String programId, String batchId, String sessionId, String groupId, String action,
+        public record Body(String programId, String batchId, String sessionId,
+                @JsonProperty(Constants.KEY_GROUP_ID) String groupId, String action,
                 String view, String rtsCode) {
         }
     }
@@ -64,14 +70,17 @@ public class ValidateController {
     private final IdentityVerifier identity;
     private final SessionAccess access;
     private final RtsSettings settings;
+    /** Per-user validate limit and the wrong join code lockout (rtsapi.rate-limit.*). */
+    private final RateLimiter limiter;
     /** Template of qrData (rts.auth.join-link); empty = no qrData. */
     private final String joinLink;
     /** Pixel size of qrImage (rts.auth.qr-size); 0 = no qrImage. */
     private final int qrSize;
 
     public ValidateController(JoinPasses passes, IdentityVerifier identity, SessionAccess access,
-            RtsSettings settings, @Value("${rts.auth.join-link:}") String joinLink,
+            RtsSettings settings, RateLimiter limiter, @Value("${rts.auth.join-link:}") String joinLink,
             @Value("${rts.auth.qr-size:300}") int qrSize) {
+        this.limiter = limiter;
         this.joinLink = joinLink;
         this.qrSize = qrSize;
         this.passes = passes;
@@ -91,7 +100,7 @@ public class ValidateController {
                 "coordinatorRole", demo && !pc.isEmpty() ? pc.get(0).trim() : null);
     }
 
-    /** #14 (contract): POST /rts/v1/batch/session/groups/validate, ids in the body. */
+    /** #14 (contract): POST /rts/v1/live-interaction/connect, ids in the body. */
     @PostMapping(VALIDATE_PATH)
     public Mono<ResponseEntity<Map<String, Object>>> validate(
             @RequestHeader(name = "x-authenticated-user-token", required = false) String userToken,
@@ -100,21 +109,6 @@ public class ValidateController {
             @RequestBody(required = false) ValidateRequest body) {
         ValidateRequest.Body req = body(body);
         return validate(req.programId(), req.batchId(), req.sessionId(), req.groupId(), userToken, authorization, req,
-                ApiResponses.msgId(requestId));
-    }
-
-    /**
-     * Older route, ids in the path (the demo page and load tools use it). Same checks and answer as {@link
-     * #validate(String, String, ValidateRequest)}; ids in the body are ignored here.
-     */
-    @PostMapping("/rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate")
-    public Mono<ResponseEntity<Map<String, Object>>> validateByPath(@PathVariable String programId,
-            @PathVariable String batchId, @PathVariable String sessionId, @PathVariable String groupId,
-            @RequestHeader(name = "x-authenticated-user-token", required = false) String userToken,
-            @RequestHeader(name = "Authorization", required = false) String authorization,
-            @RequestHeader(name = Constants.HEADER_REQUEST_ID, required = false) String requestId,
-            @RequestBody(required = false) ValidateRequest body) {
-        return validate(programId, batchId, sessionId, groupId, userToken, authorization, body(body),
                 ApiResponses.msgId(requestId));
     }
 
@@ -140,8 +134,13 @@ public class ValidateController {
         }
         String token = userToken != null && !userToken.isBlank() ? "Bearer " + userToken.trim() : authorization;
         return identity.verify(token)
-                .flatMap(who -> access.check(who, ids, new SessionAccess.Ask(action, view, req.rtsCode(),
-                        token)).flatMap(a -> {
+                .flatMap(who -> limits(who, ids, action, req.rtsCode())
+                        .then(Mono.defer(() -> access.check(who, ids, new SessionAccess.Ask(action, view,
+                                req.rtsCode(), token))))
+                        .onErrorResume(RtsError.class, e -> ErrorCodes.INVALID_CODE.equals(e.code)
+                                ? limiter.recordWrongCode(who.userId(), ids.roomKey()).then(Mono.error(e))
+                                : Mono.error(e))
+                        .flatMap(a -> {
                     String roomKey = ids.roomKey();
                     String passView = AuthStore.COORDINATOR.equals(a.role()) ? view : AuthStore.DECK;
                     Pass p = new Pass(who.userId(), who.name(), a.role(), passView, programId, batchId, sessionId,
@@ -171,6 +170,23 @@ public class ValidateController {
     }
 
     /**
+     * Before LAUNCH / JOIN is checked: at most rtsapi.rate-limit.validate-per-minute calls per user (429), and a JOIN
+     * with a code is refused (429) while the user is locked out for this room after too many wrong codes.
+     */
+    private Mono<Void> limits(IdentityVerifier.Identity who, RoomKeys.Ids ids, String action, String rtsCode) {
+        Mono<Void> perUser = limiter.checkValidate(who.userId())
+                .onErrorMap(RtsApiException.class, e -> new RtsError(e.code(), e.getMessage()));
+        if (!AuthStore.JOIN.equals(action) || rtsCode == null) {
+            return perUser;
+        }
+        return perUser.then(limiter.wrongCodeLocked(who.userId(), ids.roomKey())
+                .flatMap(locked -> locked
+                        ? Mono.<Void>error(new RtsError(ErrorCodes.TOO_MANY_REQUESTS,
+                                Constants.MSG_TOO_MANY_WRONG_CODES))
+                        : Mono.<Void>empty()));
+    }
+
+    /**
      * The join link for the QR and the app's deep link, from rts.auth.join-link; only when there is a code (it is given
      * to coordinators only, once launched).
      */
@@ -179,7 +195,8 @@ public class ValidateController {
             return null;
         }
         return joinLink.replace("{programId}", encode(ids.programId())).replace("{batchId}", encode(ids.batchId()))
-                .replace("{sessionId}", encode(ids.sessionId())).replace("{groupId}", encode(ids.groupId()))
+                .replace("{sessionId}", encode(ids.sessionId())).replace(JOIN_LINK_GROUP_ID, encode(ids.groupId()))
+                .replace(JOIN_LINK_GROUP_ID_OLD, encode(ids.groupId()))
                 .replace("{code}", encode(code));
     }
 
@@ -215,8 +232,9 @@ public class ValidateController {
             case ErrorCodes.FORBIDDEN, ErrorCodes.NOT_ENROLLED -> HttpStatus.FORBIDDEN;
             case ErrorCodes.NOT_FOUND -> HttpStatus.NOT_FOUND;
             case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.RUN_ENDED, ErrorCodes.BATCH_CLOSED,
-                    ErrorCodes.BATCH_NOT_STARTED, ErrorCodes.GROUP_DELETED -> HttpStatus.CONFLICT;
+                    ErrorCodes.BATCH_NOT_STARTED, ErrorCodes.GROUP_DELETED, ErrorCodes.CONFLICT -> HttpStatus.CONFLICT;
             case ErrorCodes.TRY_AGAIN -> HttpStatus.SERVICE_UNAVAILABLE;
+            case ErrorCodes.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(envelope(msgId, "FAILED", code, e.getMessage(), null));

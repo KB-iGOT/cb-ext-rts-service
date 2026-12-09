@@ -1,6 +1,7 @@
 package com.igot.cb.rtsapi;
 
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -53,8 +54,12 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
                 : Mono.justOrEmpty(groups.get(programId + "|" + sessionId + "|" + groupId));
     }
 
+    /** How many times the program partition was looked up (findGroupInProgram). */
+    public int programLookups;
+
     @Override
     public Mono<StoredGroup> findGroupInProgram(String programId, String groupId) {
+        programLookups++;
         return readError != null ? Mono.error(readError) : Mono.justOrEmpty(groups.values().stream()
                 .filter(g -> g.programId().equals(programId) && g.groupId().equals(groupId)).findFirst());
     }
@@ -116,12 +121,13 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
     }
 
     @Override
-    public Mono<Boolean> lock(String programId, String sessionId, String groupId) {
+    public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
         String key = programId + "|" + sessionId + "|" + groupId;
         return writeResult.then(Mono.fromSupplier(() -> {
             beforeWrite.run();
             StoredGroup g = groups.get(key);
-            if (g == null || !"ACTIVE".equals(g.status())) {
+            if (g == null || !"ACTIVE".equals(g.status())
+                    || (expectedUpdatedOn != null && !expectedUpdatedOn.equals(g.updatedOn()))) {
                 return false;
             }
             groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), g.title(),

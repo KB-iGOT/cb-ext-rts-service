@@ -139,10 +139,14 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<Boolean> lock(String programId, String sessionId, String groupId) {
+    public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
+        Map<String, Object> expected = new LinkedHashMap<>();
+        expected.put(Constants.STATUS, Constants.STATUS_ACTIVE);
+        if (expectedUpdatedOn != null) {
+            expected.put(Constants.UPDATED_ON, expectedUpdatedOn);
+        }
         return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
-                Map.of(Constants.STATUS, Constants.STATUS_LOCKED), groupKey(programId, sessionId, groupId),
-                Map.of(Constants.STATUS, Constants.STATUS_ACTIVE));
+                Map.of(Constants.STATUS, Constants.STATUS_LOCKED), groupKey(programId, sessionId, groupId), expected);
     }
 
     private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {

@@ -3,6 +3,9 @@ package com.igot.cb.rtsapi.integration;
 import com.igot.cb.rtsapi.common.Constants;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -91,6 +94,36 @@ public final class ProgramView {
         Map<String, Set<String>> copy = new HashMap<>();
         byType.forEach((k, v) -> copy.put(k, Set.copyOf(v)));
         return Map.copyOf(copy);
+    }
+
+    /**
+     * A small copy for caching: identity, creators and batchSettings as they are, and of the hierarchy only the offline
+     * sessions (identifier, primaryCategory, sessionResources), so findOfflineSession answers the same. A program's full
+     * hierarchy can be megabytes; this keeps a few KB.
+     */
+    public ProgramView compact() {
+        ObjectNode compactRoot = JsonNodeFactory.instance.objectNode();
+        ArrayNode sessions = compactRoot.putArray(Constants.CONTENT_CHILDREN);
+        Deque<JsonNode> todo = new ArrayDeque<>();
+        todo.push(root);
+        int seen = 0;
+        while (!todo.isEmpty() && seen++ < MAX_NODES) {
+            JsonNode node = todo.pop();
+            if (node != root && OFFLINE_SESSION.equalsIgnoreCase(text(node.get(Constants.CONTENT_PRIMARY_CATEGORY)))) {
+                ObjectNode copy = sessions.addObject();
+                copy.set(Constants.CONTENT_IDENTIFIER, node.get(Constants.CONTENT_IDENTIFIER));
+                copy.set(Constants.CONTENT_PRIMARY_CATEGORY, node.get(Constants.CONTENT_PRIMARY_CATEGORY));
+                JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
+                if (resources != null) {
+                    copy.set(Constants.CONTENT_SESSION_RESOURCES, resources);
+                }
+            }
+            JsonNode children = node.get(Constants.CONTENT_CHILDREN);
+            if (children != null && children.isArray()) {
+                children.forEach(todo::push);
+            }
+        }
+        return new ProgramView(identifier, status, channel, creators, batchSettings, compactRoot);
     }
 
     /** True when the program has batchSettings (even an empty list, which grants trainers nothing). */

@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.events;
 
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.store.RoomKeys;
 import com.igot.cb.RtsSettings;
 import com.igot.cb.websocket.store.SessionStore;
@@ -163,7 +164,7 @@ public class RoomEvents {
         e.put("programId", ids.programId());
         e.put("batchId", ids.batchId());
         e.put("sessionId", ids.sessionId());
-        e.put("groupId", ids.groupId());
+        e.put(Constants.KEY_GROUP_ID, ids.groupId());
         return e;
     }
 
@@ -230,7 +231,9 @@ public class RoomEvents {
                     try {
                         JsonNode n = mapper.readTree(json);
                         key = n.path("programId").asText() + "|" + n.path("batchId").asText() + "|"
-                                + n.path("sessionId").asText() + "|" + n.path("groupId").asText();
+                                + n.path("sessionId").asText() + "|"
+                                // events queued before the rename carry "groupId"
+                                + n.path(Constants.KEY_GROUP_ID).asText(n.path(Constants.LEGACY_KEY_GROUP_ID).asText());
                     } catch (Exception e) {
                         return Mono.error(e);
                     }

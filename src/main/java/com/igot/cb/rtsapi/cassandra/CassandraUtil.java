@@ -80,15 +80,15 @@ public final class CassandraUtil {
                 + where(compositeKey);
     }
 
-    /**
-     * UPDATE ks.table SET a = ?, b = ? WHERE k1 = ? AND k2 = ? IF c1 = ? AND c2 = ? (a lightweight transaction: the
-     * row is changed only when every condition holds). Values bind in that order: sets, key, conditions.
-     */
     /** INSERT … IF NOT EXISTS (a lightweight transaction): the row is written only when its primary key is free. */
     public static String getInsertIfNotExistsStatement(String keyspace, String table, Map<String, Object> map) {
         return getPreparedStatement(keyspace, table, map) + IF_NOT_EXISTS;
     }
 
+    /**
+     * UPDATE ks.table SET a = ?, b = ? WHERE k1 = ? AND k2 = ? IF c1 = ? AND c2 = ? (a lightweight transaction: the
+     * row is changed only when every condition holds). Values bind in that order: sets, key, conditions.
+     */
     public static String getConditionalUpdateStatement(String keyspace, String table,
             Map<String, Object> updateAttributes, Map<String, Object> compositeKey, Map<String, Object> conditions) {
         List<String> ifs = new ArrayList<>();

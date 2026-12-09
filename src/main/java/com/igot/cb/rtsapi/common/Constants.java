@@ -74,7 +74,8 @@ public final class Constants {
     public static final String IN_WITH_QUE_MARK = " IN ?";
 
     // ── JSON fields: API responses, question body and library index ──────────
-    public static final String KEY_GROUP_ID = "groupId";
+    /** API name of an interaction's id (request / response fields, path variable); stored as group_id. */
+    public static final String KEY_GROUP_ID = "rtsQuestionGroupId";
     public static final String KEY_PROGRAM_ID = "programId";
     public static final String KEY_SESSION_ID = "sessionId";
     public static final String KEY_BATCH_ID = "batchId";
@@ -96,7 +97,9 @@ public final class Constants {
     public static final String KEY_IMAGE_URL = "imageUrl";
     public static final String KEY_CORRECT_OPTION_IDS = "correctOptionIds";
     public static final String KEY_MAX_CHARS = "maxChars";
-    public static final String KEY_SOURCE_GROUP_ID = "sourceGroupId";
+    public static final String KEY_SOURCE_GROUP_ID = "sourceRtsQuestionGroupId";
+    /** The interaction id's name before 8 Dec 2026, still read where old values may be around (queued events). */
+    public static final String LEGACY_KEY_GROUP_ID = "groupId";
     public static final String KEY_LOCKED = "locked";
 
     // ── Status values ──────────
@@ -124,6 +127,8 @@ public final class Constants {
     public static final String ES_SORT = "sort";
     public static final String ES_ORDER_DESC = "desc";
     public static final String ES_ORDER_ASC = "asc";
+    /** The interaction id field of the library index (mapping is dynamic: strict; internal, not the API name). */
+    public static final String ES_FIELD_GROUP_ID = "groupId";
     public static final String ES_SOURCE = "_source";
     public static final String ES_HITS = "hits";
     public static final String ES_TOTAL = "total";
@@ -162,6 +167,8 @@ public final class Constants {
     public static final String MSG_INVALID_CODE = "The join code is not correct";
     public static final String MSG_NOT_ENROLLED = "You are not enrolled in this batch";
     public static final String MSG_STAGE_COORDINATORS_ONLY = "Stage View is for coordinators";
+    public static final String MSG_STAGE_ONLY_WITHOUT_BATCH_RIGHTS = "You can watch this batch's live interaction in Stage View only";
+    public static final String MSG_EDITED_WHILE_LAUNCHING = "This interaction was just edited, please launch again";
     public static final String MSG_UNAUTHORIZED = "Missing or invalid x-authenticated-user-token";
     public static final String MSG_TRY_AGAIN = "Service temporarily unavailable, please try again";
     public static final String DEFAULT_TIMESTAMP_FORMAT = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'";
@@ -219,6 +226,7 @@ public final class Constants {
     public static final int MAX_LOGGED_VALUE_CHARS = 40;
     public static final String MSG_SERVER_ERROR = "Something went wrong, please try again";
     public static final String MSG_TOO_MANY_REQUESTS = "Too many requests, please wait a minute";
+    public static final String MSG_TOO_MANY_WRONG_CODES = "Too many wrong codes, please try again later";
     public static final String MSG_CONTENT_TYPE_JSON = "Content-Type must be application/json";
     public static final String MSG_BODY_REQUIRED = "request body is required";
     public static final String MSG_BODY_TOO_LARGE = "Request body is larger than %d bytes";
@@ -301,7 +309,7 @@ public final class Constants {
     public static final String API_BASE_PATH = "/rts/v1";
     /** #1 Create: POST /rts/v1/question-group */
     public static final String PATH_QUESTION_GROUP = API_BASE_PATH + "/question-group";
-    /** #2 Read (GET), #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{groupId} */
+    /** #3 Update (PUT), #4 Delete (DELETE): /rts/v1/program/{programId}/question-group/{rtsQuestionGroupId} */
     public static final String PATH_PROGRAM_QUESTION_GROUP = API_BASE_PATH + "/program/{" + KEY_PROGRAM_ID
             + "}/question-group/{" + KEY_GROUP_ID + "}";
     public static final String API_ID_GROUP_CREATE = "api.rts.group.create";
@@ -309,6 +317,8 @@ public final class Constants {
     public static final String API_ID_GROUP_UPDATE = "api.rts.group.update";
     public static final String API_ID_GROUP_DELETE = "api.rts.group.delete";
     /** #6 Search interactions (library): POST /rts/v1/question-group/search */
+    /** #2 Read (POST, ids in the body) */
+    public static final String PATH_QUESTION_GROUP_READ = PATH_QUESTION_GROUP + "/read";
     public static final String PATH_QUESTION_GROUP_SEARCH = PATH_QUESTION_GROUP + "/search";
     public static final String API_ID_GROUP_SEARCH = "api.rts.group.search";
     // #6 search request / response
@@ -352,6 +362,8 @@ public final class Constants {
     public static final String PATH_SEPARATOR = "/";
     public static final String PARENT_PATH_SEGMENT = "/../";
     public static final String RATE_LIMIT_KEY_PREFIX = "rts:rl:write:";
+    public static final String RATE_LIMIT_VALIDATE_KEY_PREFIX = "rts:rl:validate:";
+    public static final String WRONG_CODE_KEY_PREFIX = "rts:rl:code:";
     public static final String COLON = ":";
     public static final String GROUP_ID_PREFIX = "do_";
     public static final String GROUP_ID_RANDOM_FORMAT = "%06d";

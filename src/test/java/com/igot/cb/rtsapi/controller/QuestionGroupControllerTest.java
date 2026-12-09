@@ -222,7 +222,7 @@ class QuestionGroupControllerTest {
         assertEquals("OK", r.at("/responseCode").asText());
         assertEquals("SUCCESSFUL", r.at("/params/status").asText());
         assertTrue(r.at("/params/err").isNull());
-        String groupId = r.at("/result/groupId").asText();
+        String groupId = r.at("/result/rtsQuestionGroupId").asText();
         assertTrue(groupId.matches("do_\\d{19}"), groupId);
         assertEquals("do_100", r.at("/result/programId").asText());
         assertEquals("do_300", r.at("/result/sessionId").asText());
@@ -459,7 +459,7 @@ class QuestionGroupControllerTest {
     /** Puts a created interaction in the store (the fake's create only records it). */
     void storeCreated(JsonNode r) {
         QuestionGroupRepository.GroupRow g = savedGroups.get(savedGroups.size() - 1);
-        assertEquals(g.groupId(), r.at("/result/groupId").asText());
+        assertEquals(g.groupId(), r.at("/result/rtsQuestionGroupId").asText());
         repo.store(new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(),
                 g.title(), g.description(), null, g.status(), g.createdBy(), g.createdOn(), g.createdBy(),
                 g.createdOn()), List.of());
@@ -609,17 +609,53 @@ class QuestionGroupControllerTest {
                         "WORD_CLOUD", null, "{\"text\":\"One word\"}", 20, "ACTIVE")));
     }
 
+    /**
+     * #2 Read through POST /rts/v1/question-group/read: the ids of a readPath(program, group, session) are sent in the
+     * body (the tests name an interaction by its path, as delete still does).
+     */
     JsonNode get(String token, String path, int status) throws Exception {
-        WebTestClient.RequestHeadersSpec<?> spec = client.get().uri(path);
-        if (token != null) {
-            spec = spec.header("x-authenticated-user-token", token);
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("/rts/v1/program/([^/]*)/question-group/([^?]*)(?:\\?sessionId=(.*))?").matcher(path);
+        assertTrue(m.matches(), path);
+        Map<String, Object> req = new java.util.LinkedHashMap<>();
+        req.put("programId", m.group(1));
+        req.put("rtsQuestionGroupId", m.group(2));
+        if (m.group(3) != null) {
+            req.put("sessionId", java.net.URLDecoder.decode(m.group(3), java.nio.charset.StandardCharsets.UTF_8));
         }
-        byte[] bytes = spec.exchange().expectStatus().isEqualTo(status).expectBody().returnResult().getResponseBody();
+        return read(token, MAPPER.writeValueAsString(Map.of("request", req)), status);
+    }
+
+    JsonNode read(String token, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.post().uri("/rts/v1/question-group/read")
+                .contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
         return MAPPER.readTree(bytes);
     }
 
     static String readPath(String program, String group, String session) {
         return "/rts/v1/program/" + program + "/question-group/" + group + (session == null ? "" : "?sessionId=" + session);
+    }
+
+    @Test
+    void readIsAPostWithTheIdsInTheBody() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = read(cc(), """
+                {"request": {"programId": "do_100", "sessionId": "do_300", "rtsQuestionGroupId": "do_900"}}""", 200);
+        assertEquals(GROUP, r.at("/result/rtsQuestionGroupId").asText());
+        assertEquals("api.rts.group.read", r.at("/id").asText());
+        // the old GET is gone
+        client.get().uri(readPath("do_100", GROUP, "do_300")).header("x-authenticated-user-token", cc())
+                .exchange().expectStatus().isEqualTo(405);
+        // strict body: the old field name and unknown fields are refused
+        assertReadError(read(cc(), """
+                {"request": {"programId": "do_100", "sessionId": "do_300", "groupId": "do_900"}}""", 400),
+                "RTS_INVALID_REQUEST");
+        assertReadError(read(cc(), "{}", 400), "RTS_INVALID_REQUEST");
     }
 
     static void assertReadError(JsonNode r, String code) {
@@ -634,7 +670,7 @@ class QuestionGroupControllerTest {
         JsonNode r = get(cc(), readPath("do_100", GROUP, "do_300"), 200);
         assertEquals("api.rts.group.read", r.at("/id").asText());
         JsonNode g = r.at("/result");
-        assertEquals(GROUP, g.at("/groupId").asText());
+        assertEquals(GROUP, g.at("/rtsQuestionGroupId").asText());
         assertEquals("do_100", g.at("/programId").asText());
         assertEquals("do_300", g.at("/sessionId").asText());
         assertTrue(g.at("/batchId").isNull());
@@ -803,7 +839,7 @@ class QuestionGroupControllerTest {
         assertEquals("api.rts.group.update", r.at("/id").asText());
         assertEquals("SUCCESSFUL", r.at("/params/status").asText());
         JsonNode g = r.at("/result");
-        assertEquals(GROUP, g.at("/groupId").asText());
+        assertEquals(GROUP, g.at("/rtsQuestionGroupId").asText());
         assertEquals("do_300", g.at("/sessionId").asText());
         assertEquals(3, g.at("/questionCount").asInt());
         assertEquals(List.of("MULTI", "TEXT", "SINGLE"), List.of(g.at("/questions/0/type").asText(),
@@ -1002,7 +1038,7 @@ class QuestionGroupControllerTest {
         storeGroup("ACTIVE");
         JsonNode r = delete(cc(), readPath("do_100", GROUP, "do_300"), 200);
         assertEquals("api.rts.group.delete", r.at("/id").asText());
-        assertEquals(GROUP, r.at("/result/groupId").asText());
+        assertEquals(GROUP, r.at("/result/rtsQuestionGroupId").asText());
         assertEquals("DELETED", r.at("/result/status").asText());
         assertEquals(List.of("do_100|do_300|" + GROUP), repo.deletes);
         QuestionGroupIndexer.GroupDocument d = indexed.get(indexed.size() - 1);
@@ -1107,7 +1143,7 @@ class QuestionGroupControllerTest {
     @Test
     void coordinatorsAndTrainersMayReadTheContentCreatorsInteractions() throws Exception {
         storeGroup("ACTIVE");
-        assertEquals(GROUP, get(pc(), readPath("do_100", GROUP, "do_300"), 200).at("/result/groupId").asText());
+        assertEquals(GROUP, get(pc(), readPath("do_100", GROUP, "do_300"), 200).at("/result/rtsQuestionGroupId").asText());
         get(trainer("nlt1"), readPath("do_100", GROUP, "do_300"), 200);
         get(trainer("smt1"), readPath("do_100", GROUP, "do_300"), 200); // read-only: any trainer of the program
         assertReadError(get(token("pc9", List.of("PROGRAM_COORDINATOR")), readPath("do_100", GROUP, "do_300"), 403),
@@ -1323,11 +1359,11 @@ class QuestionGroupControllerTest {
         JsonNode i0 = r.at("/result/items/0");
         List<String> fields = new ArrayList<>();
         i0.fieldNames().forEachRemaining(fields::add);
-        assertEquals(List.of("groupId", "title", "programId", "sessionId", "batchId", "createdBy", "createdOn",
+        assertEquals(List.of("rtsQuestionGroupId", "title", "programId", "sessionId", "batchId", "createdBy", "createdOn",
                 "locked"), fields);
         assertFalse(i0.at("/locked").asBoolean(), "an ACTIVE interaction is not locked");
         assertEquals("do_100", i0.at("/programId").asText(), "Copy needs the source program");
-        assertEquals("do_901", i0.at("/groupId").asText());
+        assertEquals("do_901", i0.at("/rtsQuestionGroupId").asText());
         assertEquals("2026-12-02T10:00:00.123Z", i0.at("/createdOn").asText());
         assertTrue(r.at("/result/items/1/createdOn").isNull());
         assertEquals(List.of(java.util.Arrays.asList("do_100", null, 5, 5)), searches, "all of the program, from = page x limit");
@@ -1472,7 +1508,7 @@ class QuestionGroupControllerTest {
     // ── #5 Copy ──────────
 
     static final String COPY = """
-            { "request": { "programId": "do_100", "sessionId": "do_300", "groupId": "do_900",
+            { "request": { "programId": "do_100", "sessionId": "do_300", "rtsQuestionGroupId": "do_900",
               "target": { "programId": "do_100", "sessionId": "do_300", "batchId": null } } }
             """;
 
@@ -1500,11 +1536,11 @@ class QuestionGroupControllerTest {
         JsonNode g = r.at("/result");
         List<String> fields = new ArrayList<>();
         g.fieldNames().forEachRemaining(fields::add);
-        assertEquals(List.of("groupId", "sourceGroupId", "programId", "sessionId", "batchId", "questionCount",
+        assertEquals(List.of("rtsQuestionGroupId", "sourceRtsQuestionGroupId", "programId", "sessionId", "batchId", "questionCount",
                 "updatedOn", "questions"), fields, "contract order");
-        String newId = g.at("/groupId").asText();
+        String newId = g.at("/rtsQuestionGroupId").asText();
         assertTrue(newId.matches("do_\\d{19}") && !newId.equals(GROUP), newId);
-        assertEquals(GROUP, g.at("/sourceGroupId").asText());
+        assertEquals(GROUP, g.at("/sourceRtsQuestionGroupId").asText());
         assertEquals("do_100", g.at("/programId").asText());
         assertEquals("do_300", g.at("/sessionId").asText());
         assertTrue(g.at("/batchId").isNull());
@@ -1542,7 +1578,7 @@ class QuestionGroupControllerTest {
         repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_901", null, "T".repeat(200), null,
                 null, "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(
                 UUID.randomUUID(), "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
-        copy(cc(), COPY.replace("\"groupId\": \"do_900\"", "\"groupId\": \"do_901\""), 200);
+        copy(cc(), COPY.replace("\"rtsQuestionGroupId\": \"do_900\"", "\"rtsQuestionGroupId\": \"do_901\""), 200);
         String title = savedGroups.get(1).title();
         assertEquals(200, title.length());
         assertTrue(title.endsWith(" (Copy)"), title);
@@ -1552,15 +1588,15 @@ class QuestionGroupControllerTest {
     void aLaunchedInteractionCanBeCopied() throws Exception {
         storeGroup("ACTIVE");
         repo.launched.add("do_100|do_300|" + GROUP);
-        assertEquals(GROUP, copy(cc(), COPY, 200).at("/result/sourceGroupId").asText());
+        assertEquals(GROUP, copy(cc(), COPY, 200).at("/result/sourceRtsQuestionGroupId").asText());
     }
 
     @Test
     void copyOfAMissingOrDeletedSourceFails() throws Exception {
         assertCopyError(copy(cc(), COPY, 404), "RTS_NOT_FOUND");
         storeGroup("ACTIVE");
-        assertCopyError(copy(cc(), COPY.replace("\"sessionId\": \"do_300\", \"groupId\"",
-                "\"sessionId\": \"do_301\", \"groupId\""), 404), "RTS_NOT_FOUND");
+        assertCopyError(copy(cc(), COPY.replace("\"sessionId\": \"do_300\", \"rtsQuestionGroupId\"",
+                "\"sessionId\": \"do_301\", \"rtsQuestionGroupId\""), 404), "RTS_NOT_FOUND");
         storeGroup("DELETED");
         assertCopyError(copy(cc(), COPY, 409), "RTS_GROUP_DELETED");
         assertTrue(savedGroups.isEmpty());
@@ -1589,12 +1625,12 @@ class QuestionGroupControllerTest {
     void copyValidatesTheBody() throws Exception {
         storeGroup("ACTIVE");
         JsonNode r = copy(cc(), "{\"request\": {\"programId\": \"do_100\", \"sessionId\": \"do_300\", "
-                + "\"groupId\": \"do_900\"}}", 400);
+                + "\"rtsQuestionGroupId\": \"do_900\"}}", 400);
         assertEquals("target: is required", r.at("/params/errmsg").asText());
         r = copy(cc(), COPY.replace("\"target\": { \"programId\": \"do_100\"", "\"target\": { \"programId\": \"p 1\""), 400);
         assertTrue(r.at("/params/errmsg").asText().contains("target.programId: must be a content id"), r.toString());
-        r = copy(cc(), COPY.replace("\"groupId\": \"do_900\"", "\"groupId\": \"x' OR 1=1\""), 400);
-        assertTrue(r.at("/params/errmsg").asText().contains("groupId: must be a content id"), r.toString());
+        r = copy(cc(), COPY.replace("\"rtsQuestionGroupId\": \"do_900\"", "\"rtsQuestionGroupId\": \"x' OR 1=1\""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("rtsQuestionGroupId: must be a content id"), r.toString());
         r = copy(cc(), COPY.replace("\"target\"", "\"title\": \"" + "x".repeat(201) + "\", \"target\""), 400);
         assertTrue(r.at("/params/errmsg").asText().contains("title: at most 200"), r.toString());
         r = copy(cc(), COPY.replace("\"target\"", "\"createdBy\": \"cc9\", \"target\""), 400);
@@ -1625,9 +1661,9 @@ class QuestionGroupControllerTest {
         otherProgram("cc1");
         storeGroup("ACTIVE"); // created by cc1 in do_100
         JsonNode g = copy(cc(), COPY_TO_OTHER, 200).at("/result");
-        String newId = g.at("/groupId").asText();
+        String newId = g.at("/rtsQuestionGroupId").asText();
         assertTrue(!newId.equals(GROUP), newId);
-        assertEquals(GROUP, g.at("/sourceGroupId").asText());
+        assertEquals(GROUP, g.at("/sourceRtsQuestionGroupId").asText());
         assertEquals("do_500", g.at("/programId").asText());
         assertEquals("do_600", g.at("/sessionId").asText());
         assertEquals(2, g.at("/questionCount").asInt());
@@ -1665,7 +1701,7 @@ class QuestionGroupControllerTest {
         assertCopyError(copy(cc(), COPY_TO_OTHER, 403), "RTS_FORBIDDEN");
         otherProgram("cc1");
         assertCopyError(copy(cc(), COPY_TO_OTHER.replace("do_600", "do_699"), 404), "RTS_NOT_FOUND");
-        assertCopyError(copy(cc(), COPY_TO_OTHER.replace("\"groupId\": \"do_900\"", "\"groupId\": \"do_999\""), 404),
+        assertCopyError(copy(cc(), COPY_TO_OTHER.replace("\"rtsQuestionGroupId\": \"do_900\"", "\"rtsQuestionGroupId\": \"do_999\""), 404),
                 "RTS_NOT_FOUND");
         storeGroup("DELETED");
         assertCopyError(copy(cc(), COPY_TO_OTHER, 409), "RTS_GROUP_DELETED");
@@ -1683,7 +1719,7 @@ class QuestionGroupControllerTest {
         storeGroup("ACTIVE");
         JsonNode r = copy(pc(), toBatch("b2"), 200);
         assertEquals("b2", r.at("/result/batchId").asText());
-        assertEquals(GROUP, r.at("/result/sourceGroupId").asText());
+        assertEquals(GROUP, r.at("/result/sourceRtsQuestionGroupId").asText());
         assertEquals(2, r.at("/result/questionCount").asInt());
         QuestionGroupRepository.GroupRow saved = savedGroups.get(0);
         assertEquals("b2", saved.batchId());
@@ -1699,7 +1735,7 @@ class QuestionGroupControllerTest {
         storeBatchGroup("do_920", "b2"); // the PC's batch: any coordinator / trainer of the program may view it
         JsonNode r = copy(trainer("nlt1"), toBatch("b1").replace("do_900", "do_920"), 200);
         assertEquals("b1", r.at("/result/batchId").asText());
-        assertEquals("do_920", r.at("/result/sourceGroupId").asText());
+        assertEquals("do_920", r.at("/result/sourceRtsQuestionGroupId").asText());
     }
 
     @Test

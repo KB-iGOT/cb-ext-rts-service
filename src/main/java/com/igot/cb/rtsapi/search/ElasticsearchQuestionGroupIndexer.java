@@ -47,7 +47,7 @@ public class ElasticsearchQuestionGroupIndexer implements QuestionGroupIndexer {
 
     static Map<String, Object> source(GroupDocument d) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put(Constants.KEY_GROUP_ID, d.groupId());
+        m.put(Constants.ES_FIELD_GROUP_ID, d.groupId());
         m.put(Constants.KEY_PROGRAM_ID, d.programId());
         m.put(Constants.KEY_SESSION_ID, d.sessionId());
         m.put(Constants.KEY_BATCH_ID, d.batchId());

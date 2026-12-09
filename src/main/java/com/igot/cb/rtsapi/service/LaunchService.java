@@ -1,6 +1,8 @@
 package com.igot.cb.rtsapi.service;
 
 import com.igot.cb.rtsapi.access.AccessPolicy;
+import com.igot.cb.rtsapi.integration.CachedProgramClient;
+import org.springframework.beans.factory.annotation.Qualifier;
 import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
@@ -31,7 +33,8 @@ import reactor.core.publisher.Mono;
  * <li>LAUNCH (Program Coordinator, or trainer with rights on the batch): the group is LOCKED at its first launch in any
  * batch (no more update or delete), then one rts_session_link row is written for this batch session with a 6-digit
  * code (INSERT … IF NOT EXISTS). Launching again returns the same launch; after it has ended: 409.</li>
- * <li>JOIN: a coordinator / trainer of the program sees the launch's state (any time, read only); a learner must be
+ * <li>JOIN: a coordinator / trainer with rights on the batch gets the launch's state and code (Deck or Stage View);
+ * other coordinators / trainers of the program may only watch in Stage View (read only, no code); a learner must be
  * enrolled in the batch, the launch LIVE and the code right.</li>
  * </ul>
  * The group may be reused from another session of the same program: its row (rts_question_group) is found in the
@@ -64,7 +67,7 @@ public class LaunchService {
     private final AccessPolicy access;
     private final IdGenerator ids;
 
-    public LaunchService(ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
+    public LaunchService(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
             QuestionGroupRepository groups, LaunchRepository launches, QuestionGroupIndexer indexer,
             AccessPolicy access, IdGenerator ids) {
         this.programs = programs;
@@ -93,26 +96,30 @@ public class LaunchService {
                                     access.requireBatchManager(user, program, members, batch);
                                     access.requireBatchRunning(batch);
                                 }))))
-                .then(Mono.defer(() -> group(t)))
-                .flatMap(this::lockOnce)
-                .flatMap(group -> launchOnce(user, t, group));
+                .flatMap(batch -> group(t))
+                .flatMap(g -> lockOnce(g, true))
+                .flatMap(group -> launchOnce(user, t, group))
+                .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
     }
 
     /**
      * JOIN. First, for everyone: batch found (404) and running today (409 RTS_BATCH_NOT_STARTED / RTS_BATCH_CLOSED).
-     * A coordinator / trainer of the program: the launch's state, also before it is launched (Lobby); 409
-     * RTS_RUN_ENDED after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch LIVE
-     * (409 RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), code right (400 RTS_INVALID_CODE); Stage View is for coordinators.
+     * A coordinator / trainer of the program: the group must be found, not deleted, and of this batch session if it is
+     * a batch interaction (404 / 409); with rights on the batch (AccessPolicy.batchAccess MANAGER) the launch's state and code,
+     * also before it is launched (Lobby); without them, Stage View only (403 on Deck) and no code. 409 RTS_RUN_ENDED
+     * after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch LIVE (409
+     * RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), code right (400 RTS_INVALID_CODE); Stage View is for coordinators.
      */
     public Mono<Launched> join(RequestUser user, Target t, String rtsCode, boolean stage) {
-        Mono<Boolean> member = access.hasCoordinatorRole(user)
-                ? coordinators.coordinators(t.programId(), user.token()).map(m -> m.containsKey(user.userId()))
-                : Mono.just(false);
-        return member.flatMap(isMember -> batch(t)
-                .flatMap(batch -> checked(batch, () -> access.requireBatchRunning(batch)))
-                .then(Mono.defer(() -> isMember
-                ? coordinatorJoin(t)
-                : learnerJoin(user, t, rtsCode, stage))));
+        Mono<Map<String, String>> members = access.hasCoordinatorRole(user)
+                ? coordinators.coordinators(t.programId(), user.token()).defaultIfEmpty(Map.of())
+                : Mono.just(Map.of());
+        return members.flatMap(m -> batch(t)
+                        .flatMap(batch -> checked(batch, () -> access.requireBatchRunning(batch)))
+                        .flatMap(batch -> m.containsKey(user.userId())
+                                ? coordinatorJoin(user, t, m, batch, stage)
+                                : learnerJoin(user, t, rtsCode, stage)))
+                .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
     }
 
     /**
@@ -136,7 +143,7 @@ public class LaunchService {
         if (!access.hasCoordinatorRole(user)) {
             return Mono.error(RtsApiException.forbidden(Constants.MSG_COORDINATOR_ONLY));
         }
-        return coordinators.coordinators(programId, user.token());
+        return coordinators.coordinators(programId, user.token()).defaultIfEmpty(Map.of());
     }
 
     private Mono<BatchView> batch(Target t) {
@@ -164,15 +171,16 @@ public class LaunchService {
     }
 
     /**
-     * ACTIVE → LOCKED once (lightweight transaction), before any launch row exists: a delete that gets there first
-     * makes the launch fail (409), and one that comes later fails on the lock. Already LOCKED (another batch launched
-     * it, or a retry) is fine.
+     * ACTIVE → LOCKED once (lightweight transaction, at the version read), before any launch row exists: a delete that
+     * gets there first makes the launch fail (409), and one that comes later fails on the lock. Already LOCKED (another
+     * batch launched it, or a retry) is fine. Edited meanwhile (still ACTIVE, newer version): read again and lock that
+     * version, once (retry); edited again: 409 RTS_CONFLICT.
      */
-    private Mono<StoredGroup> lockOnce(StoredGroup g) {
+    private Mono<StoredGroup> lockOnce(StoredGroup g, boolean retry) {
         if (Constants.STATUS_LOCKED.equals(g.status())) {
             return Mono.just(g);
         }
-        return groups.lock(g.programId(), g.sessionId(), g.groupId()).flatMap(applied -> {
+        return groups.lock(g.programId(), g.sessionId(), g.groupId(), g.updatedOn()).flatMap(applied -> {
             if (applied) {
                 indexer.index(document(g, Constants.STATUS_LOCKED)).subscribe();
                 log.info("Question group locked at first launch: group={} program={} session={}", g.groupId(),
@@ -180,8 +188,18 @@ public class LaunchService {
                 return Mono.just(g);
             }
             return groups.findGroup(g.programId(), g.sessionId(), g.groupId())
-                    .filter(now -> Constants.STATUS_LOCKED.equals(now.status()))
-                    .switchIfEmpty(Mono.error(LaunchService::deleted));
+                    .switchIfEmpty(Mono.error(LaunchService::deleted))
+                    .flatMap(now -> {
+                        if (Constants.STATUS_LOCKED.equals(now.status())) {
+                            return Mono.just(now);
+                        }
+                        if (Constants.STATUS_ACTIVE.equals(now.status())) {
+                            log.info("Launch: group edited while locking, version {} -> {}: group={}", g.updatedOn(),
+                                    now.updatedOn(), g.groupId());
+                            return retry ? lockOnce(now, false) : Mono.error(editedMeanwhile());
+                        }
+                        return Mono.error(deleted());
+                    });
         });
     }
 
@@ -208,13 +226,29 @@ public class LaunchService {
         });
     }
 
-    private Mono<Launched> coordinatorJoin(Target t) {
-        return title(t).flatMap(title -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
-                .flatMap(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())
-                        ? Mono.<Launched>error(runEnded())
-                        : Mono.just(coordinator(l, null, title)))
-                .defaultIfEmpty(new Launched(Constants.ROLE_COORDINATOR, Constants.LIVE_STATUS_NOT_STARTED, null, null,
-                        null, title)));
+    /**
+     * A member of the program: with rights on the batch, Deck or Stage View and the code; without, Stage View only and
+     * no code (403 on Deck). The launch row, when there is one, gives the group by its full key (one row); before the
+     * launch the group is looked up in the program and checked like LAUNCH does.
+     */
+    private Mono<Launched> coordinatorJoin(RequestUser user, Target t, Map<String, String> members, BatchView batch,
+            boolean stage) {
+        // the program (batchSettings) is read only for trainers; a Program Coordinator manages every batch
+        Mono<AccessPolicy.BatchAccess> rights = access.needsProgram(user, members)
+                ? programs.readDraftHierarchy(t.programId()).map(p -> access.batchAccess(user, p, members, batch))
+                : Mono.fromCallable(() -> access.batchAccess(user, null, members, batch));
+        return rights.map(r -> r == AccessPolicy.BatchAccess.MANAGER)
+                .flatMap(manager -> {
+                    if (!manager && !stage) {
+                        return Mono.error(RtsApiException.forbidden(Constants.MSG_STAGE_ONLY_WITHOUT_BATCH_RIGHTS));
+                    }
+                    return launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                            .flatMap(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())
+                                    ? Mono.<Launched>error(runEnded())
+                                    : title(l, t).map(title -> coordinator(l, null, title, manager)))
+                            .switchIfEmpty(Mono.defer(() -> group(t).map(g -> new Launched(Constants.ROLE_COORDINATOR,
+                                    Constants.LIVE_STATUS_NOT_STARTED, null, null, null, nullToEmpty(g.title())))));
+                });
     }
 
     private Mono<Launched> learnerJoin(RequestUser user, Target t, String rtsCode, boolean stage) {
@@ -236,21 +270,35 @@ public class LaunchService {
                         return Mono.error(new RtsApiException(HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_CODE,
                                 Constants.MSG_INVALID_CODE));
                     }
-                    return title(t).map(title -> new Launched(Constants.ROLE_PARTICIPANT, l.liveStatus(),
+                    return title(l, t).map(title -> new Launched(Constants.ROLE_PARTICIPANT, l.liveStatus(),
                             l.launchedOn(), null, null, title));
                 });
     }
 
-    /** The interaction's title for the screen; "" when its row can't be found (the launch row decides access). */
-    private Mono<String> title(Target t) {
-        return groups.findGroupInProgram(t.programId(), t.groupId())
-                .mapNotNull(StoredGroup::title)
-                .defaultIfEmpty("");
+    /**
+     * The interaction's title for the screen, by the group's full key recorded on the launch row (one row read on
+     * every JOIN, not the program partition); rows without it fall back to the program lookup. "" when the row can't
+     * be found (the launch row decides access).
+     */
+    private Mono<String> title(Launch l, Target t) {
+        Mono<StoredGroup> g = l.sourceProgramId() != null && l.sourceSessionId() != null
+                ? groups.findGroup(l.sourceProgramId(), l.sourceSessionId(), t.groupId())
+                : groups.findGroupInProgram(t.programId(), t.groupId());
+        return g.mapNotNull(StoredGroup::title).defaultIfEmpty("");
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
     }
 
     private static Launched coordinator(Launch l, Instant updatedOn, String title) {
-        return new Launched(Constants.ROLE_COORDINATOR, l.liveStatus(), l.launchedOn(), l.rtsCode(), updatedOn,
-                title);
+        return coordinator(l, updatedOn, title, true);
+    }
+
+    /** withCode false: a member without rights on the batch (Stage View only) is not given the join code. */
+    private static Launched coordinator(Launch l, Instant updatedOn, String title, boolean withCode) {
+        return new Launched(Constants.ROLE_COORDINATOR, l.liveStatus(), l.launchedOn(), withCode ? l.rtsCode() : null,
+                updatedOn, title);
     }
 
     private static GroupDocument document(StoredGroup g, String status) {
@@ -260,6 +308,10 @@ public class LaunchService {
 
     private static RtsApiException deleted() {
         return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.GROUP_DELETED, Constants.MSG_GROUP_DELETED);
+    }
+
+    private static RtsApiException editedMeanwhile() {
+        return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT, Constants.MSG_EDITED_WHILE_LAUNCHING);
     }
 
     private static RtsApiException runEnded() {

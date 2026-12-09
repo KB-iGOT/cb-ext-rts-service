@@ -45,6 +45,10 @@ public final class Conn {
     volatile boolean ended;
     /** Closed by the server's dead-connection sweep or as too slow: reported as CONNECTION_LOST. */
     volatile boolean lostByServer;
+    /** Coordinator only: token to reconnect with /ws?resume= without #14 validate (sent in SESSION_STATE). */
+    volatile String resumeToken;
+    /** Seconds the resume token is valid for while this socket is open. */
+    volatile long resumeExpiresIn;
     /** Last LIVE_STATS sent to this PC (only sent when it changes). */
     volatile String lastLiveStats = "";
 
