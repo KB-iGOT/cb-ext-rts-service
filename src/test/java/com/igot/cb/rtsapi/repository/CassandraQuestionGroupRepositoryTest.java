@@ -209,6 +209,61 @@ class CassandraQuestionGroupRepositoryTest {
     }
 
     @Test
+    void patchEditsInPlaceRestampsKeptAddsAndRetiresTheRestInOneBatch() {
+        ReadingCassandra c = new ReadingCassandra();
+        Instant read = Instant.parse("2026-12-03T09:00:00Z");
+        Instant t = Instant.parse("2026-12-03T10:00:00.001Z");
+        UUID edited = UUID.randomUUID();
+        UUID kept = UUID.randomUUID();
+        UUID removed = UUID.randomUUID();
+        UUID gone = UUID.randomUUID();
+        UUID added = UUID.randomUUID();
+        c.rows.put("rts_question", List.of(question(edited, "ACTIVE", read), question(kept, "ACTIVE", read),
+                question(gone, "DELETED", read), question(removed, "ACTIVE", read)));
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        Boolean applied = repo.patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", "D",
+                        "cc2", t), read,
+                List.of(new QuestionGroupRepository.QuestionRow(edited, "SINGLE", "GRADED", "{\"text\":\"fixed\"}",
+                        null)),
+                List.of(kept),
+                List.of(new QuestionGroupRepository.QuestionRow(added, "TEXT", null, "{\"text\":\"new\"}", 100)))
+                .block(Duration.ofSeconds(5));
+        assertEquals(Boolean.TRUE, applied);
+        // same version guard as #3 Update
+        assertEquals(Map.of("updated_on", read, "status", "ACTIVE"), c.conditions.get(0));
+        assertEquals(1, c.batchUpdates.size(), "one batch");
+        List<CassandraOperation.TableUpdate> updates = c.batchUpdates.get(0);
+        assertEquals(3, updates.size(), "edited, kept, removed; the already DELETED row is left alone");
+        Map<String, Object> e = updates.get(0).updateAttributes();
+        assertEquals(edited, updates.get(0).compositeKey().get("question_id"), "same question_id");
+        assertEquals("{\"text\":\"fixed\"}", e.get("body"));
+        assertEquals("cc2", e.get("updated_by"));
+        assertEquals(t, e.get("updated_on"));
+        assertFalse(e.containsKey("created_by") || e.containsKey("created_on"), "created fields kept");
+        assertEquals(kept, updates.get(1).compositeKey().get("question_id"));
+        assertEquals(Map.of("updated_on", t), updates.get(1).updateAttributes(), "kept: only the new version");
+        assertEquals(removed, updates.get(2).compositeKey().get("question_id"));
+        assertEquals("DELETED", updates.get(2).updateAttributes().get("status"));
+        List<TableRecord> inserts = c.batchInserts.get(0);
+        assertEquals(1, inserts.size());
+        assertEquals(added, inserts.get(0).values().get("question_id"));
+        assertEquals(t, inserts.get(0).values().get("updated_on"));
+    }
+
+    @Test
+    void patchThatLosesTheVersionWritesNoQuestions() {
+        ReadingCassandra c = new ReadingCassandra();
+        c.applied = false;
+        Instant read = Instant.parse("2026-12-03T09:00:00Z");
+        Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings())
+                .patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", null, "cc1",
+                        read.plusSeconds(1)), read, List.of(), List.of(UUID.randomUUID()), List.of())
+                .block(Duration.ofSeconds(5));
+        assertEquals(Boolean.FALSE, applied);
+        assertTrue(c.batchUpdates.isEmpty(), "no question written");
+    }
+
+    @Test
     void updateThatLosesTheVersionWritesNoQuestions() {
         ReadingCassandra c = new ReadingCassandra();
         c.applied = false;

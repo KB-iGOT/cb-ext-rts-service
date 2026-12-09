@@ -978,6 +978,139 @@ class QuestionGroupControllerTest {
         assertEquals("Unknown field: questionId", r.at("/params/errmsg").asText());
     }
 
+    // ── #3a PATCH (partial update) ──────────
+
+    static final String Q1 = "8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01";
+    static final String Q3 = "8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01";
+    static final String V0 = "2026-12-02T10:00:00.123Z";
+
+    /** Fix the correct answer of Q1 (o1 -> o2): same content otherwise. */
+    static final String FIX_Q1 = """
+            { "questionId": "%s", "type": "SINGLE", "mode": "GRADED", "text": "Which principle?",
+              "options": [ { "id": "o1", "text": "Integrity" }, { "id": "o2", "text": "Neutrality" } ],
+              "correctOptionIds": ["o2"] }""".formatted(Q1);
+
+    static String patchBody(String fields) {
+        return "{ \"request\": { \"sessionId\": \"do_300\", \"updatedOn\": \"" + V0 + "\"" + fields + " } }";
+    }
+
+    JsonNode patch(String token, String path, String body, int status) throws Exception {
+        WebTestClient.RequestBodySpec spec = client.patch().uri(path).contentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            spec.header("x-authenticated-user-token", token);
+        }
+        byte[] bytes = spec.bodyValue(body).exchange().expectStatus().isEqualTo(status)
+                .expectBody().returnResult().getResponseBody();
+        return MAPPER.readTree(bytes);
+    }
+
+    static List<String> questionIds(JsonNode g) {
+        List<String> ids = new java.util.ArrayList<>();
+        g.at("/questions").forEach(q -> ids.add(q.at("/questionId").asText()));
+        return ids;
+    }
+
+    @Test
+    void patchEditKeepsTheQuestionIdAndPosition() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode r = patch(cc(), groupPath("do_100", GROUP), patchBody(", \"updateQuestions\": [" + FIX_Q1 + "]"), 200);
+        assertEquals("api.rts.group.patch", r.at("/id").asText());
+        JsonNode g = r.at("/result");
+        assertEquals(List.of(Q1, Q3), questionIds(g), "same ids, same order");
+        assertEquals("o2", g.at("/questions/0/correctOptionIds/0").asText(), "the fix");
+        assertEquals("One word", g.at("/questions/1/text").asText(), "untouched question as stored");
+        assertEquals(0, g.at("/addedQuestionIds").size());
+        // title and description not sent: unchanged
+        assertEquals("Design Understanding", repo.updates.get(0).title());
+        assertEquals("Session check-in", repo.updates.get(0).description());
+        // read gives the same ids, the fix, and the new version
+        JsonNode read = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals(List.of(Q1, Q3), questionIds(read));
+        assertEquals("o2", read.at("/questions/0/correctOptionIds/0").asText());
+        assertEquals(g.at("/updatedOn").asText(), read.at("/updatedOn").asText());
+    }
+
+    @Test
+    void patchAddsAtTheEndAndRemoves() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode g = patch(cc(), groupPath("do_100", GROUP), patchBody(", \"removeQuestionIds\": [\"" + Q1 + "\"],"
+                + " \"addQuestions\": [ { \"type\": \"TEXT\", \"text\": \"Anything else?\" } ]"), 200)
+                .at("/result");
+        String added = g.at("/addedQuestionIds/0").asText();
+        assertEquals(List.of(Q3, added), questionIds(g));
+        assertEquals(2, g.at("/questionCount").asInt());
+        JsonNode read = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals(List.of(Q3, added), questionIds(read), "removed one gone, new one last");
+    }
+
+    @Test
+    void patchTitleOnlyLeavesTheQuestionsAndEmptyDescriptionClearsIt() throws Exception {
+        storeGroup("ACTIVE");
+        JsonNode g = patch(cc(), groupPath("do_100", GROUP),
+                patchBody(", \"title\": \"Renamed\", \"description\": \"\""), 200).at("/result");
+        assertEquals(List.of(Q1, Q3), questionIds(g));
+        assertEquals("Renamed", repo.updates.get(0).title());
+        assertNull(repo.updates.get(0).description());
+        assertTrue(repo.patchedEdited.get(0).isEmpty());
+        JsonNode read = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
+        assertEquals("Renamed", read.at("/title").asText());
+        assertEquals(List.of(Q1, Q3), questionIds(read), "kept questions stay current after the new version");
+    }
+
+    @Test
+    void patchRejectsBadRequests() throws Exception {
+        storeGroup("ACTIVE");
+        String path = groupPath("do_100", GROUP);
+        JsonNode r = patch(cc(), path, patchBody(""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("nothing to change"), r.toString());
+        r = patch(cc(), path, patchBody(", \"removeQuestionIds\": [\"8f0e1c2b-cb2e-11f0-9d1b-6b1f3c0a1e01\"]"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("is not a question of this interaction"),
+                "an already removed question");
+        r = patch(cc(), path, patchBody(", \"removeQuestionIds\": [\"not-a-uuid\"]"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("removeQuestionIds[0]: must be a questionId"), r.toString());
+        r = patch(cc(), path, patchBody(", \"updateQuestions\": [" + FIX_Q1 + "], \"removeQuestionIds\": [\"" + Q1
+                + "\"]"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("given more than once"), r.toString());
+        r = patch(cc(), path, patchBody(", \"removeQuestionIds\": [\"" + Q1 + "\", \"" + Q3 + "\"]"), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("must remain (would be 0)"), r.toString());
+        r = patch(cc(), path, patchBody(", \"title\": \"  \""), 400);
+        assertTrue(r.at("/params/errmsg").asText().contains("title: is required"), r.toString());
+        r = patch(cc(), path, patchBody(", \"questions\": []"), 400);
+        assertEquals("Unknown field: questions", r.at("/params/errmsg").asText());
+        r = patch(cc(), path, patchBody(", \"updateQuestions\": [" + FIX_Q1.replace("\"o2\"]", "\"o9\"]") + "]"),
+                400);
+        assertTrue(r.at("/params/errmsg").asText().contains("updateQuestions[0]"), "same rules as create");
+        assertTrue(repo.updates.isEmpty(), "nothing written");
+    }
+
+    @Test
+    void patchFollowsTheSameStateRulesAsUpdate() throws Exception {
+        storeGroup("ACTIVE");
+        String path = groupPath("do_100", GROUP);
+        String body = patchBody(", \"title\": \"X\"");
+        patch(cc(), path, body, 200);
+        assertApiError(patch(cc(), path, body, 409), "api.rts.group.patch", "RTS_CONFLICT"); // old version
+        assertApiError(patch(token("cc9", List.of("CONTENT_CREATOR")), path, body, 403), "api.rts.group.patch",
+                "RTS_FORBIDDEN");
+        repo.launched.add("do_100|do_300|" + GROUP);
+        storeGroup("ACTIVE");
+        assertApiError(patch(cc(), path, body, 409), "api.rts.group.patch", "RTS_GROUP_LOCKED");
+        storeGroup("DELETED");
+        assertApiError(patch(cc(), path, body, 409), "api.rts.group.patch", "RTS_GROUP_DELETED");
+    }
+
+    @Test
+    void simultaneousPatchesOfOneVersionOnlyOneWins() throws Exception {
+        storeGroup("ACTIVE");
+        // another save of the same version gets to the store first
+        repo.beforeWrite = () -> repo.groups.computeIfPresent("do_100|do_300|" + GROUP,
+                (k, g) -> new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(),
+                        g.batchId(), "Other", g.description(), g.sourceGroupId(), g.status(), g.createdBy(),
+                        g.createdOn(), "cc2", T0.plusSeconds(1)));
+        assertApiError(patch(cc(), groupPath("do_100", GROUP), patchBody(", \"title\": \"Mine\""), 409),
+                "api.rts.group.patch", "RTS_CONFLICT");
+    }
+
     @Test
     void updateOfALaunchedGroupIs409Locked() throws Exception {
         storeGroup("ACTIVE");

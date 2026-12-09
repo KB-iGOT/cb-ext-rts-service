@@ -100,6 +100,20 @@ public interface QuestionGroupRepository {
     Mono<Boolean> update(GroupChange change, Instant expectedUpdatedOn, List<QuestionRow> questions);
 
     /**
+     * #3a Partial update, with the same guard as {@link #update}: the group row first (still ACTIVE and still
+     * expectedUpdatedOn, lightweight transaction), then only the save that won writes the questions in one logged batch
+     * of the group's question partition: edited rows changed in place (same question_id), kept rows re-stamped with the
+     * new updated_on (so they stay current), added rows inserted, and every other ACTIVE row marked DELETED. False
+     * (nothing written) when the row had changed or was deleted. Errors: RTS_TRY_AGAIN.
+     *
+     * @param edited questions changed in place (existing ids)
+     * @param kept existing questions left as they are
+     * @param added new questions (new ids)
+     */
+    Mono<Boolean> patch(GroupChange change, Instant expectedUpdatedOn, List<QuestionRow> edited, List<UUID> kept,
+            List<QuestionRow> added);
+
+    /**
      * #4 Delete (soft): status DELETED on the group row, only if it is still ACTIVE (lightweight transaction);
      * questions and past results stay. False when it was already deleted. Errors: RTS_TRY_AGAIN.
      */

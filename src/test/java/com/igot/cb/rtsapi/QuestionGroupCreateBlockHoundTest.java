@@ -255,4 +255,25 @@ class QuestionGroupCreateBlockHoundTest {
                 .block(Duration.ofSeconds(10));
         assertEquals("DELETED", deleted.get("status"));
     }
+
+    @Test
+    void patchPathDoesNotBlockOnAnEventLoopThread() throws Exception {
+        String token = token();
+        java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
+        java.util.UUID q1 = java.util.UUID.randomUUID();
+        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g5", null, "T", null, null,
+                "ACTIVE", "cc1", t0, "cc1", t0), List.of(
+                new QuestionGroupRepository.StoredQuestion(q1, "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
+        com.igot.cb.rtsapi.model.PatchGroupBody.Request patch = new com.igot.cb.rtsapi.model.PatchGroupBody.Request(
+                "do_300", t0.toString(), "T2", null,
+                List.of(new com.igot.cb.rtsapi.model.PatchGroupBody.UpdateQuestion(q1.toString(), "TEXT", null,
+                        "Q fixed", null, null, null, 50)),
+                request().questions(), null);
+        Map<String, Object> patched = Mono.defer(() -> users.resolve(token)
+                        .flatMap(u -> rateLimiter.checkWrite(u.userId())
+                                .then(service.patch(u, "do_100", "do_g5", patch))))
+                .subscribeOn(Schedulers.parallel())
+                .block(Duration.ofSeconds(10));
+        assertEquals(1 + request().questions().size(), patched.get("questionCount"));
+    }
 }

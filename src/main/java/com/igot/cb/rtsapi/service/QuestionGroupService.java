@@ -14,10 +14,12 @@ import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
 import com.igot.cb.rtsapi.model.GroupCopy;
+import com.igot.cb.rtsapi.model.GroupPatch;
 import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
+import com.igot.cb.rtsapi.model.PatchGroupBody;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.repository.BatchRepository;
@@ -74,6 +76,7 @@ public class QuestionGroupService {
     private final int maxResourcesPerSession;
     private final int maxResourcesPerBatchSession;
     private final int maxTitleLength;
+    private final int maxQuestions;
     private final Timestamps timestamps;
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
@@ -92,6 +95,7 @@ public class QuestionGroupService {
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
         this.maxResourcesPerBatchSession = settings.coordination().maxResourcesPerBatchSession();
         this.maxTitleLength = settings.limits().maxTitleLength();
+        this.maxQuestions = settings.limits().maxQuestions();
         this.timestamps = new Timestamps(settings.timestampFormat());
     }
 
@@ -173,6 +177,98 @@ public class QuestionGroupService {
                             group.groupId(), group.programId(), group.sessionId(), rows.size(), user.userId());
                     return Mono.just(result(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
                             now, questions));
+                });
+    }
+
+    /**
+     * #3a Partial update: only what is sent changes. Questions in updateQuestions keep their questionId and position,
+     * addQuestions go at the end with new questionIds, removeQuestionIds are removed; title / description when given.
+     * Same checks, in the same order, as #3 Update (ids and body → may change this interaction → exists (404), not
+     * deleted (409 RTS_GROUP_DELETED), not launched (409 RTS_GROUP_LOCKED), unchanged since the caller's read (409
+     * RTS_CONFLICT)), then: every questionId must be a current question of this interaction and 1 to
+     * rtsapi.limits.max-questions questions must remain (400). Simultaneous saves: exactly one wins, as for #3.
+     */
+    public Mono<Map<String, Object>> patch(RequestUser user, String programId, String groupId,
+            PatchGroupBody.Request request) {
+        return Mono.fromCallable(() -> validator.validatePatch(programId, groupId, request))
+                .flatMap(change -> findForChange(user, change.programId(), change.sessionId(), change.groupId())
+                        .flatMap(group -> {
+                            if (Constants.STATUS_DELETED.equals(group.status())) {
+                                return Mono.error(deleted());
+                            }
+                            return requireNotLaunched(group).then(Mono.defer(() -> {
+                                if (!change.expectedUpdatedOn().equals(group.updatedOn())) {
+                                    log.debug("Patch: version mismatch: group={} sent={} stored={}",
+                                            group.groupId(), change.expectedUpdatedOn(), group.updatedOn());
+                                    return Mono.error(new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT,
+                                            Constants.MSG_GROUP_CHANGED));
+                                }
+                                return repository.findCurrentQuestions(group)
+                                        .flatMap(current -> applyPatch(user, group, change, current));
+                            }));
+                        }));
+    }
+
+    private Mono<Map<String, Object>> applyPatch(RequestUser user, StoredGroup group, GroupPatch change,
+            List<StoredQuestion> current) {
+        java.util.Set<UUID> currentIds = new java.util.HashSet<>();
+        current.forEach(q -> currentIds.add(q.questionId()));
+        List<String> errors = new ArrayList<>();
+        change.updates().keySet().stream().filter(id -> !currentIds.contains(id)).forEach(id -> errors.add(
+                String.format(Constants.VAL_NOT_A_QUESTION, Constants.KEY_UPDATE_QUESTIONS, id)));
+        change.removes().stream().filter(id -> !currentIds.contains(id)).forEach(id -> errors.add(
+                String.format(Constants.VAL_NOT_A_QUESTION, Constants.KEY_REMOVE_QUESTION_IDS, id)));
+        int remaining = current.size() - change.removes().size() + change.adds().size();
+        if (errors.isEmpty() && (remaining < 1 || remaining > maxQuestions)) {
+            errors.add(String.format(Constants.VAL_FINAL_QUESTIONS_COUNT, maxQuestions, remaining));
+        }
+        if (!errors.isEmpty()) {
+            return Mono.error(RtsApiException.invalid(String.join(Constants.VAL_SEPARATOR, errors)));
+        }
+        Instant now = nextVersion(group.updatedOn());
+        List<QuestionRow> edited = new ArrayList<>();
+        List<UUID> kept = new ArrayList<>();
+        List<Map<String, Object>> questions = new ArrayList<>();
+        for (StoredQuestion q : current) {
+            if (change.removes().contains(q.questionId())) {
+                continue;
+            }
+            NewQuestion n = change.updates().get(q.questionId());
+            if (n != null) {
+                edited.add(new QuestionRow(q.questionId(), n.type().name(), n.mode(), body(n), n.maxChars()));
+                questions.add(view(q.questionId(), n));
+            } else {
+                kept.add(q.questionId());
+                questions.add(storedView(group, q));
+            }
+        }
+        List<QuestionRow> added = new ArrayList<>();
+        List<String> addedIds = new ArrayList<>();
+        for (NewQuestion n : change.adds()) {
+            UUID questionId = ids.questionId();
+            added.add(new QuestionRow(questionId, n.type().name(), n.mode(), body(n), n.maxChars()));
+            questions.add(view(questionId, n));
+            addedIds.add(questionId.toString());
+        }
+        String title = change.title() != null ? change.title() : group.title();
+        String description = change.descriptionGiven() ? change.description() : group.description();
+        GroupChange row = new GroupChange(group.programId(), group.sessionId(), group.groupId(), title, description,
+                user.userId(), now);
+        GroupDocument doc = new GroupDocument(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
+                title, description, Constants.STATUS_ACTIVE, group.createdBy(), group.createdOn(), now);
+        return repository.patch(row, group.updatedOn(), edited, kept, added)
+                .flatMap(applied -> {
+                    if (!applied) {
+                        return lostTo(group);
+                    }
+                    indexer.index(doc).subscribe();
+                    log.info("Question group patched: group={} program={} session={} edited={} added={} removed={} "
+                            + "questions={} by={}", group.groupId(), group.programId(), group.sessionId(),
+                            edited.size(), added.size(), change.removes().size(), questions.size(), user.userId());
+                    Map<String, Object> result = result(group.groupId(), group.programId(), group.sessionId(),
+                            group.batchId(), now, questions);
+                    result.put(Constants.KEY_ADDED_QUESTION_IDS, addedIds);
+                    return Mono.just(result);
                 });
     }
 

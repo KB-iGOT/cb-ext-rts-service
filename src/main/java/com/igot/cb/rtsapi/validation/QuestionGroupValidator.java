@@ -6,10 +6,12 @@ import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.model.CopyGroupBody;
 import com.igot.cb.rtsapi.model.CreateGroupBody;
 import com.igot.cb.rtsapi.model.GroupCopy;
+import com.igot.cb.rtsapi.model.GroupPatch;
 import com.igot.cb.rtsapi.model.GroupSearch;
 import com.igot.cb.rtsapi.model.GroupUpdate;
 import com.igot.cb.rtsapi.model.NewGroup;
 import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
+import com.igot.cb.rtsapi.model.PatchGroupBody;
 import com.igot.cb.rtsapi.model.QuestionType;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
@@ -19,11 +21,15 @@ import java.net.URISyntaxException;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -90,6 +96,106 @@ public class QuestionGroupValidator {
         List<NewQuestion> questions = questions(errors, r.questions());
         errors.throwIfAny();
         return new GroupUpdate(programId, sessionId, groupId, updatedOn, title, description, questions);
+    }
+
+    /**
+     * #3a Partial update: ids from the path, sessionId and updatedOn from the body; title (left out = unchanged),
+     * description (left out = unchanged, "" = cleared); updateQuestions (questionId + complete content, same rules as
+     * create), addQuestions (same rules as create), removeQuestionIds. Each list at most rtsapi.limits.max-questions;
+     * a questionId at most once across updateQuestions and removeQuestionIds; at least one change. Whether the ids
+     * belong to this interaction, and the count after the change, are checked against the stored questions by the
+     * service.
+     */
+    public GroupPatch validatePatch(String programId, String groupId, PatchGroupBody.Request r) {
+        if (r == null) {
+            throw RtsApiException.invalid(String.format(Constants.VAL_REQUIRED, Constants.FIELD_REQUEST));
+        }
+        Errors errors = new Errors();
+        contentId(errors, Constants.KEY_PROGRAM_ID, programId);
+        contentId(errors, Constants.KEY_GROUP_ID, groupId);
+        String sessionId = contentId(errors, Constants.KEY_SESSION_ID, r.sessionId());
+        Instant updatedOn = timestamp(errors, Constants.KEY_UPDATED_ON, r.updatedOn());
+        String title = r.title() == null ? null
+                : text(errors, Constants.KEY_TITLE, r.title(), limits.maxTitleLength(), true);
+        boolean descriptionGiven = r.description() != null;
+        String description = descriptionGiven
+                ? text(errors, Constants.KEY_DESCRIPTION, r.description(), limits.maxDescriptionLength(), false)
+                : null;
+        Set<UUID> seen = new HashSet<>();
+        Map<UUID, NewQuestion> updates = new LinkedHashMap<>();
+        List<PatchGroupBody.UpdateQuestion> updateList = r.updateQuestions() == null ? List.of() : r.updateQuestions();
+        if (listSize(errors, Constants.KEY_UPDATE_QUESTIONS, updateList)) {
+            for (int i = 0; i < updateList.size(); i++) {
+                String at = String.format(Constants.FIELD_INDEX, Constants.KEY_UPDATE_QUESTIONS, i);
+                PatchGroupBody.UpdateQuestion u = updateList.get(i);
+                if (u == null) {
+                    errors.add(String.format(Constants.VAL_REQUIRED, at));
+                    continue;
+                }
+                UUID id = questionId(errors, child(at, Constants.KEY_QUESTION_ID), u.questionId(), seen);
+                NewQuestion q = question(errors, at, u.content());
+                if (id != null && q != null) {
+                    updates.put(id, q);
+                }
+            }
+        }
+        List<NewQuestion> adds = new ArrayList<>();
+        List<CreateGroupBody.Question> addList = r.addQuestions() == null ? List.of() : r.addQuestions();
+        if (listSize(errors, Constants.KEY_ADD_QUESTIONS, addList)) {
+            for (int i = 0; i < addList.size(); i++) {
+                NewQuestion q = question(errors, String.format(Constants.FIELD_INDEX, Constants.KEY_ADD_QUESTIONS, i),
+                        addList.get(i));
+                if (q != null) {
+                    adds.add(q);
+                }
+            }
+        }
+        Set<UUID> removes = new LinkedHashSet<>();
+        List<String> removeList = r.removeQuestionIds() == null ? List.of() : r.removeQuestionIds();
+        if (listSize(errors, Constants.KEY_REMOVE_QUESTION_IDS, removeList)) {
+            for (int i = 0; i < removeList.size(); i++) {
+                UUID id = questionId(errors, String.format(Constants.FIELD_INDEX, Constants.KEY_REMOVE_QUESTION_IDS, i),
+                        removeList.get(i), seen);
+                if (id != null) {
+                    removes.add(id);
+                }
+            }
+        }
+        if (r.title() == null && !descriptionGiven && updateList.isEmpty() && addList.isEmpty()
+                && removeList.isEmpty()) {
+            errors.add(Constants.VAL_NOTHING_TO_CHANGE);
+        }
+        errors.throwIfAny();
+        return new GroupPatch(programId, sessionId, groupId, updatedOn, title, descriptionGiven, description,
+                Collections.unmodifiableMap(updates), List.copyOf(adds), Collections.unmodifiableSet(removes));
+    }
+
+    /** A list of the partial update: at most rtsapi.limits.max-questions entries. False (error added) if longer. */
+    private boolean listSize(Errors errors, String field, List<?> list) {
+        if (list.size() > limits.maxQuestions()) {
+            errors.add(String.format(Constants.VAL_LIST_SIZE, field, limits.maxQuestions()));
+            return false;
+        }
+        return true;
+    }
+
+    /** A questionId (UUID, as returned by read), not given twice in the same request. */
+    private static UUID questionId(Errors errors, String field, String value, Set<UUID> seen) {
+        UUID id;
+        try {
+            id = value == null || value.length() != 36 ? null : UUID.fromString(value);
+        } catch (IllegalArgumentException e) {
+            id = null;
+        }
+        if (id == null) {
+            errors.add(String.format(Constants.VAL_QUESTION_ID, field));
+            return null;
+        }
+        if (!seen.add(id)) {
+            errors.add(String.format(Constants.VAL_DUPLICATE_QUESTION_ID, field));
+            return null;
+        }
+        return id;
     }
 
     /**

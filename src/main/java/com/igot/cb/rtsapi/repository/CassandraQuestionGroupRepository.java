@@ -79,8 +79,37 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
 
     @Override
     public Mono<Boolean> update(GroupChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
-        // 1. claim the new version on the group row (lightweight transaction). A logged batch can't carry the
-        // condition here: a conditional batch must stay in one partition, and the questions are in another table.
+        return claimVersion(c, expectedUpdatedOn)
+                .flatMap(applied -> !applied ? Mono.just(false)
+                        // 2. only the save that won writes the questions
+                        : findQuestions(c.programId(), c.groupId())
+                                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                                .map(StoredQuestion::questionId)
+                                .collectList()
+                                .flatMap(old -> replaceQuestions(c, old, questions))
+                                .thenReturn(true));
+    }
+
+    @Override
+    public Mono<Boolean> patch(GroupChange c, Instant expectedUpdatedOn, List<QuestionRow> edited, List<UUID> kept,
+            List<QuestionRow> added) {
+        return claimVersion(c, expectedUpdatedOn)
+                .flatMap(applied -> !applied ? Mono.just(false)
+                        // only the save that won writes the questions
+                        : findQuestions(c.programId(), c.groupId())
+                                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
+                                .map(StoredQuestion::questionId)
+                                .collectList()
+                                .flatMap(active -> patchQuestions(c, active, edited, kept, added))
+                                .thenReturn(true));
+    }
+
+    /**
+     * Claims the new version on the group row (lightweight transaction): title, description, updated_by, updated_on,
+     * only if the row is still ACTIVE and still at expectedUpdatedOn. A logged batch can't carry the condition here: a
+     * conditional batch must stay in one partition, and the questions are in another table.
+     */
+    private Mono<Boolean> claimVersion(GroupChange c, Instant expectedUpdatedOn) {
         Map<String, Object> group = new LinkedHashMap<>();
         group.put(Constants.TITLE, c.title());
         group.put(Constants.DESCRIPTION, c.description());
@@ -90,15 +119,61 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         expected.put(Constants.UPDATED_ON, expectedUpdatedOn);
         expected.put(Constants.STATUS, Constants.STATUS_ACTIVE);
         return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, group,
-                        groupKey(c.programId(), c.sessionId(), c.groupId()), expected)
-                .flatMap(applied -> !applied ? Mono.just(false)
-                        // 2. only the save that won writes the questions
-                        : findQuestions(c.programId(), c.groupId())
-                                .filter(q -> Constants.STATUS_ACTIVE.equals(q.status()))
-                                .map(StoredQuestion::questionId)
-                                .collectList()
-                                .flatMap(old -> replaceQuestions(c, old, questions))
-                                .thenReturn(true));
+                groupKey(c.programId(), c.sessionId(), c.groupId()), expected);
+    }
+
+    /**
+     * One logged batch in the group's question partition: edited rows in place (content, updated_by, updated_on),
+     * kept rows re-stamped (updated_on only), added rows inserted, every other ACTIVE row DELETED. created_by /
+     * created_on of existing rows are not touched.
+     */
+    private Mono<Void> patchQuestions(GroupChange c, List<UUID> active, List<QuestionRow> edited, List<UUID> kept,
+            List<QuestionRow> added) {
+        List<TableUpdate> updates = new ArrayList<>();
+        java.util.Set<UUID> stay = new java.util.HashSet<>(kept);
+        for (QuestionRow q : edited) {
+            stay.add(q.questionId());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put(Constants.TYPE, q.type());
+            m.put(Constants.MODE, q.mode());
+            m.put(Constants.BODY, q.body());
+            m.put(Constants.MAX_CHARS, q.maxChars());
+            m.put(Constants.STATUS, Constants.STATUS_ACTIVE);
+            m.put(Constants.UPDATED_BY, c.updatedBy());
+            m.put(Constants.UPDATED_ON, c.updatedOn());
+            updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION, m,
+                    questionKey(c.programId(), c.groupId(), q.questionId())));
+        }
+        for (UUID id : kept) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put(Constants.UPDATED_ON, c.updatedOn());
+            updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION, m,
+                    questionKey(c.programId(), c.groupId(), id)));
+        }
+        for (UUID id : active) {
+            if (!stay.contains(id)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put(Constants.STATUS, Constants.STATUS_DELETED);
+                m.put(Constants.UPDATED_BY, c.updatedBy());
+                m.put(Constants.UPDATED_ON, c.updatedOn());
+                updates.add(new TableUpdate(keyspace, Constants.TABLE_RTS_QUESTION, m,
+                        questionKey(c.programId(), c.groupId(), id)));
+            }
+        }
+        List<TableRecord> inserts = new ArrayList<>();
+        for (QuestionRow q : added) {
+            inserts.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION, questionRow(c.programId(),
+                    c.groupId(), q, Constants.STATUS_ACTIVE, c.updatedBy(), c.updatedOn())));
+        }
+        return cassandra.updateAndInsertRecords(updates, inserts);
+    }
+
+    private static Map<String, Object> questionKey(String programId, String groupId, UUID questionId) {
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put(Constants.PROGRAM_ID, programId);
+        key.put(Constants.GROUP_ID, groupId);
+        key.put(Constants.QUESTION_ID, questionId);
+        return key;
     }
 
     /**

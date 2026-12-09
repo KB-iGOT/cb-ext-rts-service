@@ -103,6 +103,50 @@ public class FakeQuestionGroupRepository implements QuestionGroupRepository {
         }));
     }
 
+    /** Partial updates that got through: edited / kept / added per call. */
+    public final List<List<QuestionRow>> patchedEdited = new ArrayList<>();
+
+    @Override
+    public Mono<Boolean> patch(GroupChange c, java.time.Instant expectedUpdatedOn, List<QuestionRow> edited,
+            List<UUID> kept, List<QuestionRow> added) {
+        updates.add(c);
+        return writeResult.then(Mono.fromSupplier(() -> {
+            beforeWrite.run();
+            String key = c.programId() + "|" + c.sessionId() + "|" + c.groupId();
+            StoredGroup g = groups.get(key);
+            if (g == null || !"ACTIVE".equals(g.status()) || !expectedUpdatedOn.equals(g.updatedOn())) {
+                return false;
+            }
+            groups.put(key, new StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(), c.title(),
+                    c.description(), g.sourceGroupId(), g.status(), g.createdBy(), g.createdOn(), c.updatedBy(),
+                    c.updatedOn()));
+            Map<UUID, QuestionRow> byId = new HashMap<>();
+            edited.forEach(r -> byId.put(r.questionId(), r));
+            Set<UUID> keep = new HashSet<>(kept);
+            List<StoredQuestion> next = new ArrayList<>();
+            for (StoredQuestion q : questions.getOrDefault(c.programId() + "|" + c.groupId(), List.of())) {
+                QuestionRow r = byId.get(q.questionId());
+                if (r != null) {
+                    next.add(new StoredQuestion(q.questionId(), r.type(), r.mode(), r.body(), r.maxChars(), "ACTIVE",
+                            c.updatedOn()));
+                } else if (keep.contains(q.questionId())) {
+                    next.add(new StoredQuestion(q.questionId(), q.type(), q.mode(), q.body(), q.maxChars(), q.status(),
+                            c.updatedOn()));
+                } else if ("ACTIVE".equals(q.status())) {
+                    next.add(new StoredQuestion(q.questionId(), q.type(), q.mode(), q.body(), q.maxChars(), "DELETED",
+                            c.updatedOn()));
+                } else {
+                    next.add(q);
+                }
+            }
+            added.forEach(r -> next.add(new StoredQuestion(r.questionId(), r.type(), r.mode(), r.body(),
+                    r.maxChars(), "ACTIVE", c.updatedOn())));
+            questions.put(c.programId() + "|" + c.groupId(), next);
+            patchedEdited.add(edited);
+            return true;
+        }));
+    }
+
     @Override
     public Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String by,
             java.time.Instant at) {
