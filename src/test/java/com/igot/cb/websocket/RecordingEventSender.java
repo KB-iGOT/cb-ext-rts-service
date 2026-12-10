@@ -7,13 +7,18 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Predicate;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** Tests: records the room events instead of sending them to Kafka; can be told to fail (Kafka down). */
+/**
+ * Tests: records the room events instead of sending them to Kafka; can be told to fail (Kafka down). Not there when a
+ * test turns Kafka on (rts.kafka.enabled=true, embedded broker): then the real KafkaEventSender sends them.
+ */
 @Component
 @Primary
+@ConditionalOnProperty(name = "rts.kafka.enabled", havingValue = "false")
 public class RecordingEventSender implements EventSender {
 
     public record Sent(String key, JsonNode event) {

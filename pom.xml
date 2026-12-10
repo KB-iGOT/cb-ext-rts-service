@@ -74,6 +74,12 @@
             <artifactId>reactor-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- embedded Kafka broker for the rts.response producer → consumer test -->
+        <dependency>
+            <groupId>org.springframework.kafka</groupId>
+            <artifactId>spring-kafka-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- Fails a test when a blocking call runs on a non-blocking (event-loop / parallel) thread -->
         <dependency>
             <groupId>io.projectreactor.tools</groupId>
