@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.integration.CachedProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
+import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
@@ -60,10 +61,24 @@ public class SourceResolver {
 
     /**
      * Steps 2-4 only: an interaction this session links in its metadata (from another session of the program or from
-     * another program). Used alone by #2 Read, where a session that doesn't link the interaction must not reach it.
+     * another program). The program is read here (cached); callers that already hold it use the ProgramView overload.
      */
     public Mono<StoredGroup> linked(String programId, String sessionId, String batchId, String groupId) {
-        return link(programId, sessionId, batchId, groupId)
+        return find(programId, programs.readDraftHierarchy(programId), sessionId, batchId, groupId);
+    }
+
+    /**
+     * As {@link #linked(String, String, String, String)}, with the program the caller has already read, so it is not
+     * read again. Used alone by #2 Read, where a session that doesn't link the interaction must not reach it.
+     */
+    public Mono<StoredGroup> linked(String programId, ProgramView program, String sessionId, String batchId,
+            String groupId) {
+        return find(programId, Mono.just(program), sessionId, batchId, groupId);
+    }
+
+    private Mono<StoredGroup> find(String programId, Mono<ProgramView> program, String sessionId, String batchId,
+            String groupId) {
+        return link(programId, program, sessionId, batchId, groupId)
                 .flatMap(link -> source(link, groupId))
                 .flatMap(at -> groups.findGroup(at.programId(), at.sessionId(), groupId))
                 .filter(g -> {
@@ -79,9 +94,9 @@ public class SourceResolver {
     }
 
     /** The session's entry for the interaction: the program's sessionResources first, then the batch's metadata. */
-    private Mono<Link> link(String programId, String sessionId, String batchId, String groupId) {
-        Mono<Link> inProgram = programs.readDraftHierarchy(programId)
-                .flatMap(p -> Mono.justOrEmpty(p.findSessionResource(sessionId, groupId)));
+    private Mono<Link> link(String programId, Mono<ProgramView> program, String sessionId, String batchId,
+            String groupId) {
+        Mono<Link> inProgram = program.flatMap(p -> Mono.justOrEmpty(p.findSessionResource(sessionId, groupId)));
         if (batchId == null) {
             return inProgram;
         }

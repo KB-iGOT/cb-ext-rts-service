@@ -805,7 +805,9 @@ class QuestionGroupControllerTest {
     void aLinkedInteractionOfAnotherProgramIsReadWithTheIdsWhereItIsUsed() throws Exception {
         storeOtherProgramGroup();
         linkInProgram(",\"sourceProgramId\":\"do_777\",\"sourceSessionId\":\"do_778\"");
+        programCalls.set(0);
         JsonNode cc = read(cc(), readBody("do_100", "do_301", null, "do_950"), 200).at("/result");
+        assertEquals(1, programCalls.get(), "the program is read once: the link is found in the program already read");
         assertEquals("From P1", cc.at("/title").asText());
         assertEquals("do_777", cc.at("/programId").asText(), "the interaction's own program");
         assertEquals("do_778", cc.at("/sessionId").asText());

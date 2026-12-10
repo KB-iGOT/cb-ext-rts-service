@@ -376,7 +376,8 @@ public class QuestionGroupService {
         return Mono.defer(() -> programs.readDraftHierarchy(programId))
                 .flatMap(program -> caller(user, programId, program)
                         .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
-                                .switchIfEmpty(Mono.defer(() -> sources.linked(programId, sessionId, batchId, groupId)))
+                                .switchIfEmpty(Mono.defer(() -> sources.linked(programId, program, sessionId, batchId,
+                                        groupId)))
                                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                                 .flatMap(group -> programId.equals(group.programId())
                                         ? allow(user, caller, group, false).thenReturn(group)
