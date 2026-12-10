@@ -410,6 +410,24 @@ public final class Constants {
     public static final String CONTENT_STATUS_RETIRED = "Retired";
     public static final String PRIMARY_CATEGORY_OFFLINE_SESSION = "Offline Session";
 
+    // ── "Use existing": where a linked interaction lives (session / batch metadata entries) ──────────
+    /** course_batch column holding the batch's JSON metadata (sessionDetails_v2 among it). */
+    public static final String BATCH_ATTRIBUTES = "batch_attributes";
+    public static final String BATCH_SESSION_DETAILS_V2 = "sessionDetails_v2";
+    public static final String BATCH_SESSION_RESOURCES = "resources";
+    /** Keys of a resource entry, as the portal writes them when an interaction is linked from elsewhere. */
+    public static final String RESOURCE_SOURCE_PROGRAM_ID = "sourceProgramId";
+    public static final String RESOURCE_SOURCE_SESSION_ID = "sourceSessionId";
+    /** The interaction id of a resource entry, under any of the names the portal has used. */
+    public static final List<String> RESOURCE_GROUP_ID_KEYS = List.of(KEY_GROUP_ID, LEGACY_KEY_GROUP_ID,
+            CONTENT_IDENTIFIER);
+    /** Largest batch_attributes value parsed (characters); a larger one is treated as having no link. */
+    public static final int MAX_BATCH_ATTRIBUTES_CHARS = 1_000_000;
+    /** Most entries looked at in one sessionDetails_v2 / resources list. */
+    public static final int MAX_METADATA_ENTRIES = 500;
+    /** Elasticsearch GET of one document: true when the document exists. */
+    public static final String ES_FOUND = "found";
+
     // ── Misc ──────────
     public static final String EMPTY = "";
     public static final String UNDERSCORE = "_";

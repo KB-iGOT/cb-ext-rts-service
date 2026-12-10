@@ -184,4 +184,15 @@ class ElasticsearchQuestionGroupSearchTest {
                 () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
     }
+
+    @Test
+    void aFoundDocumentGivesItsProgramAndSession() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(new QuestionGroupLocator.Location("do_1", "do_2"), ElasticsearchQuestionGroupSearch.location(
+                m.readTree("{\"found\":true,\"_source\":{\"programId\":\"do_1\",\"sessionId\":\"do_2\"}}")));
+        org.junit.jupiter.api.Assertions.assertNull(ElasticsearchQuestionGroupSearch.location(
+                m.readTree("{\"found\":false}")));
+        org.junit.jupiter.api.Assertions.assertNull(ElasticsearchQuestionGroupSearch.location(
+                m.readTree("{\"found\":true,\"_source\":{\"programId\":\"do_1\"}}")), "no session");
+    }
 }

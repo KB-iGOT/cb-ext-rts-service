@@ -72,6 +72,8 @@ public class QuestionGroupService {
     private final IdGenerator ids;
     private final ObjectMapper mapper;
     private final CoordinatorClient coordinators;
+    /** The interaction a session uses, also one linked from another program (#2 Read). */
+    private final SourceResolver sources;
     private final BatchRepository batches;
     private final int maxResourcesPerSession;
     private final int maxResourcesPerBatchSession;
@@ -81,7 +83,8 @@ public class QuestionGroupService {
 
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
             QuestionGroupRepository repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
-            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepository batches) {
+            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepository batches,
+            SourceResolver sources) {
         this.validator = validator;
         this.programs = programs;
         this.access = access;
@@ -92,6 +95,7 @@ public class QuestionGroupService {
         this.mapper = mapper;
         this.coordinators = coordinators;
         this.batches = batches;
+        this.sources = sources;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
         this.maxResourcesPerBatchSession = settings.coordination().maxResourcesPerBatchSession();
         this.maxTitleLength = settings.limits().maxTitleLength();
@@ -106,11 +110,15 @@ public class QuestionGroupService {
      * the program (also after the batch has ended), not by Content Creators. locked = LOCKED (launched in any batch session) or launched in a batch of this session (then it can no
      * longer be edited, only copied). Errors: 400 ids, 403, 404 program / interaction / batch, 409 RTS_GROUP_DELETED,
      * 503.
+     * <p>programId / sessionId may also be where the interaction is used rather than where it lives (another session of
+     * the program, or a link from another program, "Use existing"); batchId (optional) is then the batch whose metadata
+     * links it. See findReadable.
      */
-    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String groupId) {
+    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String batchId,
+            String groupId) {
         // ids are checked before anything is called with them (defer: the program read is built only after that)
-        return Mono.fromRunnable(() -> validator.validateGroupKey(programId, sessionId, groupId))
-                .then(Mono.defer(() -> findAllowed(user, programId, sessionId, groupId, false)))
+        return Mono.fromRunnable(() -> validator.validateReadKey(programId, sessionId, batchId, groupId))
+                .then(Mono.defer(() -> findReadable(user, programId, sessionId, batchId, groupId)))
                 .flatMap(group -> {
                     log.debug("Read: interaction found: group={} status={}", groupId, group.status());
                     if (Constants.STATUS_DELETED.equals(group.status())) {
@@ -120,7 +128,7 @@ public class QuestionGroupService {
                             repository.findCurrentQuestions(group)
                                     .map(qs -> qs.stream().map(q -> storedView(group, q)).toList()),
                             Constants.STATUS_LOCKED.equals(group.status()) ? Mono.just(true)
-                                    : repository.isLaunched(programId, sessionId, groupId))
+                                    : repository.isLaunched(group.programId(), group.sessionId(), groupId))
                             .map(t -> groupView(group, t.getT1(), t.getT2()));
                 });
     }
@@ -356,6 +364,26 @@ public class QuestionGroupService {
      * </ul>
      * Called only after the ids are validated; defer: the program read is built when this step is reached.
      */
+    /**
+     * #2 Read's lookup. The caller is checked on programId first (Content Creator, or coordinator / trainer of it).
+     * Then the interaction at programId / sessionId, with the per-interaction rules (allow); if it isn't there, one this
+     * session links in its metadata (SourceResolver.linked; a session that doesn't link it still gets 404): from another
+     * session of the same program (same rules), or from another program, readable by whoever may work on the session
+     * that links it (the caller check already done).
+     */
+    private Mono<StoredGroup> findReadable(RequestUser user, String programId, String sessionId, String batchId,
+            String groupId) {
+        return Mono.defer(() -> programs.readDraftHierarchy(programId))
+                .flatMap(program -> caller(user, programId, program)
+                        .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
+                                .switchIfEmpty(Mono.defer(() -> sources.linked(programId, program, sessionId, batchId,
+                                        groupId)))
+                                .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
+                                .flatMap(group -> programId.equals(group.programId())
+                                        ? allow(user, caller, group, false).thenReturn(group)
+                                        : Mono.just(group))));
+    }
+
     private Mono<StoredGroup> findAllowed(RequestUser user, String programId, String sessionId, String groupId,
             boolean change) {
         return Mono.defer(() -> programs.readDraftHierarchy(programId))

@@ -2,6 +2,8 @@ package com.igot.cb.rtsapi;
 
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.function.BiFunction;
 import reactor.core.publisher.Mono;
@@ -11,6 +13,8 @@ public class FakeBatchRepository implements BatchRepository {
 
     private final BiFunction<String, String, Mono<BatchView>> batches;
     public final Set<String> enrolments = new HashSet<>();
+    /** batch_attributes JSON by "programId|batchId". */
+    public final Map<String, String> attributes = new HashMap<>();
 
     public FakeBatchRepository(BiFunction<String, String, Mono<BatchView>> batches) {
         this.batches = batches;
@@ -19,6 +23,11 @@ public class FakeBatchRepository implements BatchRepository {
     @Override
     public Mono<BatchView> findBatch(String programId, String batchId) {
         return batches.apply(programId, batchId);
+    }
+
+    @Override
+    public Mono<String> findBatchAttributes(String programId, String batchId) {
+        return Mono.justOrEmpty(attributes.get(programId + "|" + batchId));
     }
 
     @Override

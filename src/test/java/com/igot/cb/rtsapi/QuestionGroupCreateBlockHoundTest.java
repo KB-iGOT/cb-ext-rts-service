@@ -22,6 +22,7 @@ import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
+import com.igot.cb.rtsapi.service.SourceResolver;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import com.igot.cb.rtsapi.support.RateLimiter;
 import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
@@ -102,11 +103,12 @@ class QuestionGroupCreateBlockHoundTest {
         QuestionGroupRepository repo = FAKE;
         QuestionGroupIndexer indexer = d -> Mono.empty();
         // built here, as Spring builds it at start-up (its one-time seeding / node-id I/O happens off the event loop)
+        FakeBatchRepository batches = new FakeBatchRepository(
+                (programId, batchId) -> Mono.error(new IllegalStateException("no batch read for a creator")));
         service = new QuestionGroupService(new QuestionGroupValidator(settings), programs, new AccessPolicy(settings),
                 repo, indexer, LIBRARY, new IdGenerator(), MAPPER, settings,
                 (programId, userToken) -> Mono.error(new IllegalStateException("no coordinator call for a creator")),
-                new FakeBatchRepository(
-                        (programId, batchId) -> Mono.error(new IllegalStateException("no batch read for a creator"))));
+                batches, new SourceResolver(programs, batches, repo, id -> Mono.empty(), MAPPER));
 
         // warm-up on this (blocking-allowed) thread: first-use class loading is not what this test is about
         run(token(), request()).block(Duration.ofSeconds(10));
@@ -147,7 +149,7 @@ class QuestionGroupCreateBlockHoundTest {
                 new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
                         "{\"text\":\"Q\"}", 100, "ACTIVE")));
         Map<String, Object> result = Mono.defer(() -> users.resolve(token)
-                        .flatMap(u -> service.read(u, "do_100", "do_300", "do_g1")))
+                        .flatMap(u -> service.read(u, "do_100", "do_300", null, "do_g1")))
                 .subscribeOn(Schedulers.parallel())
                 .block(Duration.ofSeconds(10));
         assertEquals(1, result.get("questionCount"));

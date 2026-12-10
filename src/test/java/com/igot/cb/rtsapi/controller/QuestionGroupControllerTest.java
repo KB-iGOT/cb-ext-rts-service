@@ -31,6 +31,8 @@ import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
 import com.igot.cb.rtsapi.service.QuestionGroupService;
+import com.igot.cb.rtsapi.search.QuestionGroupLocator;
+import com.igot.cb.rtsapi.service.SourceResolver;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import com.igot.cb.rtsapi.support.RateLimiter;
 import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
@@ -91,6 +93,8 @@ class QuestionGroupControllerTest {
     static final ObjectMapper MAPPER = new ObjectMapper();
 
     FakeQuestionGroupRepository repo = new FakeQuestionGroupRepository();
+    /** The library index's answer by group id (QuestionGroupLocator). */
+    final Map<String, QuestionGroupLocator.Location> locations = new HashMap<>();
     List<QuestionGroupRepository.GroupRow> savedGroups = repo.savedGroups;
     List<List<QuestionGroupRepository.QuestionRow>> savedQuestions = repo.savedQuestions;
     final List<QuestionGroupIndexer.GroupDocument> indexed = new ArrayList<>();
@@ -167,7 +171,8 @@ class QuestionGroupControllerTest {
         };
         QuestionGroupService service = new QuestionGroupService(new QuestionGroupValidator(settings), programClient,
                 new AccessPolicy(settings), repo, indexer, library, new IdGenerator(), MAPPER, settings,
-                coordinatorClient, batchRepository);
+                coordinatorClient, batchRepository, new SourceResolver(programClient, batchRepository, repo,
+                        id -> Mono.justOrEmpty(locations.get(id)), MAPPER));
         return WebTestClient.bindToController(
                 new QuestionGroupController(users, new RateLimiter(redis, settings), service, settings)).build();
     }
@@ -766,6 +771,75 @@ class QuestionGroupControllerTest {
         assertReadError(get(cc(), readPath("do_100", GROUP, "do_301"), 404), "RTS_NOT_FOUND");
         programs.set(id -> Mono.error(RtsApiException.notFound("Program not found")));
         assertReadError(get(cc(), readPath("do_100", GROUP, "do_300"), 404), "RTS_NOT_FOUND");
+    }
+
+    // ── #2 Read of an interaction used from elsewhere ("Use existing") ──────────
+
+    /** do_950 lives in program do_777, session do_778 (not do_100's). */
+    void storeOtherProgramGroup() {
+        repo.store(new QuestionGroupRepository.StoredGroup("do_777", "do_778", "do_950", null, "From P1", null, null,
+                "ACTIVE", "cc7", T0, "cc7", T0), List.of());
+    }
+
+    /** do_100's session do_301 links do_950 with these extra entry fields (JSON object members). */
+    void linkInProgram(String extra) throws Exception {
+        ProgramView view = ProgramView.of(MAPPER.readTree(PROGRAM_JSON.replace(
+                "\"identifier\": \"do_301\", \"primaryCategory\": \"Offline Session\", \"sessionResources\": [ {}, {}, {} ]",
+                "\"identifier\": \"do_301\", \"primaryCategory\": \"Offline Session\", \"sessionResources\": "
+                        + "[ {\"type\":\"LiveInteraction\",\"identifier\":\"do_950\"" + extra + "} ]")), MAPPER);
+        programs.set(id -> Mono.just(view));
+    }
+
+    String readBody(String programId, String sessionId, String batchId, String groupId) throws Exception {
+        Map<String, Object> req = new java.util.LinkedHashMap<>();
+        req.put("programId", programId);
+        req.put("sessionId", sessionId);
+        if (batchId != null) {
+            req.put("batchId", batchId);
+        }
+        req.put("rtsQuestionGroupId", groupId);
+        return MAPPER.writeValueAsString(Map.of("request", req));
+    }
+
+    @Test
+    void aLinkedInteractionOfAnotherProgramIsReadWithTheIdsWhereItIsUsed() throws Exception {
+        storeOtherProgramGroup();
+        linkInProgram(",\"sourceProgramId\":\"do_777\",\"sourceSessionId\":\"do_778\"");
+        programCalls.set(0);
+        JsonNode cc = read(cc(), readBody("do_100", "do_301", null, "do_950"), 200).at("/result");
+        assertEquals(1, programCalls.get(), "the program is read once: the link is found in the program already read");
+        assertEquals("From P1", cc.at("/title").asText());
+        assertEquals("do_777", cc.at("/programId").asText(), "the interaction's own program");
+        assertEquals("do_778", cc.at("/sessionId").asText());
+        assertEquals("From P1", read(pc(), readBody("do_100", "do_301", null, "do_950"), 200).at("/result/title")
+                .asText(), "a coordinator of the program that uses it");
+    }
+
+    @Test
+    void aBatchLinkIsReadWithTheBatchIdAndTheLibraryIndex() throws Exception {
+        storeOtherProgramGroup();
+        ((FakeBatchRepository) batchRepository).attributes.put("do_100|b1",
+                "{\"sessionDetails_v2\":[{\"sessionId\":\"do_301\",\"resources\":[{\"rtsQuestionGroupId\":\"do_950\"}]}]}");
+        locations.put("do_950", new QuestionGroupLocator.Location("do_777", "do_778"));
+        read(pc(), readBody("do_100", "do_301", null, "do_950"), 404);
+        assertEquals("From P1", read(pc(), readBody("do_100", "do_301", "b1", "do_950"), 200).at("/result/title")
+                .asText());
+    }
+
+    @Test
+    void anInteractionOfAnotherProgramIsNotReadWithoutALinkOrByOutsiders() throws Exception {
+        storeOtherProgramGroup();
+        locations.put("do_950", new QuestionGroupLocator.Location("do_777", "do_778"));
+        assertReadError(read(cc(), readBody("do_100", "do_301", null, "do_950"), 404), "RTS_NOT_FOUND");
+        linkInProgram(",\"sourceProgramId\":\"do_777\",\"sourceSessionId\":\"do_778\"");
+        assertReadError(read(cc(), readBody("do_100", "do_300", null, "do_950"), 404), "RTS_NOT_FOUND");
+        assertReadError(read(token("x9", List.of("PROGRAM_COORDINATOR")), readBody("do_100", "do_301", null,
+                "do_950"), 403), "RTS_FORBIDDEN");
+    }
+
+    @Test
+    void readRejectsABadBatchId() throws Exception {
+        assertReadError(read(cc(), readBody("do_100", "do_300", "b 1;", GROUP), 400), "RTS_INVALID_REQUEST");
     }
 
     @Test

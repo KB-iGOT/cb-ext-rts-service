@@ -11,6 +11,8 @@ import com.igot.cb.rtsapi.FakeBatchRepository;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestBatches;
 import com.igot.cb.rtsapi.TestSettings;
+import com.igot.cb.rtsapi.search.QuestionGroupLocator;
+import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.access.AccessPolicy;
 import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.RtsApiException;
@@ -48,6 +50,10 @@ class LaunchServiceTest {
             """;
 
     final FakeQuestionGroupRepository groups = new FakeQuestionGroupRepository();
+    /** Programs by id (do_100 set in setUp; tests add others). */
+    final Map<String, ProgramView> programs = new HashMap<>();
+    /** The library index's answer by group id (QuestionGroupLocator). */
+    final Map<String, QuestionGroupLocator.Location> locations = new HashMap<>();
     final FakeLaunches launches = new FakeLaunches();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final FakeBatchRepository batches = new FakeBatchRepository(
@@ -59,11 +65,14 @@ class LaunchServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM), MAPPER);
-        service = new LaunchService(id -> Mono.just(program), (p, token) -> Mono.just(members), batches, groups,
+        programs.put("do_100", program);
+        ProgramClient programClient = id -> Mono.justOrEmpty(programs.get(id));
+        service = new LaunchService(programClient, (p, token) -> Mono.just(members), batches, groups,
                 launches, d -> {
                     indexed.add(d);
                     return Mono.empty();
-                }, new AccessPolicy(TestSettings.settings()), new IdGenerator());
+                }, new AccessPolicy(TestSettings.settings()), new IdGenerator(),
+                new SourceResolver(programClient, batches, groups, id -> Mono.justOrEmpty(locations.get(id)), MAPPER));
         batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of()));
         batchRows.put("b2", TestBatches.running("do_100", "b2", "someone", List.of()));
         batchRows.put("bEnded", TestBatches.ended("do_100", "bEnded", "nlt1", List.of()));
@@ -161,6 +170,124 @@ class LaunchServiceTest {
         assertEquals("do_300", row.sourceSessionId(), "the session holding the group is recorded");
         assertEquals("do_100", row.sourceProgramId());
         assertEquals("LOCKED", status("do_300", "g1"));
+    }
+
+    // ── "Use existing" from another program (SourceResolver) ──────────
+
+    /** gx lives in program do_900, session do_901 (program-level unless batchId is given). */
+    void otherProgramGroup(String groupId, String batchId, String status) {
+        groups.store(new StoredGroup("do_900", "do_901", groupId, batchId, "From P1", null, null, status, "cc9", V1,
+                "cc9", V1), List.of());
+    }
+
+    /** do_100's session do_301 lists these sessionResources entries (JSON array). */
+    void programLinks(String resourcesJson) throws Exception {
+        programs.put("do_100", ProgramView.of(MAPPER.readTree("""
+                { "identifier": "do_100", "createdBy": "cc1",
+                  "batchSettings": [ { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] } ],
+                  "children": [ { "identifier": "do_300", "primaryCategory": "Offline Session" },
+                                { "identifier": "do_301", "primaryCategory": "Offline Session",
+                                  "sessionResources": %s } ] }
+                """.formatted(resourcesJson)), MAPPER));
+    }
+
+    /** Batch b1's batch_attributes lists these resources under session do_301 (JSON array). */
+    void batchLinks(String resourcesJson) {
+        batches.attributes.put("do_100|b1", """
+                {"enableQR":false,"sessionDetails_v2":[{"sessionId":"do_300","resources":[]},
+                 {"sessionId":"do_301","resources":%s}]}""".formatted(resourcesJson));
+    }
+
+    @Test
+    void aGroupOfAnotherProgramLinkedInTheProgramIsLaunchedWithItsSourceRecorded() throws Exception {
+        otherProgramGroup("gx", null, "ACTIVE");
+        programLinks("""
+                [{"type":"LiveInteraction","identifier":"gx","sourceProgramId":"do_900","sourceSessionId":"do_901"}]""");
+        Launched l = service.launch(pc(), target("b1", "do_301", "gx")).block();
+        assertEquals("LIVE", l.liveStatus());
+        assertEquals("From P1", l.title());
+        LaunchRepository.Launch row = launches.rows.get("do_100|do_301|b1|gx");
+        assertEquals("do_900", row.sourceProgramId(), "where the group lives");
+        assertEquals("do_901", row.sourceSessionId());
+        assertEquals("LOCKED", groups.findGroup("do_900", "do_901", "gx").map(StoredGroup::status).block(),
+                "locked at its own row, so everywhere");
+    }
+
+    @Test
+    void aBatchLinkWithoutSourceProgramIdIsFoundThroughTheLibraryIndex() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        batchLinks("""
+                [{"resourceType":"Live Interaction","groupId":"gx","sourceSessionId":"do_901"}]""");
+        locations.put("gx", new QuestionGroupLocator.Location("do_900", "do_901"));
+        assertEquals("OK", code(service.launch(pc(), target("b1", "do_301", "gx"))));
+        assertEquals("do_900", launches.rows.get("do_100|do_301|b1|gx").sourceProgramId());
+    }
+
+    @Test
+    void eachKeyNameOfTheEntryIsAccepted() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        locations.put("gx", new QuestionGroupLocator.Location("do_900", "do_901"));
+        for (String key : List.of("rtsQuestionGroupId", "groupId", "identifier")) {
+            batchLinks("[{\"%s\":\"gx\"}]".formatted(key));
+            assertEquals("OK", code(service.join(pc(), target("b1", "do_301", "gx"), null, false)), key);
+        }
+    }
+
+    @Test
+    void aGroupOfAnotherProgramThatTheSessionDoesNotLinkIsNotFound() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        locations.put("gx", new QuestionGroupLocator.Location("do_900", "do_901"));
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gx"))),
+                "knowing the id is not enough");
+        batchLinks("""
+                [{"rtsQuestionGroupId":"gx"}]""");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_300", "gx"))),
+                "linked in another session of the batch only");
+        assertTrue(launches.rows.isEmpty());
+    }
+
+    @Test
+    void aLinkedGroupMustBeProgramLevelAndNotDeleted() throws Exception {
+        otherProgramGroup("gBatch", "b9", "ACTIVE");
+        otherProgramGroup("gDel", null, "DELETED");
+        programLinks("""
+                [{"identifier":"gBatch","sourceProgramId":"do_900","sourceSessionId":"do_901"},
+                 {"identifier":"gDel","sourceProgramId":"do_900","sourceSessionId":"do_901"}]""");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gBatch"))),
+                "a batch interaction of another program is not reusable");
+        assertEquals("RTS_GROUP_DELETED", code(service.launch(pc(), target("b1", "do_301", "gDel"))));
+    }
+
+    @Test
+    void theIndexMustAgreeWithTheEntrysSession() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        batchLinks("""
+                [{"rtsQuestionGroupId":"gx","sourceSessionId":"do_999"}]""");
+        locations.put("gx", new QuestionGroupLocator.Location("do_900", "do_901"));
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gx"))));
+    }
+
+    @Test
+    void unreadableOrMissingBatchMetadataIsNoLink() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        locations.put("gx", new QuestionGroupLocator.Location("do_900", "do_901"));
+        batches.attributes.put("do_100|b1", "{not json");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gx"))));
+        batches.attributes.put("do_100|b1", "{\"sessionDetails_v2\":\"oops\"}");
+        assertEquals("RTS_NOT_FOUND", code(service.launch(pc(), target("b1", "do_301", "gx"))));
+    }
+
+    @Test
+    void aLinkedGroupRunsPerBatchAndLearnersJoinAsUsual() {
+        otherProgramGroup("gx", null, "ACTIVE");
+        batchLinks("""
+                [{"rtsQuestionGroupId":"gx","sourceProgramId":"do_900","sourceSessionId":"do_901"}]""");
+        Target t = target("b1", "do_301", "gx");
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        batches.enrolments.add("u1|do_100|b1");
+        Launched joined = service.join(learner("u1"), t, rtsCode, false).block();
+        assertEquals("PARTICIPANT", joined.role());
+        assertEquals("From P1", joined.title(), "title read from the source recorded in the launch row");
     }
 
     @Test

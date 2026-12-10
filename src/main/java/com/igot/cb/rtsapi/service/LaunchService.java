@@ -66,10 +66,12 @@ public class LaunchService {
     private final QuestionGroupIndexer indexer;
     private final AccessPolicy access;
     private final IdGenerator ids;
+    /** The interaction of a run, also one linked from another program ("Use existing"). */
+    private final SourceResolver sources;
 
     public LaunchService(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
             QuestionGroupRepository groups, LaunchRepository launches, QuestionGroupIndexer indexer,
-            AccessPolicy access, IdGenerator ids) {
+            AccessPolicy access, IdGenerator ids, SourceResolver sources) {
         this.programs = programs;
         this.coordinators = coordinators;
         this.batches = batches;
@@ -78,6 +80,7 @@ public class LaunchService {
         this.indexer = indexer;
         this.access = access;
         this.ids = ids;
+        this.sources = sources;
     }
 
     /**
@@ -152,11 +155,12 @@ public class LaunchService {
     }
 
     /**
-     * The group, in whichever session of the program holds it (reuse within the program). A batch interaction runs only
-     * in its own batch and session.
+     * The group: in whichever session of the program holds it (reuse within the program), else one of another program
+     * that this batch session links (SourceResolver). A batch interaction runs only in its own batch and session. The
+     * launch row then records where the group lives as its source.
      */
     private Mono<StoredGroup> group(Target t) {
-        return groups.findGroupInProgram(t.programId(), t.groupId())
+        return sources.resolve(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                 .flatMap(g -> {
                     if (Constants.STATUS_DELETED.equals(g.status())) {

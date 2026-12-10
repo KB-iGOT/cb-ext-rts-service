@@ -10,7 +10,8 @@ import com.igot.cb.rtsapi.common.Constants;
  */
 public record ReadGroupBody(String id, String ver, JsonNode ts, JsonNode params, Request request) {
 
-    public record Request(String programId, String sessionId,
+    /** batchId: optional, the batch whose metadata links the interaction when it is used from elsewhere. */
+    public record Request(String programId, String sessionId, String batchId,
             @JsonProperty(Constants.KEY_GROUP_ID) String groupId) {
     }
 }
