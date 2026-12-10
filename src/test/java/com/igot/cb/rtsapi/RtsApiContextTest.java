@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.igot.cb.IdentityVerifier;
 import com.igot.cb.RtsSettings;
+import com.igot.cb.rtsapi.config.ResponseConsumerSettings;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.controller.QuestionGroupController;
 import java.time.Duration;
@@ -28,7 +29,7 @@ class RtsApiContextTest {
 
     @Configuration
     @ComponentScan("com.igot.cb.rtsapi")
-    @EnableConfigurationProperties(RtsApiSettings.class)
+    @EnableConfigurationProperties({RtsApiSettings.class, ResponseConsumerSettings.class})
     static class Scan {
     }
 
@@ -36,6 +37,8 @@ class RtsApiContextTest {
     void beansWireAndSettingsBind() {
         new ApplicationContextRunner()
                 .withInitializer(new ConfigDataApplicationContextInitializer())
+                // the Kafka consumer needs Spring Boot's Kafka beans; RtsResponseKafkaFlowTest starts it with a broker
+                .withPropertyValues("rtsapi.response-consumer.enabled=false")
                 .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class))
                 .withUserConfiguration(Scan.class)
                 .withBean(IdentityVerifier.class, () -> authorization -> Mono.empty())

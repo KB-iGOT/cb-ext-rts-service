@@ -17,6 +17,7 @@ public final class Constants {
     public static final String TABLE_RTS_QUESTION_GROUP = "rts_question_group";
     public static final String TABLE_RTS_QUESTION = "rts_question";
     public static final String TABLE_RTS_SESSION_LINK = "rts_session_link";
+    public static final String TABLE_RTS_RESPONSE = "rts_response";
 
     // ── Cassandra columns ──────────
     public static final String PROGRAM_ID = "program_id";
@@ -49,6 +50,42 @@ public final class Constants {
     public static final String JOINED_COUNT = "joined_count";
     public static final String SOURCE_PROGRAM_ID = "source_program_id";
     public static final String SOURCE_SESSION_ID = "source_session_id";
+    // rts_response (written by the rts.response consumer, Tech Design 4.6.1)
+    public static final String USER_ID = "user_id";
+    public static final String USER_NAME = "user_name";
+    public static final String ANSWER = "answer";
+    public static final String IS_CORRECT = "is_correct";
+    public static final String ANSWERED_ON = "answered_on";
+    public static final String PUSH_SEQ = "push_seq";
+    public static final String CLOSED_ON = "closed_on";
+    public static final String CLOSED_REASON = "closed_reason";
+    // rts_session_link end of a live session, also written by the rts.response consumer (columns above)
+    public static final String RESPONDER_COUNT = "responder_count";
+
+    // ── rts.response events (Kafka, from the WebSocket module; Tech Design 4.6.1) ──────────
+    public static final String EVT_QUESTION_RESPONSES = "RTS_QUESTION_RESPONSES";
+    public static final String EVT_SESSION_ENDED = "RTS_SESSION_ENDED";
+    public static final String EVT_EID = "eid";
+    public static final String EVT_EVENT_ID = "eventId";
+    public static final String EVT_PROGRAM_ID = "programId";
+    public static final String EVT_BATCH_ID = "batchId";
+    public static final String EVT_SESSION_ID = "sessionId";
+    /** The interaction id in the event (= KEY_GROUP_ID); events queued before the rename carry LEGACY_KEY_GROUP_ID. */
+    public static final String EVT_GROUP_ID = "rtsQuestionGroupId";
+    public static final String EVT_QUESTION_ID = "questionId";
+    public static final String EVT_PUSH_SEQ = "pushSeq";
+    public static final String EVT_CLOSED_REASON = "closedReason";
+    public static final String EVT_CLOSED_ON = "closedOn";
+    public static final String EVT_RESPONSES = "responses";
+    public static final String EVT_USER_ID = "userId";
+    public static final String EVT_NAME = "name";
+    public static final String EVT_ANSWER = "answer";
+    public static final String EVT_IS_CORRECT = "isCorrect";
+    public static final String EVT_ANSWERED_ON = "answeredOn";
+    public static final String EVT_END_REASON = "endReason";
+    public static final String EVT_ENDED_ON = "endedOn";
+    public static final String EVT_ENDED_BY = "endedBy";
+    public static final String EVT_JOINED_COUNT = "joinedCount";
 
     // ── CQL fragments (CassandraUtil) ──────────
     public static final String INSERT_INTO = "INSERT INTO ";

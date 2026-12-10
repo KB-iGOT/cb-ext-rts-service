@@ -71,6 +71,33 @@ The load generator, `scripts/k6-rts-load.js` and the old `?room=&clientId=&role=
   until Kafka acknowledges it and re-sent in order by any pod (`RoomEvents`). `RTS_KAFKA_ENABLED=false` only logs
   them (docker compose); set `KAFKA_BOOTSTRAP_SERVERS` everywhere else.
 
+## rts.response consumer (REST module, Tech Design 4.6.2)
+
+`RtsResponseConsumer` (Spring Kafka, group `rts-api-persister`, `rtsapi.response-consumer.*`) reads the events above
+and writes Cassandra with `RtsResponseWriter`:
+
+- `RTS_QUESTION_RESPONSES` → one `rts_response` row per learner ((program, batch, session, group), question, user):
+  user_name, answer JSON, is_correct, answered_on, push_seq, closed_on, closed_reason. Nothing for a question nobody answered.
+- `RTS_SESSION_ENDED` → the batch's `rts_session_link` row: live_status ENDED, ended_on, ended_by, end_reason,
+  joined_count, responder_count (distinct learners in the response partition, recounted). The WebSocket module also
+  writes the end fields when the room ends (`LaunchService.end`, once); this write carries the same values, plus
+  responder_count, so the row is complete whichever is written first.
+- The interaction id is read from `rtsQuestionGroupId`; events queued before the rename carry `groupId` and are
+  still read.
+- Every pod joins the group; one room's events share a key, so they are written in order.
+- Kafka client set-up as in the other iGOT services (`KafkaConsumerConfiguration`: String key and value, offsets
+  committed automatically, `kafka.offset.reset.value`, `kafka.max.poll.*`, `kafka.auto.commit.interval.ms`).
+- Fire and forget: an event that fails (Cassandra down or slow, or an event that can't be read) is logged at ERROR
+  with its key, partition and offset, and the consumer goes on. It is not retried; while the topic keeps it, it can
+  be read again from that partition and offset. Every write uses the full primary key, so writing an event again
+  changes nothing. Unknown event types are skipped.
+- Topic to create: `rts.response` (12 partitions, 7 days). Off with `RTS_KAFKA_ENABLED=false`
+  (or `RTSAPI_RESPONSE_CONSUMER_ENABLED=false` to run only the producer on a pod).
+- Cassandra: `rts_response` and the end columns of `rts_session_link` are in `scripts/dev/rts-response.cql`.
+- Not yet: the Elasticsearch `responseCount` of the library (the index has no such field yet).
+
+`RtsResponseKafkaFlowTest` runs a live session over WebSockets through an embedded Kafka broker to the consumer.
+
 ## Try it with friends
 
 `docker compose up --build -d`, then open `http://<your-ip>:8000` (nginx spreading people over two pods; `:8080`/`:8081` are the pods directly): a page to join as the coordinator or a learner.
@@ -217,6 +244,7 @@ need Redis (run them locally before pushing).
 | `ValidateController`, `SessionAccess`: `DemoSessionAccess`, `JoinPasses` | #14 validate: token, role and live status, one-time pass; the pass is used up when the socket opens (`RtsWebSocketHandler`, close 4401 if not valid) |
 | `RoomKeys` | roomKey from the four ids |
 | `RoomEvents`, `EventSender`: `KafkaEventSender`, `LogEventSender` | Kafka events per closed question and at the end, through the Redis outbox |
+| `rtsapi.events`: `RtsResponseConsumer`, `RtsResponseWriter`; `rtsapi.config.KafkaConsumerConfiguration` | the rts.response consumer: Cassandra writes, failures logged |
 | `OriginFilter` | refuses sockets from web origins not in `rts.auth.allowed-origins` |
 | `IdentityVerifier`: `JwtIdentityVerifier`, `DemoIdentityVerifier` | who is calling #14 (Keycloak token, or demo) |
 | `AuthStore`: `RedisAuthStore` | one-time passes |
