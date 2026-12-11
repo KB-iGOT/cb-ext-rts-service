@@ -93,6 +93,16 @@ and writes Cassandra with `RtsResponseWriter`:
   changes nothing. Unknown event types are skipped.
 - Topic to create: `rts.response` (12 partitions, 7 days). Off with `RTS_KAFKA_ENABLED=false`
   (or `RTSAPI_RESPONSE_CONSUMER_ENABLED=false` to run only the producer on a pod).
+- Environment variables, named as in sunbird-lms-service so DevOps uses the same `{{kafka_urls}}`
+  (set them in the service's env template in the devops repo, like `sunbird_lms-service.env`):
+
+  | Variable | Default | Meaning |
+  |---|---|---|
+  | `kafka_urls` | `localhost:9092` | Broker list, e.g. `{{kafka_urls}}` (as in `sunbird_lms-service.env`) |
+  | `kafka_topics_rts_response` | `rts.response` | Topic, e.g. `{{env}}.rts.response` |
+  | `kafka_linger_ms` | `5` | Producer linger |
+  | `RTS_KAFKA_ENABLED` | `true` | `false` only where there is no Kafka |
+  | `RTSAPI_RESPONSE_CONSUMER_ENABLED` | `RTS_KAFKA_ENABLED` | `false` to run only the producer |
 - Cassandra: `rts_response` and the end columns of `rts_session_link` are in `scripts/dev/rts-response.cql`.
 - Not yet: the Elasticsearch `responseCount` of the library (the index has no such field yet).
 
