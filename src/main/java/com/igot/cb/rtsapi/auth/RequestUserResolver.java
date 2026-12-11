@@ -2,12 +2,9 @@ package com.igot.cb.rtsapi.auth;
 
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.IdentityVerifier;
-import com.igot.cb.RtsSettings;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -19,26 +16,17 @@ import reactor.core.publisher.Mono;
 @Component
 public class RequestUserResolver {
 
-    private static final Logger log = LoggerFactory.getLogger(RequestUserResolver.class);
     private static final int MAX_TOKEN_LENGTH = 8192;
 
     private final IdentityVerifier verifier;
     private final RtsApiSettings settings;
-    private final boolean jwtIdentity;
 
-    public RequestUserResolver(IdentityVerifier verifier, RtsApiSettings settings, RtsSettings rtsSettings) {
+    public RequestUserResolver(IdentityVerifier verifier, RtsApiSettings settings) {
         this.verifier = verifier;
         this.settings = settings;
-        this.jwtIdentity = Constants.IDENTITY_JWT.equalsIgnoreCase(rtsSettings.auth().identity());
-        if (!jwtIdentity && !settings.allowDemoIdentity()) {
-            log.warn("rts.auth.identity is not jwt: every /rts/v1 REST call will be refused (rtsapi.allow-demo-identity=false)");
-        }
     }
 
     public Mono<RequestUser> resolve(String token) {
-        if (!jwtIdentity && !settings.allowDemoIdentity()) {
-            return Mono.error(RtsApiException.unauthorized());
-        }
         if (token == null || token.isBlank() || token.length() > MAX_TOKEN_LENGTH) {
             return Mono.error(RtsApiException.unauthorized());
         }

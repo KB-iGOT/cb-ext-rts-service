@@ -17,11 +17,14 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 
 /** LLD §4.4: after END every key of the survey expires within rts.room.ttl-after-end (1 h), not 12 h. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev"})
+        properties = {})
 class RedisKeyLifetimeTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -66,7 +69,7 @@ class RedisKeyLifetimeTest {
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
+        return new Client("ws://localhost:" + port + "/ws?pass=" + TestPasses.forRoom(authStore, code, user, role),
                 mapper);
     }
 }

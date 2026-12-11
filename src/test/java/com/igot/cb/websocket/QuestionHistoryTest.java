@@ -21,7 +21,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
  * how many answered, whether results were shown / the answer revealed, and the results. Learners get no history.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev", "rts.room.pc-wait-timeout=5s", "rts.room.start-on-pc-join=false"})
+        properties = {"rts.room.pc-wait-timeout=5s", "rts.room.start-on-pc-join=false"})
 class QuestionHistoryTest {
 
     @BeforeAll
@@ -34,6 +34,9 @@ class QuestionHistoryTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -116,7 +119,7 @@ class QuestionHistoryTest {
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
+        return new Client("ws://localhost:" + port + "/ws?pass=" + TestPasses.forRoom(authStore, code, user, role),
                 mapper);
     }
 }

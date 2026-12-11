@@ -141,8 +141,7 @@ public class SessionManager {
     /** Counts the socket in the survey (false = refused, participant limit) and subscribes this pod to it. */
     Mono<Boolean> join(Conn c) {
         // recorded before it is counted, so if this pod crashes right after, another pod still counts it out
-        Mono<Boolean> admit = c.legacy ? Mono.just(true)
-                : presence.add(c).then(store.rememberIds(c.code, c.ids)).then(c.stage ? Mono.just(true)
+        Mono<Boolean> admit = presence.add(c).then(store.rememberIds(c.code, c.ids)).then(c.stage ? Mono.just(true)
                         : c.coordinator ? store.pcJoin(c.code, c.connId).thenReturn(true)
                         : store.join(c.code, c.userId, c.name, room.maxParticipants()).map(n -> n >= 0));
         return admit.flatMap(ok -> {
@@ -151,7 +150,7 @@ public class SessionManager {
             }
             c.joined = true;
             local.computeIfAbsent(c.code, k -> ConcurrentHashMap.newKeySet()).add(c);
-            return (c.legacy ? Mono.<Void>empty() : bus.subscribe(c.code)).thenReturn(true);
+            return bus.subscribe(c.code).thenReturn(true);
         });
     }
 
@@ -161,10 +160,6 @@ public class SessionManager {
      * ENDED room gets SESSION_STATE ENDED and is closed.
      */
     Mono<Void> onJoined(Conn c) {
-        if (c.legacy) {
-            c.send(frames.raw(map("type", "CONNECTED", "pod", pod)));
-            return Mono.empty();
-        }
         String code = c.code;
         if (c.coordinator) {
             return store.view(code).flatMap(v -> {
@@ -292,7 +287,7 @@ public class SessionManager {
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */
     Mono<Void> onLeft(Conn c, String reason) {
         removeLocal(c);
-        if (!c.joined || c.legacy) {
+        if (!c.joined) {
             return Mono.empty();
         }
         String code = c.code;
@@ -364,10 +359,6 @@ public class SessionManager {
             c.send(frames.error(null, "BAD_MESSAGE", "Not valid JSON"));
             return Mono.empty();
         }
-        if (!msg.has("event") && msg.has("type")) {
-            legacy(c, msg, text);
-            return Mono.empty();
-        }
         String event = msg.path("event").asText("");
         String requestId = msg.hasNonNull("requestId") ? msg.get("requestId").asText() : null;
         JsonNode data = msg.path("data");
@@ -413,26 +404,6 @@ public class SessionManager {
     private Mono<Void> forbidden(Conn c, String event, String requestId, String message) {
         c.send(frames.fail(event, requestId, null, "FORBIDDEN", message));
         return Mono.empty();
-    }
-
-    /** Old protocol: a trainer's {"type":"QUESTION",...} is relayed as-is to this pod's legacy sockets of the room. */
-    private void legacy(Conn c, JsonNode msg, String text) {
-        String type = msg.path("type").asText();
-        if (!c.coordinator || !"QUESTION".equals(type)) {
-            log.info("IGNORED pod={} client={} type={}", pod, c.userId, type);
-            return;
-        }
-        Set<Conn> set = local.getOrDefault(c.code, Set.of());
-        log.info("PUBLISH pod={} trainer={} room={} eventId={} localRoomSize={}", pod, c.userId, c.code,
-                msg.path("eventId").asText(), set.size());
-        byte[] frame = text.getBytes(StandardCharsets.UTF_8);
-        long t0 = System.nanoTime();
-        for (Conn o : set) {
-            if (o.legacy) {
-                o.send(frame);
-            }
-        }
-        stats.fanout(System.nanoTime() - t0);
     }
 
     // ================================================================ coordinator
@@ -842,7 +813,7 @@ public class SessionManager {
         List<String> failed = new ArrayList<>();
         List<Conn> matched = new ArrayList<>();
         for (Conn c : set) {
-            if (c.legacy || !matches(e.target(), c)) {
+            if (!matches(e.target(), c)) {
                 continue;
             }
             matched.add(c);
@@ -904,7 +875,7 @@ public class SessionManager {
     private void liveStatsTick() {
         for (Set<Conn> set : local.values()) {
             for (Conn pc : set) {
-                if (!pc.coordinator || pc.legacy || !pc.isOpen()) {
+                if (!pc.coordinator || !pc.isOpen()) {
                     continue;
                 }
                 store.view(pc.code).filter(v -> v.status() == Status.LIVE && v.current() != null)

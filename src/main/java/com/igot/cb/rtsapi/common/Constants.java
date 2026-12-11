@@ -442,7 +442,6 @@ public final class Constants {
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";
-    public static final String IDENTITY_JWT = "jwt";
 
     // ── content-service program hierarchy (JSON keys / values) ──────────
     public static final String CONTENT_RESULT = "result";

@@ -26,12 +26,15 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
  * and with a shorter dead-after this pod would take their (live) pods for dead.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev", "rts.pod.heartbeat=300ms", "rts.pod.dead-after=15s",
+        properties = {"rts.pod.heartbeat=300ms", "rts.pod.dead-after=15s",
                 "rts.room.pc-wait-timeout=3s"})
 class RedisPodCrashTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -127,7 +130,7 @@ class RedisPodCrashTest {
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role
-                + "&name=" + user, mapper);
+        return new Client("ws://localhost:" + port + "/ws?pass=" + TestPasses.forRoom(authStore, code, user, role),
+                mapper);
     }
 }

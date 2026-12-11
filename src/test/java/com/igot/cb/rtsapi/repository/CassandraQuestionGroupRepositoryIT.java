@@ -30,7 +30,7 @@ class CassandraQuestionGroupRepositoryIT {
     void createReadUpdateDeleteAgainstTheRealTables() {
         String dc = System.getenv().getOrDefault("RTS_IT_CASSANDRA_DC", "datacenter1");
         String ks = System.getenv().getOrDefault("RTS_IT_CASSANDRA_KEYSPACE", "sunbird_courses");
-        RtsApiSettings s = new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
+        RtsApiSettings s = new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"),
                 new RtsApiSettings.Cassandra(List.of(System.getenv("RTS_IT_CASSANDRA").split(",")), dc, ks,
                         System.getenv("RTS_IT_CASSANDRA_USERNAME"), System.getenv("RTS_IT_CASSANDRA_PASSWORD"),
                         Duration.ofSeconds(5), null),

@@ -14,14 +14,13 @@ Redis, so sockets on different service pods participate in the same room.
 |---|---|
 | Validate caller and obtain a join pass | `POST /rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate` |
 | Open the WebSocket (default path) | `GET /ws?pass=<single-use-pass>` |
-| Return client authentication settings | `GET /auth-config` |
 
 Public paths may be rewritten by the proxy in front of the service. The actual WebSocket path is configurable with
 `rts.ws.path`; the validate path is the controller route shown above.
 
 ### 1.1 Validation and join pass
 
-In the default `rts.auth.mode=pass`, call validate before every connection and reconnection:
+Call validate before every connection and reconnection:
 
 ```http
 POST /rtsapi/v1/program/do_P1/batch/B1/session/S1/groups/grp_A/validate
@@ -60,19 +59,15 @@ The pass stores the caller's user ID/name, role, view, program/batch/session/gro
 short-lived (`rts.auth.pass-ttl`, 60 seconds by default) and removed when first consumed. Reconnects require a new
 validate request and pass.
 
-`GET /auth-config` reports the active mode and identity configuration for clients. Do not use its response as a
-substitute for server-side authorization.
-
-`rts.auth.identity=jwt` verifies a Keycloak-style JWT using the configured public key/JWKS and issuer settings.
-`identity=demo` accepts the unsigned demo identity and is for local demonstrations only.
+The token is always a Keycloak RS256 access token, verified with the realm key (`/keys/` folder, public key or JWKS
+URL) and the issuer settings; unsigned or otherwise unverifiable tokens get 401.
 
 ### 1.2 Current access implementation and error responses
 
-`SessionAccess` is the authorization boundary. The currently supplied `DemoSessionAccess` implementation is
-explicitly incomplete for real batches: it uses the token's coordinator role and a Redis live marker, but does not
-check batch state, session/group placement, enrolment, or join codes. LAUNCH sets that marker once; a learner needs
-the marker to be live. This REST marker is separate from the WebSocket room transition performed by `START_SESSION`.
-Use an implementation with real roster/access checks before relying on pass mode for production authorization.
+`SessionAccess` is the authorization boundary, implemented by `CassandraSessionAccess`: coordinators of the program
+(cb-ext), rights on the batch, the batch running today, the group placed on this batch session, enrolment and the
+join code. LAUNCH sets the batch session LIVE once in `rts_session_link`; a learner needs it LIVE. This is separate
+from the WebSocket room transition performed by `START_SESSION`.
 
 Validation errors are returned in the platform envelope with these status mappings:
 
@@ -85,25 +80,10 @@ Validation errors are returned in the platform envelope with these status mappin
 | 409 | `RTS_SESSION_NOT_LIVE`, `RTS_RUN_ENDED`, `RTS_BATCH_CLOSED` |
 | 503 | `RTS_TRY_AGAIN` |
 
-The demo access implementation currently emits `RTS_FORBIDDEN`, `RTS_SESSION_NOT_LIVE`, and `RTS_RUN_ENDED`; the
-other codes are mapped for access implementations that provide those checks.
+`RTS_INVALID_CODE` (400, wrong join code), `RTS_BATCH_NOT_STARTED` (409) and `RTS_GROUP_DELETED` (409) are also
+returned by these checks.
 
-### 1.3 Dev and legacy connection modes
-
-`rts.auth.mode=dev` disables passes and authentication checks. It is only for local development and load testing.
-The WebSocket query may provide:
-
-```text
-/ws?programId=P1&batchId=B1&sessionId=S1&groupId=grp_A
-   &userId=asha&role=PARTICIPANT&name=Asha
-```
-
-`view=STAGE` is available for a coordinator. `roomKey=...` or the older `rtsCode=...` can name a room directly
-instead of the four IDs. Kafka room events require complete room IDs.
-
-The old `room=...&clientId=...&role=trainer|learner` form is also accepted in dev mode for compatibility with the
-legacy scripts. On those sockets, a trainer's `{"type":"QUESTION",...}` frame is relayed unchanged to legacy
-participants connected to the same pod and room; that legacy relay is not the current cross-pod survey protocol.
+### 1.3 Origin check and refused sockets
 
 Before the upgrade, `OriginFilter` rejects a browser `Origin` not present in `rts.auth.allowed-origins` with HTTP
 403 and `ORIGIN_NOT_ALLOWED`. An empty allow-list disables the check; requests without an `Origin` header are also

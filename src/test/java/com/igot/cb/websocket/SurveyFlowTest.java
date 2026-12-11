@@ -2,7 +2,6 @@ package com.igot.cb.websocket;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,7 +19,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 
 /** The whole survey over real sockets: wait, start, push, answer, stop, results, reveal, PC drop, end. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev", "rts.room.pc-wait-timeout=2s", "rts.room.max-participants=2", "rts.room.start-on-pc-join=false"})
+        properties = {"rts.room.pc-wait-timeout=2s", "rts.room.max-participants=2", "rts.room.start-on-pc-join=false"})
 class SurveyFlowTest {
 
     @BeforeAll
@@ -33,6 +32,9 @@ class SurveyFlowTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -127,6 +129,8 @@ class SurveyFlowTest {
     @Test
     void pausedSurveyEndsWhenPcDoesNotReturn() throws Exception {
         Client l = connect(run + "S2", "l1", "PARTICIPANT");
+        // in the room before the PC starts it, else it gets SESSION_STATE LIVE instead of SESSION_STARTED
+        assertEquals("WAITING", l.next("SESSION_STATE").at("/data/status").asText());
         Client pc = connect(run + "S2", "pc", "COORDINATOR");
         pc.send("START_SESSION", Map.of());
         l.next("SESSION_STARTED");
@@ -246,22 +250,11 @@ class SurveyFlowTest {
         assertEquals(0, left.at("/data/connected").asInt());
     }
 
-    @Test
-    void legacyQuestionRelay() throws Exception {
-        Client trainer = connectRaw("/ws?room=" + run + "LEG&clientId=trainer&role=trainer");
-        Client learner = connectRaw("/ws?room=" + run + "LEG&clientId=l1&role=learner");
-        assertNotNull(learner.nextWhere("type", "CONNECTED"));
-        trainer.nextWhere("type", "CONNECTED");
-        trainer.sendRaw("{\"type\":\"QUESTION\",\"eventId\":\"E1\",\"payload\":\"hi\"}");
-        assertEquals("E1", learner.nextWhere("type", "QUESTION").path("eventId").asText());
-    }
-
     // ---------------------------------------------------------------- tiny client
 
-    /** Dev mode: the room's ids in the URL (the group id is the test's room name); roomKey is computed. */
+    /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */
     private Client connect(String code, String user, String role) {
-        return connectRaw("/ws?programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + code + "&userId=" + user
-                + "&role=" + role + "&name=" + user);
+        return connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", code, user, role, null));
     }
 
     static List<Map<String, String>> opts(String... texts) {

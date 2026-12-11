@@ -30,19 +30,11 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kaf
     }
 
     /**
-     * mode: pass (a socket opens only with a one-time pass from #14 validate) or dev (identity and room ids from the
-     * URL, no checks: local and load tests only). identity: how #14 checks the caller's token
-     * (x-authenticated-user-token): jwt (Keycloak access token) or demo (unsigned demo token, laptop demo only).
-     * passTtl: life of a pass. access: how #14 decides the role and the session's live status: demo (role from the
-     * token, live status in Redis; until the Cassandra checks of the REST module are built). wsUrl: returned to the
-     * client. allowedOrigins: browser origins allowed to open the socket (empty: any).
+     * Sockets open only with a one-time pass from #14 validate; the caller of #14 is checked with the Keycloak token
+     * (jwt). passTtl: life of a pass. wsUrl: returned to the client. allowedOrigins: browser origins allowed to open
+     * the socket (empty: any).
      */
-    public record Auth(String mode, String identity, Jwt jwt, Duration passTtl, String access, String wsUrl,
-            List<String> allowedOrigins) {
-
-        public boolean passes() {
-            return !"dev".equalsIgnoreCase(mode);
-        }
+    public record Auth(Jwt jwt, Duration passTtl, String wsUrl, List<String> allowedOrigins) {
     }
 
     /**
@@ -50,12 +42,9 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kaf
      * keysDir: a folder with one key file per realm key, named by its kid (accesstoken.publickey.basepath=/keys/, as
      * every iGOT service has it; the token's kid picks the key); publicKey: one key (base64, as Keycloak shows it);
      * jwksUri: the realm's certs URL. issuer: expected iss; if empty, ssoUrl + "realms/" + ssoRealm (sso.url and
-     * sso.realm, as the other iGOT services check it); if those are empty too, not checked. roleClaim: where the
-     * token keeps the user's roles, as a dot path (e.g. realm_access.roles); coordinatorRoles: any of these makes the
-     * user a coordinator (PC).
+     * sso.realm, as the other iGOT services check it); if those are empty too, not checked.
      */
-    public record Jwt(String keysDir, String publicKey, String jwksUri, String issuer, String ssoUrl, String ssoRealm,
-            String roleClaim, List<String> coordinatorRoles) {
+    public record Jwt(String keysDir, String publicKey, String jwksUri, String issuer, String ssoUrl, String ssoRealm) {
 
         /** The iss a token must carry, or null when not checked. */
         public String expectedIssuer() {

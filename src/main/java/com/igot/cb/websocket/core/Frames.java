@@ -59,10 +59,6 @@ public class Frames {
         return bytes(n);
     }
 
-    public byte[] raw(Object value) {
-        return bytes(mapper.valueToTree(value));
-    }
-
     private byte[] result(String request, String requestId, String roomId, String status, Object data, String code,
             String message) {
         ObjectNode n = mapper.createObjectNode();

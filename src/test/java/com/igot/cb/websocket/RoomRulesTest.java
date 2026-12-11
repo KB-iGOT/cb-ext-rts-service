@@ -24,7 +24,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
  * grace), Stage View read-only, and the Kafka events (one per closed question, then the end).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev", "rts.room.pc-wait-timeout=2s", "rts.kafka.retry-after=1s",
+        properties = {"rts.room.pc-wait-timeout=2s", "rts.kafka.retry-after=1s",
                 "rts.pod.heartbeat=500ms"})
 class RoomRulesTest {
 
@@ -37,6 +37,9 @@ class RoomRulesTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -172,8 +175,8 @@ class RoomRulesTest {
         Client pc = started(g);
         Client asha = connect(g, "asha", "PARTICIPANT");
         asha.next("SESSION_STATE");
-        Client stage = connectRaw("programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + g
-                + "&userId=pc&role=COORDINATOR&name=pc&view=STAGE");
+        Client stage = connectRaw("pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "pc",
+                "COORDINATOR", "STAGE"));
         JsonNode st = stage.next("SESSION_STATE");
         assertEquals("STAGE", st.at("/data/view").asText());
         assertEquals("LIVE", st.at("/data/status").asText());
@@ -279,8 +282,7 @@ class RoomRulesTest {
     }
 
     private Client connect(String g, String user, String role) {
-        return connectRaw("programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + g + "&userId=" + user + "&role="
-                + role + "&name=" + user);
+        return connectRaw("pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, user, role, null));
     }
 
     private Client connectRaw(String query) {

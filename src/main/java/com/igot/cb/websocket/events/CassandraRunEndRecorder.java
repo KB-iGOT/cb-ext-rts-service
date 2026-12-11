@@ -6,13 +6,11 @@ import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** rts.auth.access=cassandra: the launch row becomes ENDED once (see LaunchService.end). */
+/** The launch row becomes ENDED once (see LaunchService.end). */
 @Component
-@ConditionalOnProperty(name = "rts.auth.access", havingValue = "cassandra")
 public class CassandraRunEndRecorder implements RunEndRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(CassandraRunEndRecorder.class);

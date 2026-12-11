@@ -31,7 +31,7 @@ import org.springframework.kafka.test.context.EmbeddedKafka;
  * written, is logged and skipped, and the consumer goes on with the next event.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "rts.auth.mode=dev", "rts.kafka.enabled=true", "rtsapi.response-consumer.enabled=true",
+        "rts.kafka.enabled=true", "rtsapi.response-consumer.enabled=true",
         "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}", "rtsapi.response-consumer.concurrency=2"})
 @EmbeddedKafka(partitions = 3, topics = {"rts.response"})
 class RtsResponseKafkaFlowTest {
@@ -52,6 +52,9 @@ class RtsResponseKafkaFlowTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -166,8 +169,8 @@ class RtsResponseKafkaFlowTest {
     }
 
     private Client connect(String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?programId=do_P1&batchId=" + batch
-                + "&sessionId=S1&rtsQuestionGroupId=grp_A&userId=" + user + "&role=" + role + "&name=" + user, mapper);
+        return new Client("ws://localhost:" + port + "/ws?pass="
+                + TestPasses.forIds(authStore, "do_P1", batch, "S1", "grp_A", user, role, null), mapper);
     }
 
     private static void await(BooleanSupplier done) throws InterruptedException {

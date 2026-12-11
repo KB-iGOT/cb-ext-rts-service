@@ -26,7 +26,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -88,17 +87,6 @@ public class ValidateController {
         this.settings = settings;
     }
 
-    /** For the demo page: whether sockets need passes, and which kind of token to send. */
-    @GetMapping("/auth-config")
-    public Map<String, Object> config() {
-        RtsSettings.Jwt jwt = settings.auth().jwt();
-        boolean demo = "demo".equals(settings.auth().identity());
-        List<String> pc = jwt == null || jwt.coordinatorRoles() == null ? List.of() : jwt.coordinatorRoles();
-        return map("mode", passes.enabled() ? "pass" : "dev", "identity", settings.auth().identity(),
-                "roleClaim", demo && jwt != null ? jwt.roleClaim() : null,
-                "coordinatorRole", demo && !pc.isEmpty() ? pc.get(0).trim() : null);
-    }
-
     /** #14 (contract): POST /rts/v1/live-interaction/connect, ids in the body. */
     @PostMapping(VALIDATE_PATH)
     public Mono<ResponseEntity<Map<String, Object>>> validate(
@@ -127,9 +115,6 @@ public class ValidateController {
                 || !(AuthStore.DECK.equals(view) || AuthStore.STAGE.equals(view))) {
             return Mono.just(error(new RtsError("RTS_INVALID_REQUEST",
                     "action must be LAUNCH or JOIN, view DECK or STAGE; ids and rtsCode well formed"), msgId));
-        }
-        if (!passes.enabled()) {
-            return Mono.just(error(new RtsError("RTS_INVALID_REQUEST", "rts.auth.mode=dev: no passes"), msgId));
         }
         String token = userToken != null && !userToken.isBlank() ? "Bearer " + userToken.trim() : authorization;
         return identity.verify(token)

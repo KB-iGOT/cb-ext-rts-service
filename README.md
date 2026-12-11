@@ -5,7 +5,7 @@ their answers as they come in. The coordinator controls questions, answer timing
 
 Real Time Survey (RTS) WebSocket server. Survey state lives in **Redis**, shared by every pod, so any pod serves
 any PC or learner and a pod restart does not lose a survey. Redis is required: there is no in-memory mode.
-It speaks the protocol of the HLD (§9). The client-side load generator is in `loadgen/`.
+It speaks the protocol of the HLD (§9).
 Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 
 ## What it does
@@ -27,34 +27,29 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 
 ## Who is connecting: #14 validate and one-time passes (Tech Design 4.4)
 
-The role is never taken from the client. `rts.auth.mode=pass` (default):
+The role is never taken from the client. Every socket opens the same way; there is no other mode:
 
 1. `POST /rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate` with
    `{"request": {"action": "LAUNCH" | "JOIN", "view": "DECK" | "STAGE", "rtsCode": "…"}}` and the caller's token in
    `x-authenticated-user-token` (portal: uiproxy adds it at `/apis/proxies/v8/rtsapi/v1/…`; app: Kong). **userId and
-   name come from the token** (RS256, realm public key `RTS_AUTH_JWT_PUBLIC_KEY` or JWKS URL `RTS_AUTH_JWT_JWKS_URI`,
-   issuer `RTS_AUTH_JWT_ISSUER`). Then `SessionAccess` decides the role and the live status: today only
-   `RTS_AUTH_ACCESS=demo` exists (role from the token's roles at `RTS_AUTH_JWT_ROLE_CLAIM` /
-   `RTS_AUTH_JWT_COORDINATOR_ROLES`; LAUNCH sets the session LIVE once, kept in Redis; learners need LIVE; no
-   batch, enrolment or join-code checks). The Cassandra checks of the REST module replace it. Reply (platform
-   envelope) `result: {pass, expiresIn, wsUrl, role, view, liveStatus, launchedOn, userName, roomKey}`; errors 401
-   `RTS_UNAUTHORIZED`, 403 `RTS_FORBIDDEN`, 409 `RTS_SESSION_NOT_LIVE` / `RTS_RUN_ENDED`, 400 `RTS_INVALID_REQUEST`.
+   name come from the Keycloak token** (RS256, checked with the realm key: the `/keys/` folder at
+   `accesstoken.publickey.basepath`, `RTS_AUTH_JWT_PUBLIC_KEY` / `KEYCLOAK_PUBLIC_KEY`, or `RTS_AUTH_JWT_JWKS_URI`;
+   issuer `RTS_AUTH_JWT_ISSUER`, else sso.url + realm). Then `CassandraSessionAccess` (`LaunchService`) decides the
+   role and the live status: coordinators of the program (cb-ext), rights on the batch, the batch running today, the
+   group placed on this batch session, enrolment and the join code; LAUNCH sets the batch session LIVE once in
+   `rts_session_link`; learners need LIVE. Reply (platform envelope)
+   `result: {pass, expiresIn, wsUrl, role, view, liveStatus, launchedOn, userName, roomKey}`; errors 401
+   `RTS_UNAUTHORIZED`, 403 `RTS_FORBIDDEN` / `RTS_NOT_ENROLLED`, 409 `RTS_SESSION_NOT_LIVE` / `RTS_RUN_ENDED`, 400
+   `RTS_INVALID_REQUEST` / `RTS_INVALID_CODE`.
 2. `wss://host/rts/ws?pass=...`. The pass `{userId, name, role, view, programId, batchId, sessionId, groupId,
    roomKey}` is used up when the socket opens (Redis `GETDEL`, any pod); a missing, used or expired pass gets
    `ERROR UNAUTHORIZED`, then close **4401**, so the client calls #14 again. Identity, room and role come only
    from the pass. roomKey = first 22 characters of base64url(SHA-256(programId|batchId|sessionId|groupId)).
 3. Every connection uses a new pass: a reconnect is step 1 again (action JOIN), and the server matches it to the
-   same person by user id (same answers, current state).
+   same person by user id (same answers, current state). A coordinator may instead reconnect with
+   `/ws?resume=...` (the resume token in its `SESSION_STATE`, up to `rts.auth.resume-max-age`).
 
-Demo settings (docker compose): `RTS_AUTH_IDENTITY=demo` takes an unsigned token (alg `none`) with the same claims,
-read the same way but not checked (the demo page builds it from the name and role you pick).
 `RTS_AUTH_ALLOWED_ORIGINS` limits which web origins may open a socket.
-
-`rts.auth.mode=dev` (`RTS_AUTH_MODE=dev`) is for local and load tests only: identity and room from the URL with no
-checks, `ws://host:8080/ws?programId=P1&batchId=B1&sessionId=S1&groupId=grp_A&userId=asha&role=PARTICIPANT|COORDINATOR&name=Asha`
-(`&view=STAGE` for Stage View; `roomKey=` or the older `rtsCode=` name the room directly, but then no Kafka events).
-The load generator, `scripts/k6-rts-load.js` and the old `?room=&clientId=&role=trainer|learner` form
-(`scripts/poc_test.py`, `scripts/pod_load_test.py`) need it.
 
 ## Room rules and Kafka events (Protocol §17)
 
@@ -69,7 +64,7 @@ The load generator, `scripts/k6-rts-load.js` and the old `?room=&clientId=&role=
 - Kafka topic `rts.response` (key `programId|batchId|sessionId|groupId`): `RTS_QUESTION_RESPONSES` once per
   question close (all its answers, `isCorrect` for GRADED), then `RTS_SESSION_ENDED`. Each event is kept in Redis
   until Kafka acknowledges it and re-sent in order by any pod (`RoomEvents`). `RTS_KAFKA_ENABLED=false` only logs
-  them (docker compose); set `KAFKA_BOOTSTRAP_SERVERS` everywhere else.
+  them; the broker list is `kafka_urls` (below).
 
 ## rts.response consumer (REST module, Tech Design 4.6.2)
 
@@ -132,19 +127,17 @@ data the same way (`ReportService.load`: the interaction's questions, locked at 
 `rts_response` partition), so the tab and the files show the same numbers. Kong: covered by the connect route
 (`/rts/v1/live-interaction*`); uiproxy needs the three paths in its whitelist.
 
-## Try it with friends
-
-`docker compose up --build -d`, then open `http://<your-ip>:8000` (nginx spreading people over two pods; `:8080`/`:8081` are the pods directly): a page to join as the coordinator or a learner.
-Step-by-step test with 10+ people (browser or terminal, laptop or dev): [docs/TESTING-WITH-FRIENDS.md](docs/TESTING-WITH-FRIENDS.md).
-
 ## Build, test, run
 
 ```bash
 docker run -d -p 6379:6379 redis:7       # tests and the service need Redis
 mvn clean package                      # runs the tests (whole survey over real sockets, on Redis)
-RTS_AUTH_IDENTITY=demo RTS_KAFKA_ENABLED=false POD_NAME=local-1 PORT=8081 \
-    java -jar target/cb-ext-rts-service.jar   # Redis on localhost:6379, demo auth, no Kafka
+RTS_AUTH_JWT_PUBLIC_KEY=<realm key> kafka_urls=<broker:9092> POD_NAME=local-1 PORT=8081 \
+    java -jar target/cb-ext-rts-service.jar   # Redis on localhost:6379; #14 also needs Cassandra and cb-ext
 ```
+
+The tests open every socket with a one-time pass (`TestPasses` writes it as #14 does) and sign tokens with a test
+realm key (`TestTokens`), so they run the same code paths as real clients.
 
 `POD_NAME` is only a label for logs and `/stats` (default `local-1`). In Kubernetes it is set from the pod name.
 
@@ -157,25 +150,8 @@ RTS_AUTH_IDENTITY=demo RTS_KAFKA_ENABLED=false POD_NAME=local-1 PORT=8081 \
 | `GET /actuator/prometheus` | the same as `rts_*` metrics plus JVM metrics, for Grafana |
 | log | one `STATS ...` line every 10 s |
 
-Load comes from the client-side load generator in [`loadgen/`](loadgen/README.md), a separate Maven project
-(not built by the root pom). `scripts/capacity_ramp.py` steps it up and writes one CSV row per step:
-
-```bash
-mvn -f loadgen/pom.xml package
-# terminal 1: pod-sized server (1 core, 1.5 GB heap)
-RTS_AUTH_MODE=dev POD_NAME=pod-1cpu PORT=8080 taskset -c 0 java -Xmx1500m -jar target/cb-ext-rts-service.jar
-# terminal 2: load generator (separate JVM)
-java -Xmx6g -jar loadgen/target/cb-ext-rts-loadgen.jar
-# terminal 3: ramp (reads the pod's /stats through the load generator)
-python3 scripts/capacity_ramp.py --loadgen http://localhost:7017 --ws-url ws://localhost:8080/ws \
-    --start 20 --step 30 --max 140 --cpu-limit 1
-```
-
-A step fails when: connect failures > 0.5 %, any socket dropped, push → learner p95 > 500 ms, CPU > 80 % of the
-limit, heap > 85 %, or a slow client was dropped. One source IP gets about 28k client ports to one address; past
-that locally add `--source-ip 127.0.0.1 --source-ip 127.0.0.2 ...`, in Kubernetes see below.
-
-Measured on a laptop (28 Oct 2026), 1 core, 1.5 GB heap, a question every 30 s, MIX types:
+Measured on a laptop (28 Oct 2026, with the former load generator, since removed), 1 core, 1.5 GB heap, a question
+every 30 s, MIX types:
 
 | Live sessions × 200 | Sockets | push p95 / p99 | answer p95 | CPU cores | Heap used | Verdict |
 |---|---|---|---|---|---|---|
@@ -185,28 +161,6 @@ Measured on a laptop (28 Oct 2026), 1 core, 1.5 GB heap, a question every 30 s, 
 | 380 | 76,000 | 220 / 508 ms | 384 ms | 0.34 | 1,232 MB (85 %) | GC 10 % of time |
 
 Memory, not CPU, is the limit: about 17–20 KB per socket, so heap size decides sessions per pod.
-
-## Load test in the dev cluster
-
-`scripts/dev-loadtest.sh` deploys, next to the real service and never on top of it, a load-test copy of the service
-(`cb-ext-rts-service-loadtest`, `RTS_AUTH_MODE=dev`: the load generator connects without join passes), a throwaway
-Redis for it, and the load generator; it then runs the test from your machine through one port-forward
-(templates in `k8s/loadtest/`). Needs `kubectl` on the dev namespace, `curl`, `python3`; for the image, `mvn` and
-`docker` with push rights.
-
-```bash
-export NAMESPACE=<dev namespace> REGISTRY=<registry> TAG=<service image tag>
-scripts/dev-loadtest.sh build-loadgen      # once: build and push the load generator image
-scripts/dev-loadtest.sh deploy             # REPLICAS=1 CPU=1 MEMORY=2Gi by default (per pod, requests == limits)
-scripts/dev-loadtest.sh smoke              # 10 surveys x 200 sockets for 5 min, a line every 10 s, PASS / FAIL
-scripts/dev-loadtest.sh ramp               # +20 surveys per step until a limit breaks; one CSV row per step
-scripts/dev-loadtest.sh cleanup            # removes everything it deployed
-```
-
-Every setting is an environment variable (`SESSIONS`, `LEARNERS`, `DURATION`, `START`, `STEP`, `MAX`, `HOLD`,
-`REPLICAS`, `REDIS=external` with `REDIS_HOST`/`REDIS_PASSWORD` to load a real Redis, …); `scripts/dev-loadtest.sh`
-without arguments lists them. With `LOADGEN_URL`, `WS_URL` and `TARGET_HTTP` it runs against a load generator and a
-service on this machine instead (no cluster).
 
 ## Where the survey state lives: Redis
 
@@ -275,12 +229,12 @@ need Redis (run them locally before pushing).
 | `SessionManager` | the protocol: change the state in the store, then announce it on the bus; timers, live stats, ping sweep |
 | `SessionStore`: `RedisSessionStore` | survey state in Redis, changed with Lua scripts |
 | `SessionBus`: `RedisSessionBus` | survey events to every pod with sockets of the survey |
-| `ValidateController`, `SessionAccess`: `DemoSessionAccess`, `JoinPasses` | #14 validate: token, role and live status, one-time pass; the pass is used up when the socket opens (`RtsWebSocketHandler`, close 4401 if not valid) |
+| `ValidateController`, `SessionAccess`: `CassandraSessionAccess`, `JoinPasses` | #14 validate: token, role and live status, one-time pass; the pass is used up when the socket opens (`RtsWebSocketHandler`, close 4401 if not valid) |
 | `RoomKeys` | roomKey from the four ids |
 | `RoomEvents`, `EventSender`: `KafkaEventSender`, `LogEventSender` | Kafka events per closed question and at the end, through the Redis outbox |
 | `rtsapi.events`: `RtsResponseConsumer`, `RtsResponseWriter`; `rtsapi.config.KafkaConsumerConfiguration` | the rts.response consumer: Cassandra writes, failures logged |
 | `OriginFilter` | refuses sockets from web origins not in `rts.auth.allowed-origins` |
-| `IdentityVerifier`: `JwtIdentityVerifier`, `DemoIdentityVerifier` | who is calling #14 (Keycloak token, or demo) |
+| `IdentityVerifier`: `JwtIdentityVerifier` | who is calling #14 and the REST APIs (Keycloak token) |
 | `AuthStore`: `RedisAuthStore` | one-time passes |
 | `PodPresence`: `RedisPodPresence` | pod heartbeat and socket records, so a crashed pod's sockets are counted out |
 | `SessionView`, `Results`, `RtsError` | state snapshots, result bodies, request errors |
