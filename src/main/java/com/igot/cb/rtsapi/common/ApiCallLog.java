@@ -8,7 +8,10 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import reactor.core.publisher.Mono;
 
@@ -40,6 +43,37 @@ public final class ApiCallLog {
      */
     public static Mono<ResponseEntity<Map<String, Object>>> run(String apiId, String msgId, Map<String, Object> ids,
             Mono<RequestUser> caller, Function<RequestUser, Mono<Map<String, Object>>> call) {
+        return execute(apiId, msgId, ids, caller, call, result -> {
+            for (String f : RESULT_FIELDS) {
+                Object v = result.get(f);
+                if (v != null && !(v instanceof Map) && !(v instanceof Iterable)) {
+                    ids.putIfAbsent(f, v);
+                }
+            }
+            return ApiResponses.ok(apiId, msgId, result);
+        }, error -> error);
+    }
+
+    /**
+     * As {@link #run}, for an API that returns a file (e.g. a zip report): the file as an attachment, with its size in
+     * the log line; errors are the JSON envelope as for every other API.
+     */
+    public static Mono<ResponseEntity<Object>> runFile(String apiId, String msgId, Map<String, Object> ids,
+            Mono<RequestUser> caller, Function<RequestUser, Mono<ApiFile>> call) {
+        return execute(apiId, msgId, ids, caller, call, file -> {
+            ids.put(Constants.KEY_BYTES, file.content().length);
+            return ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(file.contentType()))
+                    .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                            .filename(file.fileName()).build().toString())
+                    .<Object>body(file.content());
+        }, error -> ResponseEntity.status(error.getStatusCode()).headers(error.getHeaders())
+                .<Object>body(error.getBody()));
+    }
+
+    private static <R, B> Mono<ResponseEntity<B>> execute(String apiId, String msgId, Map<String, Object> ids,
+            Mono<RequestUser> caller, Function<RequestUser, Mono<R>> call, Function<R, ResponseEntity<B>> ok,
+            Function<ResponseEntity<Map<String, Object>>, ResponseEntity<B>> failed) {
         return Mono.defer(() -> {
             long start = System.nanoTime();
             AtomicReference<String> userId = new AtomicReference<>();
@@ -47,15 +81,10 @@ public final class ApiCallLog {
                     .doOnNext(u -> userId.set(u.userId()))
                     .flatMap(call)
                     .map(result -> {
-                        for (String f : RESULT_FIELDS) {
-                            Object v = result.get(f);
-                            if (v != null && !(v instanceof Map) && !(v instanceof Iterable)) {
-                                ids.putIfAbsent(f, v);
-                            }
-                        }
+                        ResponseEntity<B> response = ok.apply(result);
                         log.info(LINE, apiId, msgId, safe(userId.get()), fields(ids), HttpStatus.OK.value(),
                                 Constants.EMPTY, millis(start));
-                        return ApiResponses.ok(apiId, msgId, result);
+                        return response;
                     })
                     .onErrorResume(e -> {
                         ResponseEntity<Map<String, Object>> response = ApiResponses.error(apiId, msgId, e);
@@ -70,7 +99,7 @@ public final class ApiCallLog {
                             log.warn(LINE, apiId, msgId, safe(userId.get()), fields(ids), status, detail,
                                     millis(start));
                         }
-                        return Mono.just(response);
+                        return Mono.just(failed.apply(response));
                     });
         });
     }

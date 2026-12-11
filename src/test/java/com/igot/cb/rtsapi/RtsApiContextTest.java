@@ -43,7 +43,7 @@ class RtsApiContextTest {
                 .withUserConfiguration(Scan.class)
                 .withBean(IdentityVerifier.class, () -> authorization -> Mono.empty())
                 .withBean(RtsSettings.class, () -> new RtsSettings(null, null, null, null,
-                        new RtsSettings.Auth("pass", "jwt", null, Duration.ofSeconds(60), "demo", "/rts/ws", List.of()), null))
+                        new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws", List.of()), null))
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
@@ -51,7 +51,6 @@ class RtsApiContextTest {
                     RtsApiSettings s = ctx.getBean(RtsApiSettings.class);
                     assertThat(s.roleClaim()).isEqualTo("user_roles");
                     assertThat(s.contentCreatorRoles()).containsExactly("CONTENT_CREATOR");
-                    assertThat(s.allowDemoIdentity()).isFalse();
                     assertThat(s.cassandra().keyspace()).isEqualTo("sunbird_courses");
                     assertThat(s.elasticsearch().index()).isEqualTo("rts_question_group");
                     assertThat(s.contentService().hierarchyPath()).isEqualTo("/content/v3/hierarchy/{id}?mode=edit");

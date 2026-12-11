@@ -134,15 +134,17 @@ class RedisTwoPodsTest {
         assertEquals(connected, joined.at("/data/connected").asInt());
     }
 
+    /** The pass is written through the pod the socket goes to (shared Redis: any pod could read it). */
     private Client connect(int port, String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
-                mapper);
+        ConfigurableApplicationContext pod = port == portA ? podA : podB;
+        String pass = TestPasses.forRoom(pod.getBean(com.igot.cb.websocket.auth.AuthStore.class), code, user, role);
+        return new Client("ws://localhost:" + port + "/ws?pass=" + pass, mapper);
     }
 
     private static ConfigurableApplicationContext pod(String name) {
         // command-line args win over application.properties
         return new SpringApplicationBuilder(WebSocketPocApplication.class).run(
-                "--server.port=0", "--rts.auth.mode=dev", "--pod.name=" + name, "--rts.room.max-participants=3",
+                "--server.port=0", "--pod.name=" + name, "--rts.room.max-participants=3",
                 "--spring.data.redis.host=localhost", "--spring.data.redis.port=6379");
     }
 }

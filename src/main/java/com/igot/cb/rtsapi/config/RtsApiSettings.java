@@ -14,12 +14,10 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  *
  * <p>roleClaim: where iGOT tokens keep the user's roles (cb-ext reads "user_roles"). contentCreatorRoles: any of these
  * roles, together with being a creator of the program, makes the caller a Content Creator of that program.
- * allowDemoIdentity: false refuses every REST call when rts.auth.identity is not "jwt" (the demo identity trusts
- * unsigned tokens and must never protect these APIs outside a laptop). timestampFormat: the createdOn / updatedOn
- * format of the responses (default yyyy-MM-dd'T'HH:mm:ss.SSS'Z', UTC).
+ * timestampFormat: the createdOn / updatedOn format of the responses (default yyyy-MM-dd'T'HH:mm:ss.SSS'Z', UTC).
  */
 @ConfigurationProperties(prefix = "rtsapi")
-public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
+public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
         Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
         RateLimit rateLimit, Images images, String timestampFormat, Search search, Coordination coordination) {
 
@@ -34,10 +32,9 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
     }
 
     /** Without coordination settings (all defaults). */
-    public RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, boolean allowDemoIdentity,
-            Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
+    public RtsApiSettings(String roleClaim, List<String> contentCreatorRoles, Cassandra cassandra, ContentService contentService, Elasticsearch elasticsearch, Limits limits,
             RateLimit rateLimit, Images images, String timestampFormat, Search search) {
-        this(roleClaim, contentCreatorRoles, allowDemoIdentity, cassandra, contentService, elasticsearch, limits,
+        this(roleClaim, contentCreatorRoles, cassandra, contentService, elasticsearch, limits,
                 rateLimit, images, timestampFormat, search, null);
     }
 
@@ -117,9 +114,12 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
      * Redis key, must be longer than window. redisTimeout: wait for Redis before the check is skipped.
      * validatePerMinute: #14 validate (LAUNCH / JOIN) calls per window, 0 = off. wrongCodeAttempts / wrongCodeLockout:
      * after this many wrong join codes for one room, the learner is refused for the lockout (0 attempts = off).
+     * reportReadsPerMinute: report calls (Reports tab, who responded, CSV) per user per window, 0 = off; each reads a
+     * whole run's answers from Cassandra.
      */
     public record RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout,
-            Integer validatePerMinute, Integer wrongCodeAttempts, Duration wrongCodeLockout) {
+            Integer validatePerMinute, Integer wrongCodeAttempts, Duration wrongCodeLockout,
+            Integer reportReadsPerMinute) {
 
         @ConstructorBinding
         public RateLimit {
@@ -129,6 +129,8 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
             validatePerMinute = validatePerMinute == null ? DEFAULT_VALIDATE_PER_MINUTE : validatePerMinute;
             wrongCodeAttempts = wrongCodeAttempts == null ? DEFAULT_WRONG_CODE_ATTEMPTS : wrongCodeAttempts;
             wrongCodeLockout = wrongCodeLockout == null ? DEFAULT_WRONG_CODE_LOCKOUT : wrongCodeLockout;
+            reportReadsPerMinute = reportReadsPerMinute == null ? DEFAULT_REPORT_READS_PER_MINUTE
+                    : reportReadsPerMinute;
             if (window.isZero() || window.isNegative() || keyTtl.compareTo(window) <= 0) {
                 throw new IllegalArgumentException(
                         "rtsapi.rate-limit.key-ttl (" + keyTtl + ") must be longer than rtsapi.rate-limit.window (" + window + ")");
@@ -138,10 +140,18 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
         public static final int DEFAULT_VALIDATE_PER_MINUTE = 30;
         public static final int DEFAULT_WRONG_CODE_ATTEMPTS = 5;
         public static final Duration DEFAULT_WRONG_CODE_LOCKOUT = Duration.ofMinutes(10);
+        public static final int DEFAULT_REPORT_READS_PER_MINUTE = 30;
+
+        /** The given limits; default report reads limit. */
+        public RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout,
+                Integer validatePerMinute, Integer wrongCodeAttempts, Duration wrongCodeLockout) {
+            this(writesPerMinute, window, keyTtl, redisTimeout, validatePerMinute, wrongCodeAttempts, wrongCodeLockout,
+                    null);
+        }
 
         /** Write limit with the given window, key TTL and Redis timeout; default validate and wrong-code limits. */
         public RateLimit(int writesPerMinute, Duration window, Duration keyTtl, Duration redisTimeout) {
-            this(writesPerMinute, window, keyTtl, redisTimeout, null, null, null);
+            this(writesPerMinute, window, keyTtl, redisTimeout, null, null, null, null);
         }
 
         /** Default window (1 min), key TTL (2 min), Redis timeout (1 s) and validate / wrong-code limits. */

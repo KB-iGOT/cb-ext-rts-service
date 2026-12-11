@@ -31,6 +31,8 @@ public final class ProgramView {
     }
 
     private final String identifier;
+    /** The program's name (reports); null when content-service gave none. */
+    private final String name;
     private final String status;
     private final String channel;
     private final Set<String> creators;
@@ -38,9 +40,10 @@ public final class ProgramView {
     private final Map<String, Set<String>> batchSettings;
     private final JsonNode root;
 
-    private ProgramView(String identifier, String status, String channel, Set<String> creators,
+    private ProgramView(String identifier, String name, String status, String channel, Set<String> creators,
             Map<String, Set<String>> batchSettings, JsonNode root) {
         this.identifier = identifier;
+        this.name = name;
         this.status = status;
         this.channel = channel;
         this.creators = creators;
@@ -67,7 +70,8 @@ public final class ProgramView {
         if (contacts != null && contacts.isArray()) {
             contacts.forEach(c -> addText(creators, c.get(Constants.CONTENT_KEY_ID)));
         }
-        return new ProgramView(text(content.get(Constants.CONTENT_IDENTIFIER)), text(content.get(Constants.CONTENT_STATUS)),
+        return new ProgramView(text(content.get(Constants.CONTENT_IDENTIFIER)), text(content.get(Constants.CONTENT_NAME)),
+                text(content.get(Constants.CONTENT_STATUS)),
                 text(content.get(Constants.CONTENT_CHANNEL)), Set.copyOf(creators),
                 batchSettings(content.get(Constants.CONTENT_BATCH_SETTINGS)), content);
     }
@@ -124,7 +128,7 @@ public final class ProgramView {
                 children.forEach(todo::push);
             }
         }
-        return new ProgramView(identifier, status, channel, creators, batchSettings, compactRoot);
+        return new ProgramView(identifier, name, status, channel, creators, batchSettings, compactRoot);
     }
 
     /** True when the program has batchSettings (even an empty list, which grants trainers nothing). */
@@ -142,6 +146,11 @@ public final class ProgramView {
 
     public String identifier() {
         return identifier;
+    }
+
+    /** The program's name, for reports; null when not known. */
+    public String name() {
+        return name;
     }
 
     public String channel() {

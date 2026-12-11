@@ -59,7 +59,7 @@ class ValidateControllerTest {
         when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(false));
         when(limiter.recordWrongCode(anyString(), anyString())).thenReturn(Mono.empty());
         RtsSettings settings = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth("pass", "jwt", null, Duration.ofSeconds(60), "cassandra", "/rts/ws", List.of()),
+                new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws", List.of()),
                 null);
         AuthStore store = new AuthStore() {
             public Mono<Void> putPass(String id, Pass p, Duration ttl) {
@@ -72,7 +72,7 @@ class ValidateControllerTest {
             }
         };
         IdentityVerifier identity = token -> "Bearer good".equals(token)
-                ? Mono.just(new Identity("pc1", "PC", true))
+                ? Mono.just(new Identity("pc1", "PC"))
                 : Mono.error(IdentityVerifier.unauthenticated("bad token"));
         client = WebTestClient.bindToController(new ValidateController(new JoinPasses(store, settings), identity,
                 (who, ids, ask) -> access.check(who, ids, ask), settings, limiter,

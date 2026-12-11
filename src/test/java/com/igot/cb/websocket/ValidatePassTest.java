@@ -1,6 +1,20 @@
 package com.igot.cb.websocket;
 
-import com.igot.cb.DemoTokens;
+import com.igot.cb.IdentityVerifier;
+import com.igot.cb.TestTokens;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import com.igot.cb.websocket.auth.AuthStore;
+import com.igot.cb.websocket.auth.SessionAccess;
+import com.igot.cb.websocket.common.RtsError;
+import com.igot.cb.websocket.store.SessionStore;
+import com.igot.cb.websocket.store.SessionView;
+import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import reactor.core.publisher.Mono;
 import com.igot.cb.websocket.store.RoomKeys;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -23,11 +37,51 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 /**
  * #14 validate and one-time passes (Tech Design 4.4): the token says who the caller is; LAUNCH (coordinators only)
  * sets the session LIVE once; learners need LIVE; the pass carries user, role, view and the room, and the socket
- * accepts nothing else. Demo (unsigned) tokens and rts.auth.access=demo here.
+ * accepts nothing else. Tokens are signed with a test realm key and checked by the real JWT verifier; a small
+ * {@link TestAccess} stands in for the Cassandra checks (role from the token's roles, LAUNCH sets the room LIVE once,
+ * learners need LIVE, an ended room refuses everyone): this test is about passes, not about batches and enrolment
+ * (LaunchServiceTest covers those).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=pass", "rts.auth.identity=demo", "rts.auth.access=demo"})
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(ValidatePassTest.TestAccess.class)
 class ValidatePassTest {
+
+    @DynamicPropertySource
+    static void realmKey(DynamicPropertyRegistry r) {
+        r.add("rts.auth.jwt.public-key", () -> TestTokens.PUBLIC_KEY);
+    }
+
+    /** The access rules this test needs, in memory; @Primary over the Cassandra checks. */
+    @TestConfiguration
+    static class TestAccess {
+
+        @Bean
+        @Primary
+        SessionAccess testSessionAccess(SessionStore store) {
+            Map<String, Long> launched = new ConcurrentHashMap<>();
+            return (who, ids, ask) -> store.view(ids.roomKey()).flatMap(v -> {
+                boolean coordinator = IdentityVerifier.rolesAt(who.claims(), "realm_access.roles")
+                        .contains(TestTokens.COORDINATOR_ROLE);
+                String role = coordinator ? AuthStore.COORDINATOR : AuthStore.PARTICIPANT;
+                if (AuthStore.STAGE.equals(ask.view()) && !coordinator) {
+                    return Mono.error(new RtsError("RTS_FORBIDDEN", "Stage View is for coordinators"));
+                }
+                if (v.status() == SessionView.Status.ENDED) {
+                    return Mono.error(new RtsError("RTS_RUN_ENDED", "This live interaction has ended"));
+                }
+                if (AuthStore.LAUNCH.equals(ask.action())) {
+                    if (!coordinator) {
+                        return Mono.error(new RtsError("RTS_FORBIDDEN", "Only the batch coordinator can launch"));
+                    }
+                    launched.putIfAbsent(ids.roomKey(), System.currentTimeMillis());
+                } else if (!coordinator && !launched.containsKey(ids.roomKey())) {
+                    return Mono.error(new RtsError("RTS_SESSION_NOT_LIVE", "This live interaction hasn't started"));
+                }
+                Long on = launched.get(ids.roomKey());
+                return Mono.just(new SessionAccess.Access(role, on == null ? "NOT_STARTED" : "LIVE", on));
+            });
+        }
+    }
 
     @BeforeAll
     static void needsRedis() {
@@ -94,7 +148,7 @@ class ValidatePassTest {
         assertEquals("PARTICIPANT", asha.next("SESSION_STATE").at("/data/role").asText());
         assertEquals("asha", pc.next("PARTICIPANT_JOINED").at("/data/userId").asText(), "seen in the lobby");
 
-        // the same pass again, a made-up one, none, or dev-mode URL identity: ERROR UNAUTHORIZED, close 4401
+        // the same pass again, a made-up one, none, or an identity in the URL: ERROR UNAUTHORIZED, close 4401
         for (String query : List.of("pass=" + p, "pass=made-up", "",
                 "programId=do_P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=" + group + "&userId=x&role=COORDINATOR")) {
             Client c = new Client("ws://localhost:" + port + "/ws?" + query, mapper);
@@ -128,11 +182,11 @@ class ValidatePassTest {
         return Map.of("request", req);
     }
 
-    /** The token says who the caller is (and, with access=demo, whether a coordinator). */
+    /** The token says who the caller is (and, for TestAccess, whether a coordinator). */
     private WebTestClient.ResponseSpec validate(String userId, boolean coordinator, String action, String view) {
         Map<String, Object> req = view == null ? Map.of("action", action) : Map.of("action", action, "view", view);
         return http.post().uri(path())
-                .header("x-authenticated-user-token", DemoTokens.token(userId, userId, coordinator))
+                .header("x-authenticated-user-token", TestTokens.token(userId, userId, coordinator))
                 .bodyValue(request(req)).exchange();
     }
 

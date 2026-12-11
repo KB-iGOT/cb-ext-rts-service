@@ -57,8 +57,11 @@ public interface SessionStore {
     /** Re-opens answers on the current push (RESUME_ANSWERS). Empty if pushId is not current or the room ended. */
     Mono<PushView> reopen(String code, String pushId, String questionId, Long endsAt);
 
-    /** Sets "shown" or "revealed" on the current question. Empty if pushId is not current. */
-    Mono<PushView> mark(String code, String pushId, String field);
+    /**
+     * Sets "shown" or "revealed" on the current question (questionId: its id, so the mark is kept in its history too).
+     * False if pushId is no longer current. The caller already has the view, so nothing is read back.
+     */
+    Mono<Boolean> mark(String code, String pushId, String questionId, String field);
 
     /**
      * RECORDED, ALREADY_ANSWERED (this learner answered this question, in any push), ANSWERS_STOPPED (closed, or
@@ -85,6 +88,12 @@ public interface SessionStore {
 
     /** type, mode, pushSeq, pushedOn of a question pushed in this room. */
     Mono<Map<String, String>> questionMeta(String code, String questionId);
+
+    /**
+     * Every question pushed in the room so far, oldest push first, with its status and the results of its latest push
+     * (SessionView.AskedQuestion): what a PC needs after a refresh to show the questions already asked.
+     */
+    Mono<List<SessionView.AskedQuestion>> askedQuestions(String code);
 
     /** Adds a learner socket and remembers the learner's name. Returns distinct learners connected, or -1 when full. */
     Mono<Long> join(String code, String userId, String name, int max);

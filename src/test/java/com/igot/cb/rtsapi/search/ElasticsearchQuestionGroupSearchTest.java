@@ -57,7 +57,7 @@ class ElasticsearchQuestionGroupSearchTest {
                 "http://127.0.0.1:" + server.getAddress().getPort(), "rts_question_group", "", "",
                 Duration.ofSeconds(2), retries);
         return new ElasticsearchQuestionGroupSearch(new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(),
-                s.allowDemoIdentity(), s.cassandra(), s.contentService(), es, s.limits(), s.rateLimit(), s.images(),
+                s.cassandra(), s.contentService(), es, s.limits(), s.rateLimit(), s.images(),
                 s.timestampFormat(), s.search()));
     }
 

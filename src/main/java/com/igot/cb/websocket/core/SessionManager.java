@@ -141,8 +141,7 @@ public class SessionManager {
     /** Counts the socket in the survey (false = refused, participant limit) and subscribes this pod to it. */
     Mono<Boolean> join(Conn c) {
         // recorded before it is counted, so if this pod crashes right after, another pod still counts it out
-        Mono<Boolean> admit = c.legacy ? Mono.just(true)
-                : presence.add(c).then(store.rememberIds(c.code, c.ids)).then(c.stage ? Mono.just(true)
+        Mono<Boolean> admit = presence.add(c).then(store.rememberIds(c.code, c.ids)).then(c.stage ? Mono.just(true)
                         : c.coordinator ? store.pcJoin(c.code, c.connId).thenReturn(true)
                         : store.join(c.code, c.userId, c.name, room.maxParticipants()).map(n -> n >= 0));
         return admit.flatMap(ok -> {
@@ -151,7 +150,7 @@ public class SessionManager {
             }
             c.joined = true;
             local.computeIfAbsent(c.code, k -> ConcurrentHashMap.newKeySet()).add(c);
-            return (c.legacy ? Mono.<Void>empty() : bus.subscribe(c.code)).thenReturn(true);
+            return bus.subscribe(c.code).thenReturn(true);
         });
     }
 
@@ -161,10 +160,6 @@ public class SessionManager {
      * ENDED room gets SESSION_STATE ENDED and is closed.
      */
     Mono<Void> onJoined(Conn c) {
-        if (c.legacy) {
-            c.send(frames.raw(map("type", "CONNECTED", "pod", pod)));
-            return Mono.empty();
-        }
         String code = c.code;
         if (c.coordinator) {
             return store.view(code).flatMap(v -> {
@@ -231,7 +226,7 @@ public class SessionManager {
      * free-text answers to the current question, which otherwise reach the PC only as live events.
      */
     private record Snapshot(Map<String, Object> results, List<SessionView.Participant> participants,
-            List<SessionView.TextAnswer> texts) {
+            List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked) {
     }
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
@@ -241,14 +236,18 @@ public class SessionManager {
                 : Mono.just(List.of());
         Mono<List<SessionView.TextAnswer>> texts = c.coordinator && p != null && "TEXT".equals(p.question().type())
                 ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
-        return Mono.zip(results, participants, texts).map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3()));
+        // PC only: the questions asked so far, so a refreshed deck shows their status and results
+        Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
+        return Mono.zip(results, participants, texts, asked)
+                .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4()));
     }
 
     /**
      * SESSION_STATE: everything a (re)connecting socket needs to carry on from where the survey is now; the events
-     * it missed are not replayed, and nothing about earlier questions is sent. For the current question: the
-     * results and (learners) the correct answer if the PC showed / revealed them meanwhile, and (PC) the free-text
-     * answers so far. PC: also the list of learners who joined, connected or not.
+     * it missed are not replayed. For the current question: the results and (learners) the correct answer if the PC
+     * showed / revealed them meanwhile, and (PC) the free-text answers so far. PC: also the list of learners who
+     * joined, connected or not, and "questions": every question asked so far with its status and results
+     * (SessionView.AskedQuestion), so a refreshed page shows them again. Learners get no history.
      */
     private byte[] state(Conn c, SessionView v, long connected, String myAnswer, Snapshot s) {
         Map<String, Object> results = s.results();
@@ -278,6 +277,7 @@ public class SessionManager {
                 "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,
+                "questions", c.coordinator ? s.asked() : null,
                 "currentPush", current,
                 "myAnswer", myAnswer == null ? null : map("status", myAnswer),
                 "resumeToken", c.resumeToken,
@@ -287,7 +287,7 @@ public class SessionManager {
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */
     Mono<Void> onLeft(Conn c, String reason) {
         removeLocal(c);
-        if (!c.joined || c.legacy) {
+        if (!c.joined) {
             return Mono.empty();
         }
         String code = c.code;
@@ -359,10 +359,6 @@ public class SessionManager {
             c.send(frames.error(null, "BAD_MESSAGE", "Not valid JSON"));
             return Mono.empty();
         }
-        if (!msg.has("event") && msg.has("type")) {
-            legacy(c, msg, text);
-            return Mono.empty();
-        }
         String event = msg.path("event").asText("");
         String requestId = msg.hasNonNull("requestId") ? msg.get("requestId").asText() : null;
         JsonNode data = msg.path("data");
@@ -408,26 +404,6 @@ public class SessionManager {
     private Mono<Void> forbidden(Conn c, String event, String requestId, String message) {
         c.send(frames.fail(event, requestId, null, "FORBIDDEN", message));
         return Mono.empty();
-    }
-
-    /** Old protocol: a trainer's {"type":"QUESTION",...} is relayed as-is to this pod's legacy sockets of the room. */
-    private void legacy(Conn c, JsonNode msg, String text) {
-        String type = msg.path("type").asText();
-        if (!c.coordinator || !"QUESTION".equals(type)) {
-            log.info("IGNORED pod={} client={} type={}", pod, c.userId, type);
-            return;
-        }
-        Set<Conn> set = local.getOrDefault(c.code, Set.of());
-        log.info("PUBLISH pod={} trainer={} room={} eventId={} localRoomSize={}", pod, c.userId, c.code,
-                msg.path("eventId").asText(), set.size());
-        byte[] frame = text.getBytes(StandardCharsets.UTF_8);
-        long t0 = System.nanoTime();
-        for (Conn o : set) {
-            if (o.legacy) {
-                o.send(frame);
-            }
-        }
-        stats.fanout(System.nanoTime() - t0);
     }
 
     // ================================================================ coordinator
@@ -545,10 +521,10 @@ public class SessionManager {
         return store.view(c.code).flatMap(v -> {
             PushView cur = v.current();
             if (cur == null || !cur.pushId().equals(pushId)) {
-                return notCurrent(c.code).then();
+                return Mono.error(notCurrent(v));
             }
             return store.reopen(c.code, pushId, cur.question().questionId(), endsAt)
-                    .switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
+                    .switchIfEmpty(Mono.error(() -> notCurrent(v)))
                     .flatMap(p -> {
                         c.send(frames.ok("RESUME_ANSWERS", requestId, v.roomId(), map("pushId", pushId,
                                 "endsAt", endsAt)));
@@ -560,11 +536,24 @@ public class SessionManager {
 
     private Mono<Void> showResults(Conn c, String requestId, JsonNode data) {
         String pushId = data.path("pushId").asText("");
-        return store.mark(c.code, pushId, "shown").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
-                .flatMap(p -> Mono.zip(store.view(c.code), store.results(c.code, p)).flatMap(t -> {
-                    c.send(frames.ok("SHOW_RESULTS", requestId, t.getT1().roomId(), map("pushId", pushId)));
-                    return publish(c.code, "RESULTS_SHOWN", ALL, t.getT1().roomId(), t.getT2());
-                }));
+        // one read of the room: it gives the current question (whose id MARK needs for the history) and the roomId
+        return store.view(c.code).flatMap(v -> {
+            PushView p = v.current();
+            if (p == null || !p.pushId().equals(pushId)) {
+                return Mono.error(notCurrent(v));
+            }
+            return store.mark(c.code, pushId, p.question().questionId(), "shown").flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
+                return store.results(c.code, shown).flatMap(results -> {
+                    c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
+                    return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
+                });
+            });
+        });
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {
@@ -579,20 +568,24 @@ public class SessionManager {
             if (!v.current().question().graded()) {
                 return Mono.error(new RtsError("NOT_GRADED", "This question has no correct answer"));
             }
-            return store.mark(c.code, pushId, "revealed").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
-                    .flatMap(p -> {
-                        c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
-                        return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
-                                map("pushId", pushId, "correctOptionIds", p.question().correctOptionIds()));
-                    });
+            Question q = v.current().question();
+            return store.mark(c.code, pushId, q.questionId(), "revealed").flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
+                return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
+                        map("pushId", pushId, "correctOptionIds", q.correctOptionIds()));
+            });
         });
     }
 
     /** NOT_LIVE if the room is not running, else NOT_CURRENT_QUESTION. */
-    private Mono<PushView> notCurrent(String code) {
-        return store.view(code).flatMap(v -> Mono.error(v.running()
-                ? new RtsError("NOT_CURRENT_QUESTION", "pushId is not the current question")
-                : new RtsError("NOT_LIVE", "Session is not live")));
+    /** The error for a pushId that is not the current question, from a view already read. */
+    private static RtsError notCurrent(SessionView v) {
+        return v.running() ? new RtsError("NOT_CURRENT_QUESTION", "pushId is not the current question")
+                : new RtsError("NOT_LIVE", "Session is not live");
     }
 
     private Mono<Void> endByCoordinator(Conn c, String requestId) {
@@ -820,7 +813,7 @@ public class SessionManager {
         List<String> failed = new ArrayList<>();
         List<Conn> matched = new ArrayList<>();
         for (Conn c : set) {
-            if (c.legacy || !matches(e.target(), c)) {
+            if (!matches(e.target(), c)) {
                 continue;
             }
             matched.add(c);
@@ -882,7 +875,7 @@ public class SessionManager {
     private void liveStatsTick() {
         for (Set<Conn> set : local.values()) {
             for (Conn pc : set) {
-                if (!pc.coordinator || pc.legacy || !pc.isOpen()) {
+                if (!pc.coordinator || !pc.isOpen()) {
                     continue;
                 }
                 store.view(pc.code).filter(v -> v.status() == Status.LIVE && v.current() != null)

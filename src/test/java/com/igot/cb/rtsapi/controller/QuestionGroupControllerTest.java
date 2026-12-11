@@ -144,15 +144,15 @@ class QuestionGroupControllerTest {
         batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of("smt1")));
         batchRows.put("b2", TestBatches.upcoming("do_100", "b2", "pc1", List.of()));
         batchRows.put("b9", TestBatches.ended("do_100", "b9", "pc1", List.of()));
-        client = client(TestSettings.settings(), "jwt");
+        client = client(TestSettings.settings());
     }
 
-    WebTestClient client(RtsApiSettings settings, String identity) throws Exception {
+    WebTestClient client(RtsApiSettings settings) throws Exception {
         RtsSettings.Jwt jwt = new RtsSettings.Jwt("", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
-                "", ISSUER, "", "", "realm_access.roles", List.of("PROGRAM_COORDINATOR"));
+                "", ISSUER, "", "");
         RtsSettings rts = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth("pass", identity, jwt, Duration.ofSeconds(60), "demo", "/rts/ws", List.of()), null);
-        RequestUserResolver users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings, rts);
+                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws", List.of()), null);
+        RequestUserResolver users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings);
 
         ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
         @SuppressWarnings("unchecked")
@@ -355,9 +355,14 @@ class QuestionGroupControllerTest {
     }
 
     @Test
-    void demoIdentityIsRefusedUnlessAllowed() throws Exception {
-        client = client(TestSettings.settings(), "demo");
-        assertError(post(cc(), VALID, 401), "RTS_UNAUTHORIZED");
+    void unsignedTokenIs401() throws Exception {
+        // alg "none": only RS256 tokens signed by the realm key are accepted
+        String claims = "{\"sub\":\"f:kc:cc1\",\"iss\":\"" + ISSUER + "\",\"user_roles\":[\"CONTENT_CREATOR\"],"
+                + "\"exp\":" + (System.currentTimeMillis() / 1000 + 600) + "}";
+        java.util.Base64.Encoder b64 = java.util.Base64.getUrlEncoder().withoutPadding();
+        String unsigned = b64.encodeToString("{\"alg\":\"none\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                + "." + b64.encodeToString(claims.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".";
+        assertError(post(unsigned, VALID, 401), "RTS_UNAUTHORIZED");
     }
 
     // ── authorization (403) ──────────
@@ -757,7 +762,7 @@ class QuestionGroupControllerTest {
 
     @Test
     void readUsesTheConfiguredTimestampFormat() throws Exception {
-        client = client(TestSettings.withTimestampFormat("dd-MM-yyyy HH:mm:ss"), "jwt");
+        client = client(TestSettings.withTimestampFormat("dd-MM-yyyy HH:mm:ss"));
         storeGroup("ACTIVE");
         JsonNode g = get(cc(), readPath("do_100", GROUP, "do_300"), 200).at("/result");
         assertEquals("02-12-2026 10:00:00", g.at("/createdOn").asText());
@@ -2002,7 +2007,7 @@ class QuestionGroupControllerTest {
 
     @Test
     void aSourceThatNoLongerMeetsTheRulesIsNotCopied() throws Exception {
-        client = client(TestSettings.settings(60, List.of()), "jwt"); // image domains no longer allowed
+        client = client(TestSettings.settings(60, List.of())); // image domains no longer allowed
         storeGroup("ACTIVE");
         JsonNode r = copy(cc(), COPY, 400);
         assertCopyError(r, "RTS_INVALID_REQUEST");

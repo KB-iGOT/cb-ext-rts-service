@@ -1,6 +1,5 @@
 package com.igot.cb.websocket.core;
 
-import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.auth.AuthStore;
 import com.igot.cb.websocket.auth.JoinPasses;
 import com.igot.cb.websocket.auth.ResumeTokens;
@@ -27,15 +26,10 @@ import reactor.core.publisher.Mono;
  * One call per socket: read who it is, join the room, process frames in order, clean up.
  * Any pod can serve any socket: the room state is in the {@link SessionStore}.
  *
- * <p>rts.auth.mode=pass (default, Tech Design 4.4): {@code /ws?pass=...}; who the socket is (user, name, role, view)
- * and which room (ids, roomKey) come only from the one-time pass that #14 validate wrote, used up here. A missing,
- * used or expired pass: ERROR UNAUTHORIZED, then close 4401, so the client calls #14 again for a new one.
- *
- * <p>rts.auth.mode=dev (local and load tests only, no checks):
- * {@code /ws?programId=P1&batchId=B1&sessionId=S1&rtsQuestionGroupId=grp_A&userId=asha&role=PARTICIPANT&name=Asha} (add
- * {@code view=STAGE} for Stage View), or {@code roomKey=...} instead of the four ids. The old
- * {@code ?room=&clientId=&role=trainer|learner} form still works there for scripts/poc_test.py and
- * scripts/pod_load_test.py.
+ * <p>{@code /ws?pass=...} (Tech Design 4.4): who the socket is (user, name, role, view) and which room (ids, roomKey)
+ * come only from the one-time pass that #14 validate wrote, used up here. A missing, used or expired pass: ERROR
+ * UNAUTHORIZED, then close 4401, so the client calls #14 again for a new one. A coordinator may reconnect with
+ * {@code /ws?resume=...} (the resume token from its SESSION_STATE) instead.
  */
 @Component
 public class RtsWebSocketHandler implements WebSocketHandler {
@@ -71,9 +65,6 @@ public class RtsWebSocketHandler implements WebSocketHandler {
         Map<String, String> q = new java.util.HashMap<>();
         UriComponentsBuilder.fromUri(session.getHandshakeInfo().getUri()).build().getQueryParams().toSingleValueMap()
                 .forEach((k, v) -> q.put(k, v == null ? null : java.net.URLDecoder.decode(v, StandardCharsets.UTF_8)));
-        if (!passes.enabled()) {
-            return handle(session, q, null, 0L);
-        }
         if (q.get(ResumeTokens.PARAM) != null) {
             // coordinator reconnect without #14 validate: the token stands for the original pass
             return resumes.take(q.get(ResumeTokens.PARAM))
@@ -82,7 +73,7 @@ public class RtsWebSocketHandler implements WebSocketHandler {
                         log.warn("Resume token check failed: {}", e.toString());
                         return Mono.just(Optional.empty());
                     })
-                    .flatMap(r -> r.isPresent() ? handle(session, q, r.get().pass(), r.get().firstIssuedOn())
+                    .flatMap(r -> r.isPresent() ? handle(session, r.get().pass(), r.get().firstIssuedOn())
                             : refuse(session, ResumeTokens.RESUME_INVALID, ResumeTokens.MSG_RESUME_INVALID));
         }
         return passes.take(q.get("pass"))
@@ -91,7 +82,7 @@ public class RtsWebSocketHandler implements WebSocketHandler {
                     log.warn("Join pass check failed: {}", e.toString());
                     return Mono.just(Optional.empty());
                 })
-                .flatMap(p -> p.isPresent() ? handle(session, q, p.get(), System.currentTimeMillis())
+                .flatMap(p -> p.isPresent() ? handle(session, p.get(), System.currentTimeMillis())
                         : refuse(session));
     }
 
@@ -111,43 +102,14 @@ public class RtsWebSocketHandler implements WebSocketHandler {
     }
 
     /** firstIssuedOn: when #14 issued the original pass (the resume cap counts from there). */
-    private Mono<Void> handle(WebSocketSession session, Map<String, String> q, AuthStore.Pass pass,
-            long firstIssuedOn) {
-        boolean legacy = pass == null && q.containsKey("room") && !q.containsKey("roomKey")
-                && !q.containsKey("rtsCode") && !q.containsKey(Constants.KEY_GROUP_ID);
-        String code;
-        RoomKeys.Ids ids;
-        String userId;
-        String role;
-        String name;
-        String view;
-        if (pass != null) {
-            ids = pass.ids();
-            code = pass.roomKey() != null ? pass.roomKey() : ids.roomKey();
-            userId = pass.userId();
-            role = pass.role();
-            name = pass.name();
-            view = pass.view();
-        } else if (legacy) {
-            ids = null;
-            code = q.get("room");
-            userId = q.getOrDefault("clientId", "unknown");
-            role = q.getOrDefault("role", "PARTICIPANT");
-            name = userId;
-            view = AuthStore.DECK;
-        } else {
-            ids = new RoomKeys.Ids(q.get("programId"), q.get("batchId"), q.get("sessionId"),
-                    q.get(Constants.KEY_GROUP_ID));
-            // rtsCode=: older load tools (scripts/k6-rts-load.js, loadgen) name the room directly
-            code = q.containsKey("roomKey") ? q.get("roomKey")
-                    : q.containsKey("rtsCode") ? q.get("rtsCode") : ids.roomKey();
-            userId = q.getOrDefault("userId", "unknown");
-            role = q.getOrDefault("role", AuthStore.PARTICIPANT);
-            name = q.getOrDefault("name", userId);
-            view = q.getOrDefault("view", AuthStore.DECK);
-        }
-        boolean coordinator = role.equalsIgnoreCase(AuthStore.COORDINATOR) || role.equalsIgnoreCase("trainer");
-        boolean stage = coordinator && AuthStore.STAGE.equalsIgnoreCase(view);
+    private Mono<Void> handle(WebSocketSession session, AuthStore.Pass pass, long firstIssuedOn) {
+        RoomKeys.Ids ids = pass.ids();
+        String code = pass.roomKey() != null ? pass.roomKey() : ids.roomKey();
+        String userId = pass.userId();
+        String role = pass.role();
+        String name = pass.name();
+        boolean coordinator = AuthStore.COORDINATOR.equalsIgnoreCase(role);
+        boolean stage = coordinator && AuthStore.STAGE.equalsIgnoreCase(pass.view());
         if (code == null || code.isBlank()) {
             stats.rejected.increment();
             return session.send(Mono.just(session.textMessage(new String(frames.error(null, "BAD_MESSAGE",
@@ -155,8 +117,8 @@ public class RtsWebSocketHandler implements WebSocketHandler {
                     .then(session.close(CloseStatus.POLICY_VIOLATION));
         }
 
-        Conn c = new Conn(session, code, ids, userId, name, coordinator, stage, legacy, ws.sendQueue(), stats);
-        Mono<Void> resume = pass == null || !coordinator ? Mono.empty()
+        Conn c = new Conn(session, code, ids, userId, name, coordinator, stage, ws.sendQueue(), stats);
+        Mono<Void> resume = !coordinator ? Mono.empty()
                 : resumes.issue(pass, firstIssuedOn)
                         .doOnNext(r -> {
                             c.resumeToken = r.token();
@@ -188,7 +150,7 @@ public class RtsWebSocketHandler implements WebSocketHandler {
 
     private Mono<Void> lifecycle(WebSocketSession session, Conn c, String role) {
         stats.connected(c.coordinator);
-        boolean logIt = c.legacy || ws.logConnections();
+        boolean logIt = ws.logConnections();
         if (logIt) {
             log.info("CONNECT pod={} client={} name={} role={} view={} room={} sessionId={}", pod, c.userId, c.name,
                     role, c.stage ? AuthStore.STAGE : AuthStore.DECK, c.code, session.getId());

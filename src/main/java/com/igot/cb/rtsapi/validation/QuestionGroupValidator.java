@@ -45,7 +45,7 @@ public class QuestionGroupValidator {
 
     /** iGOT content ids (do_ followed by letters / digits); also keeps the value safe to use in a URL path. */
     public static final Pattern CONTENT_ID = Pattern.compile("do_[A-Za-z0-9]{1,40}");
-    private static final Pattern OPTION_ID = Pattern.compile("[A-Za-z0-9_-]{1,20}");
+    public static final Pattern OPTION_ID = Pattern.compile("[A-Za-z0-9_-]{1,20}");
     /** Course batch ids: letters, digits, - and _. */
     public static final Pattern BATCH_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
     public static final Pattern USER_ID = Pattern.compile("[A-Za-z0-9_-]{1,64}");
@@ -294,6 +294,23 @@ public class QuestionGroupValidator {
         contentId(errors, Constants.KEY_SESSION_ID, sessionId);
         contentId(errors, Constants.KEY_GROUP_ID, groupId);
         batchId(errors, batchId);
+        errors.throwIfAny();
+    }
+
+    /**
+     * Ids of one run of an interaction in a batch session (reports): programId, sessionId and rtsQuestionGroupId content
+     * ids (do_...), batchId a batch id; all required, so they are safe to use as keys.
+     */
+    public void validateRunKey(String programId, String batchId, String sessionId, String groupId) {
+        Errors errors = new Errors();
+        contentId(errors, Constants.KEY_PROGRAM_ID, programId);
+        if (batchId == null || batchId.isEmpty()) {
+            errors.add(String.format(Constants.VAL_REQUIRED, Constants.KEY_BATCH_ID));
+        } else {
+            batchId(errors, batchId);
+        }
+        contentId(errors, Constants.KEY_SESSION_ID, sessionId);
+        contentId(errors, Constants.KEY_GROUP_ID, groupId);
         errors.throwIfAny();
     }
 

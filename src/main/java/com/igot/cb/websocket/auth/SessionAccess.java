@@ -18,7 +18,7 @@ public interface SessionAccess {
      * role: COORDINATOR or PARTICIPANT. liveStatus: NOT_STARTED, LIVE or ENDED. launchedOn: epoch ms or null. rtsCode:
      * the join code, for coordinators only (null otherwise). updatedOn: the group's version at LAUNCH (epoch ms), so
      * the portal can see whether it changed after it loaded the questions; null otherwise. title: the interaction's
-     * title (null when unknown, e.g. demo access).
+     * title (null when unknown).
      */
     record Access(String role, String liveStatus, Long launchedOn, String rtsCode, Long updatedOn, String title) {
 

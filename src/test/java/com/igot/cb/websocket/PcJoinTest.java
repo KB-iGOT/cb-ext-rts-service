@@ -20,7 +20,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 
 /** start-on-pc-join=true (old behaviour, still supported): the PC joining starts the session; 200 per session. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"rts.auth.mode=dev", "rts.room.start-on-pc-join=true"})
+        properties = {"rts.room.start-on-pc-join=true"})
 class PcJoinTest {
 
     @BeforeAll
@@ -33,6 +33,9 @@ class PcJoinTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    com.igot.cb.websocket.auth.AuthStore authStore;
 
     @Autowired
     ObjectMapper mapper;
@@ -83,7 +86,7 @@ class PcJoinTest {
     }
 
     private Client connect(String code, String user, String role) {
-        return new Client("ws://localhost:" + port + "/ws?roomKey=" + code + "&userId=" + user + "&role=" + role,
+        return new Client("ws://localhost:" + port + "/ws?pass=" + TestPasses.forRoom(authStore, code, user, role),
                 mapper);
     }
 }

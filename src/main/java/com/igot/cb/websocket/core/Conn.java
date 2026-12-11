@@ -24,15 +24,13 @@ public final class Conn {
     final WebSocketSession ws;
     /** The room's key (roomKey from the pass); every Redis key of the room carries it. */
     public final String code;
-    /** The room's ids from the pass (null for legacy room= clients). */
+    /** The room's ids from the pass. */
     final RoomKeys.Ids ids;
     public final String userId;
     public final String name;
     public final boolean coordinator;
     /** Stage View (view = STAGE): a read-only coordinator screen; doesn't count as a PC being present. */
     public final boolean stage;
-    /** Old room=/clientId= client (scripts/poc_test.py, pod_load_test.py): gets the plain QUESTION relay. */
-    final boolean legacy;
     private final Stats stats;
     private final Sinks.Many<WebSocketMessage> out;
 
@@ -56,7 +54,7 @@ public final class Conn {
     private boolean completed;
 
     Conn(WebSocketSession ws, String code, RoomKeys.Ids ids, String userId, String name, boolean coordinator,
-            boolean stage, boolean legacy, int queueSize, Stats stats) {
+            boolean stage, int queueSize, Stats stats) {
         this.ws = ws;
         this.code = code;
         this.ids = ids;
@@ -64,7 +62,6 @@ public final class Conn {
         this.userId = userId;
         this.name = name;
         this.coordinator = coordinator;
-        this.legacy = legacy;
         this.stats = stats;
         this.out = Sinks.many().unicast().onBackpressureBuffer(Queues.<WebSocketMessage>get(queueSize).get());
     }

@@ -24,7 +24,7 @@ human-readable join code is not used as the room identity because it may repeat 
 
 ### 1. Validate identity and create a pass
 
-In the default `rts.auth.mode=pass`, the client calls:
+Before every connection the client calls:
 
 ```http
 POST /rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate
@@ -46,10 +46,9 @@ identity, asks `SessionAccess` to authorize the action, then stores a random, sh
 The pass contains the verified user ID/name, role, view, group IDs, and room key. A coordinator may connect as
 `DECK` (controls) or `STAGE` (read-only display); participants always connect as `DECK`.
 
-The validate call is repeated before every reconnect because a pass is consumed on first use. Current
-`DemoSessionAccess` is explicitly a demo implementation: it derives coordinator status from token roles and tracks a
-live marker, but does not check batch membership, enrolment, group placement, or join codes. Do not treat those demo
-checks as production authorization.
+The validate call is repeated before every reconnect because a pass is consumed on first use. `SessionAccess` is
+`CassandraSessionAccess`: coordinators from cb-ext, rights on the batch, enrolment, group placement and the join
+code; LAUNCH locks the group and writes the batch session's `rts_session_link` row (see `LaunchService`).
 
 ### 2. Upgrade the HTTP request to WebSocket
 
@@ -58,10 +57,8 @@ to `RtsWebSocketHandler`; `OriginFilter` can reject a disallowed browser origin 
 atomically consumes the pass from Redis. Missing, invalid, expired, or already-used passes produce `ERROR
 UNAUTHORIZED` and close with `4401`.
 
-`rts.auth.mode=dev` is a local/load-test bypass: the handler accepts IDs and identity from query parameters instead
-of a pass. It supports `programId`, `batchId`, `sessionId`, `groupId`, `userId`, `role`, `name`, and optional
-`view=STAGE`; `roomKey` or `rtsCode` may name the room directly. The old `room`, `clientId`, and
-`role=trainer|learner` form remains for the legacy relay. This mode has no identity or room-access checks.
+There is no other way in: identity and room never come from query parameters. A coordinator may reconnect with
+`?resume=...` (the resume token from its `SESSION_STATE`) instead of a new pass.
 
 ### 3. Register the socket and send its initial state
 
@@ -89,9 +86,9 @@ before the coordinator. The coordinator receives `PARTICIPANT_JOINED` events, in
 `START_SESSION` request changes the room to `LIVE` in Redis and broadcasts `SESSION_STARTED` to participants.
 Repeated starts do not create another room.
 
-When `rts.room.start-on-pc-join=true`, connecting a coordinator starts a room that is not already running. In pass
-mode, the REST `LAUNCH` action also updates the demo access marker; that REST marker is separate from the
-WebSocket room's `START_SESSION` transition.
+When `rts.room.start-on-pc-join=true`, connecting a coordinator starts a room that is not already running. The REST
+`LAUNCH` action marks the batch session LIVE in `rts_session_link`; that is separate from the WebSocket room's
+`START_SESSION` transition.
 
 ### 5. Push a question and collect answers
 
@@ -152,9 +149,8 @@ retries the event in order.
 
 | File | Purpose |
 |---|---|
-| `ValidateController.java` | REST validate endpoint and `/auth-config`; verifies identity/access and issues a pass. |
+| `ValidateController.java` | REST validate endpoint; verifies identity/access and issues a pass. |
 | `SessionAccess.java` | Contract for the session/action authorization decision and its role/live-status result. |
-| `DemoSessionAccess.java` | Demo access policy; token role and Redis live marker only, not a production roster check. |
 | `JoinPasses.java` | Generates random pass values, applies the configured TTL, and consumes a pass once. |
 | `AuthStore.java` | Pass persistence contract and shared role, view, and pass data types. |
 | `RedisAuthStore.java` | Redis implementation of pass storage and atomic get-and-delete consumption. |
@@ -213,7 +209,7 @@ retries the event in order.
 | `RtsError.java` | Carries protocol error codes/messages that are mapped to request-result frames. |
 
 These are not redundant layers: interfaces such as `SessionStore`, `SessionBus`, `PodPresence`, `SessionAccess`, and
-`EventSender` define boundaries; their Redis/demo/Kafka implementations provide the configured behavior behind
+`EventSender` define boundaries; their Redis/Cassandra/Kafka implementations provide the configured behavior behind
 those boundaries.
 
 ## Scenarios covered by the WebSocket tests
@@ -227,7 +223,6 @@ those boundaries.
 | `SurveyFlowTest.pcBackAfterDropSeesLearnersAndTextAnswersOfTheCurrentQuestion` | Confirms the coordinator snapshot restores joined/connected learner status and current text answers, while participants do not see the roster or other answers. |
 | `SurveyFlowTest.learnerNotShownBeforeResultsOrReveal` | Confirms learners do not receive results or correct IDs before the coordinator exposes them. |
 | `SurveyFlowTest.closingOneOfTwoTabsIsNotALeave` | Confirms one of a learner's two sockets closing does not emit `PARTICIPANT_LEFT`; closing the last one does. |
-| `SurveyFlowTest.legacyQuestionRelay` | Confirms the old trainer `QUESTION` frame is relayed to legacy participants on the same pod. |
 | `RoomRulesTest.lobbyUntilStartAndAnEndedRoomNeverStartsAgain` | Confirms the room remains `WAITING` until explicit start, rejects question pushes in the lobby, and refuses reconnect/start on an ended room. |
 | `RoomRulesTest.oneAnswerPerQuestionAcrossPushesAndEventsGoToKafkaInOrder` | Confirms one answer per question across repeated pushes, graded response content, and question-response-before-session-end Kafka ordering. |
 | `RoomRulesTest.timerStopFromThePcScreenFirstStopWinsAndLateAnswersAreRefused` | Confirms the service does not auto-close a timer, accepts within grace, refuses late answers, and processes only the first PC timer stop. |

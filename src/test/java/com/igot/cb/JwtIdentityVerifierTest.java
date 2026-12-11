@@ -34,11 +34,11 @@ class JwtIdentityVerifierTest {
         var learner = verifier.verify("Bearer " + token(realm, "f:5a8a3f2b:user-123", ISSUER, 60)).block();
         assertEquals("user-123", learner.userId());
         assertEquals("Asha Rao", learner.name());
-        assertFalse(learner.coordinator());
 
+        // roles stay in the claims (read at rtsapi.role-claim); the token alone never makes anyone a coordinator
         var pc = verifier.verify("Bearer " + token(realm, "f:5a8a3f2b:user-9", ISSUER, 60,
                 List.of("offline_access", "PROGRAM_COORDINATOR"))).block();
-        assertTrue(pc.coordinator(), "coordinator role in realm_access.roles");
+        assertTrue(IdentityVerifier.rolesAt(pc.claims(), "realm_access.roles").contains("PROGRAM_COORDINATOR"));
     }
 
     @Test
@@ -58,8 +58,7 @@ class JwtIdentityVerifierTest {
         Files.writeString(keys.resolve("kid-realm"), pem);
         Files.writeString(keys.resolve("kid-old"), Base64.getEncoder().encodeToString(other.getPublic().getEncoded()));
         Files.writeString(keys.resolve(".hidden"), "not a key");
-        RtsSettings.Jwt jwt = new RtsSettings.Jwt(keys.toString(), "", "", "", "https://igot.example/auth/", "sunbird",
-                "realm_access.roles", List.of("PROGRAM_COORDINATOR"));
+        RtsSettings.Jwt jwt = new RtsSettings.Jwt(keys.toString(), "", "", "", "https://igot.example/auth/", "sunbird");
         assertEquals(ISSUER, jwt.expectedIssuer());
         JwtIdentityVerifier v = verifier(jwt);
 
@@ -106,13 +105,11 @@ class JwtIdentityVerifierTest {
 
     private static JwtIdentityVerifier verifier(KeyPair kp, String issuer) {
         String publicKey = Base64.getEncoder().encodeToString(kp.getPublic().getEncoded());
-        return verifier(new RtsSettings.Jwt("", publicKey, "", issuer, "", "", "realm_access.roles",
-                List.of("PROGRAM_COORDINATOR")));
+        return verifier(new RtsSettings.Jwt("", publicKey, "", issuer, "", ""));
     }
 
     private static JwtIdentityVerifier verifier(RtsSettings.Jwt jwt) {
-        RtsSettings.Auth auth = new RtsSettings.Auth("pass", "jwt", jwt, null, "demo", "/rts/ws",
-                List.of());
+        RtsSettings.Auth auth = new RtsSettings.Auth(jwt, null, "/rts/ws", List.of());
         try {
             return new JwtIdentityVerifier(new RtsSettings(null, null, null, null, auth, null));
         } catch (Exception e) {

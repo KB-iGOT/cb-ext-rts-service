@@ -1,5 +1,10 @@
 # RTS (cb-ext-rts-service) – Load Testing: Approaches, Findings and Proposals
 
+> **Note (Dec 2026):** these runs used the service's former demo identity (`rts.auth.identity=demo`), dev
+> connection mode (`rts.auth.mode=dev`) and the `loadgen/` client. Those modes and tools have since been removed:
+> every socket now opens only with a one-time pass from #14 validate and a Keycloak token. The results below are kept
+> as measured; a new load test needs real tokens and real program, batch and group rows.
+
 | | |
 |---|---|
 | Status | Draft for review (before Confluence) |
@@ -192,6 +197,86 @@ Nodes: 9 % and 5 % CPU.
 | Last clean step | **TBD** (confirm 50 / 75-survey step logs) |
 | Redis memory per question | ~100 KB per survey of 200 learners, kept 12 h (1 h after the survey ends) |
 
+### 4.9 Single-pod active test – run to break (2026-12-04)
+
+**Setup**
+
+| Item | Value |
+|---|---|
+| Target | One separate RTS pod, `cb-ext-rts-loadtest` (copy of the DEV deployment, own label so the Service sends it no real traffic), same image, same limits: 1 CPU, 1 Gi memory, `-Xmx600m` (heap max 580 MB) |
+| Auth on that pod only | `rts.auth.identity=demo`, `rts.auth.dev-claim-coordinator=true` (pod env overrides; the DEV config map unchanged) |
+| Redis | The shared DEV Redis on kb-dev-kp-p1 (Redis 6.2.5) |
+| Clients | Two client pods (`rts-load-a`, `rts-load-b`) running the Rust client straight to the pod IP (no LB / nginx) |
+| Join flow | #14 validate (`/rtsapi/v1/program/rts-loadtest/batch/rts-loadtest/session/<code>/groups/g1/validate`): PC `LAUNCH`, learners `JOIN`, then `/ws?pass=…`; PC sends `START_SESSION` |
+| One step (`add`) | 2 × 5 surveys × (200 learners + 1 PC) = 2,010 connections, about every 5 min |
+| Activity | Heartbeat every 20 s; each PC pushes a question every 40 s (single choice → word cloud → text, results shown before the next); **every learner answers 5–30 s after a question** (realistic profile, `--think-min 5 --think-max 30`) |
+| Monitors | Pod `/stats` + `kubectl top` + `Redis command timed out` count every 10 s; Redis `INFO` every 10 s (CPU, ops/s, Lua calls/s); client totals every 30 s |
+
+**Per step** (pod: `rec` ~3 min after each step; Redis: shared DEV Redis incl. other services' ~4,000–4,700 ops/s, lines nearest in time)
+
+| Step | Learners (surveys) | Sockets | Heap after GC (of 580 MB) | Redis CPU | Redis ops/s | Lua calls/s | Redis memory |
+|---|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 25 MB | – | ~4,000–4,700 (earlier idle) | – | 215 MB (before any test) |
+| 1 | 2,000 (10) | 2,010 | 70 MB | – | – | – | – |
+| 2 | 4,000 (20) | 4,020 | 106–116 MB | – | – | – | – |
+| 3 | 6,000 (30) | 6,030 | 156–160 MB | 0.12 | ~5,000 | 72 | 259 MB |
+| 4 | 8,000 (40) | 8,040 | 191 MB | – | – | – | – |
+| 5 | 10,000 (50) | 10,050 | 252 MB | 0.14 | 7,286 | 238 | 342 MB |
+| 6 | 12,000 (60) | 12,060 | 294 MB | 0.14 | 8,586 | 294 | 387 MB |
+| 7 | 14,000 (70) | 14,070 | 319 → 338 MB (10 min later) | 0.15–0.16 | 9,917–10,798 | 415–465 | 452–539 MB |
+| 8–9 | 16,000–18,000 | – | – | 0.15–0.16 | 11,796–12,285 | 498–553 | 633–742 MB |
+| 10 | 20,000 (100) | 20,100 | 447 MB | 0.17 | 12,714 | 589 | 994 MB |
+| **11 (last healthy)** | **22,000 (110)** | **22,110** | **488 MB (84 %)** | 0.16–0.17 | 8,850–17,061 (answer waves) | 500–635 | 1.15 GB |
+| 12 (break) | ~23,500 (120) | 23,501 | 535 MB (not after GC), GC 495 ms/s | 0.15 | 4,986–14,583 | 560–640 | 1.19 GB |
+| after the restart | reconnect storm | 0 → 1,044 | – | **0.27** | 15,889 | **1,430** | 1.19 GB, `rts:*` keys +4,000–8,000 per 13 s |
+
+All steps up to 11: joins failed 0, reconnects 0, answers not recorded 0.
+
+**Pod memory:** heap after GC ≈ 25 MB + **~21 KB per connection** (linear from 2,000 to 22,000: (488 − 25) MB / 22,110), the same as the idle test (~21 KB) – active surveys add little. A small rise at constant sockets (step 7: +19 MB in 10 min) is worth watching in the re-run (Kafka backlog or answer state).
+
+**Redis cost of the realistic profile (answers 5–30 s):** at 22,000 learners RTS added only ~**0.05–0.07 cores**, ~**8,000 ops/s** and ~**600 Lua calls/s** (≈ 550 answers/s + live stats) to the shared Redis; Redis CPU never passed 0.17 before the crash. Redis memory grew ~**10 MB/min** at 20,000 learners (Kafka outbox backlog + kept answers, see below).
+
+**After the crash (clients left running until ~12:35):** the pod came back and settled at ~15,300 sockets (heap after GC ~360 MB); 40 of 120 PCs gave up (10 failed rejoins), their surveys ended, and their ~8,000 learners kept retrying validate every ~2 s: **9.7 million failed joins**, 71,339 reconnects, 28,898 answers not recorded. Each refused validate still runs a Redis Lua check, hence Lua calls at 2–3× normal right after the restart. Real browsers retrying an ended survey would do the same: the UI must stop on `RTS_RUN_ENDED`, and validate needs a rate limit (see P13).
+
+**What happened at the break (step 12: 120 surveys, ~24,000 learners)**
+
+| Time | What the monitor shows | Meaning |
+|---|---|---|
+| 11:08:14 | **heap 535/580 MB**, **gc 495 ms/s**, **cpu 1.0**, container **955Mi of 1Gi**, `redisTimeouts` **3,721** in 10 s, `unexpectedCloses` 620 | Heap almost full. The JVM spent half of every second cleaning memory, so the one CPU core was maxed. Redis replies couldn't be handled in time, so commands timed out after 2 s |
+| 11:08:24–35 | `no /stats` | The pod stopped answering. **Confirmed OOMKilled**: `Last State: Terminated, Reason: OOMKilled, Exit Code 137`, finished 11:08:22 IST after running since 09:12:29 (`Restart Count: 1`) |
+| 11:09:01 | sockets **0**, peak 0, memory 225Mi | A **new** JVM started: the container restarted, so all 23,500 connections were dropped |
+| 11:09:21–33 | sockets 622 → 1,044, cpu 1.0 | The clients are **reconnecting all at once** (a reconnect storm) into the fresh pod |
+
+The Redis timeouts at the break were caused by the pod (CPU taken by GC, so Redis replies could not be processed within 2 s), not by Redis. To confirm: Redis CPU in the same minute (TBD).
+
+**Early result**
+
+| | Value |
+|---|---|
+| **Broke at** | ~23,500 connections (step 12, 120 surveys): heap full, GC took the CPU, container hit 1 GiB, **OOMKilled** (exit 137) and restarted |
+| **Last healthy step** | **22,000 learners (110 surveys, 22,110 sockets)** at 11:02:53: no failed joins, no reconnects, no answer lost, but heap after GC already **84 %** (no margin) |
+| **Planning figure per pod (current 1 Gi / `-Xmx600m`)** | **~15,000–16,000 learners (75–80 surveys)**: heap after GC ≤ ~65 %, leaving room for GC, bursts and reconnects |
+| **Memory per active connection** | ~23 KB at 22k sockets (28 KB at 6k: fixed overhead spread over fewer sockets) |
+| **What limited it** | **The pod's memory (heap / 1 GB container)**, then CPU through GC. Not Redis |
+| **Side effect of a crash** | All 23,500 users dropped at once, then a reconnect storm on the restarted pod. This is why the planning number must stay well below the break point |
+
+Times are IST. In the crashed JVM's log: 12,949 `Redis command timed out` lines, the `Join pass check failed` ones at 11:06–11:07 (1–2 min before the OOMKill), i.e. a consequence of the memory/GC state, not the cause.
+
+**Separate finding: Kafka topic `rts.response` missing in DEV → backlog in the shared Redis**
+
+The server sends one Kafka event per closed question (all its answers) through a Redis outbox (`rts:{room}:out:{questionId}`, list `rts:flush`); an event is deleted and the question marked closed only after Kafka acknowledges. The topic does not exist in DEV (`TimeoutException: Topic rts.response not present in metadata after 2000 ms`, 226× in the crashed pod's log), so nothing was ever acknowledged:
+
+| After ~2 h of this test | Value |
+|---|---|
+| Rooms with unsent events (`ZCARD rts:flush`) | 152 (every room of the tests) |
+| Unsent events | 23,368, ~31 KB each (one question × 200 answers) ≈ **707 MB** |
+| Shared Redis memory | **215 MB → 1.61 GB** (limit 4 GB, `noeviction`: at 4 GB writes of **every** DEV service fail) |
+| Clears by itself | Only at key expiry: up to 12 h |
+
+Not the cause of the pod crash: the backlog lives in Redis; in the pod only events being retried are held (memory per connection at the break, ~23 KB, is close to the idle 21 KB). With Kafka working, the outbox events are deleted within seconds; answers and room data are still kept until the room expires (12 h, 1 h after the end), about half of the growth above. The same backlog builds for real DEV surveys on the normal RTS pods.
+
+Still to add: a re-run with Kafka working (or `RTS_KAFKA_ENABLED=false` on the load-test pod) plus a worst-case run (answers in 0.3–2.5 s) for comparison.
+
 ---
 
 ## 5. Proposals
@@ -204,9 +289,12 @@ Nodes: 9 % and 5 % CPU.
 | P4 | **JVM heap**: confirm pod memory limit and set `JAVA_OPTIONS=-XX:MaxRAMPercentage=75` (2 Gi limit → ~1.5 GB heap, ~2.5× sockets per pod) | 580 MB heap caps a pod at ~11k sockets | Helm chart deployment | To check |
 | P5 | **Batch answers in the server**: each pod collects answers ~100 ms and records them with one Lua call per survey | Cuts Redis work in bursts ~5–10× | cb-ext-rts-service code | Proposed |
 | P6 | **Dedicated Redis for RTS in production** (Memorystore / Redis 7, same region as GKE, with replica), unless the realistic test shows the shared Redis has ample headroom | Isolates RTS bursts from other services and vice versa | Infra decision | To decide after P8 |
-| P7 | **Client: configurable answer timing** (`--think-min` / `--think-max`) | Lets us test realistic (5–20 s) and worst-case (0.3–2.5 s) answering | cb-ext-rts-client | Proposed |
+| P7 | **Client: configurable answer timing** (`--think-min` / `--think-max`) | Lets us test realistic (5–20 s) and worst-case (0.3–2.5 s) answering | cb-ext-rts-client | Done (2026-12-03); used in 4.9 |
 | P8 | **Re-run the in-cluster ramp** after P3 (+P4) with both answer profiles | Real capacity numbers | QA / dev | Next |
 | P9 | Production heartbeat **20–25 s** (not 5 s) once P1 is live | Avoids ~12k extra msgs/s at 60k sockets | Client / UI | Proposed |
+| P11 | **Kafka backlog safety**: create topic `rts.response` in every environment (missing in DEV); alert when `ZCARD rts:flush` or `rts:*:out:*` grows; cap the outbox (e.g. stop keeping answers in the event after N MB / N hours, or keep the outbox outside the shared Redis); limit retries held in the pod | A Kafka outage or missing topic fills the shared Redis (31 KB per question per 200 learners; +1.4 GB in 2 h of the 4.9 test; ~1.8 GB/h at 1,000 surveys) | DevOps (topic, alert) + cb-ext-rts-service code | Proposed |
+| P12 | **Pod memory**: raise container limit and heap together (e.g. 2 Gi + `-Xmx1200m -XX:+ExitOnOutOfMemoryError`, requests = limits) and re-run 4.9 | The pod is OOMKilled at ~23.5k connections with 1 Gi / `-Xmx600m`; raising only `-Xmx` makes it worse | Helm values (`cb_ext_rts_mem_limit`, `cb_ext_rts_java_mem_limit`) | Proposed |
+| P13 | **Stop retry storms**: client (UI and app) stops reconnecting on `RTS_RUN_ENDED` / `RTS_FORBIDDEN` and backs off (2 s → 30 s with jitter) on other failures; rate-limit validate per user | After the 4.9 crash, ~8,000 learners of ended surveys made 9.7 M failed validate calls in ~1.5 h | UI / app + cb-ext-rts-service | Proposed |
 | P10 | Report other clients running `KEYS *` and `SCAN … COUNT 10000000` on the shared Redis | These block Redis for all services (tens of ms each) | Owners of those services | To raise |
 
 Decision rule for P6: keep the shared Redis if, at the target load with realistic answering, RTS peaks stay well below ~20–30k ops/s, RTS memory stays in the hundreds of MB, and Redis latency measured **from inside the cluster** stays ~1 ms; otherwise use a dedicated Redis. Switching needs only `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` (no code change).

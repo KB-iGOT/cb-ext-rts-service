@@ -4,7 +4,7 @@ import com.igot.cb.websocket.store.RoomKeys;
 import reactor.core.publisher.Mono;
 
 /**
- * Records that a room's run ended, in the launch's store of record (rts_session_link with rts.auth.access=cassandra),
+ * Records that a room's run ended, in the launch's store of record (rts_session_link),
  * so #14 refuses it afterwards and the batch session list shows ENDED. Called once per room end, after Redis has the
  * room ENDED; failures are logged and never fail the end itself (the Redis room is already closed).
  */

@@ -18,6 +18,7 @@ import org.springframework.data.cassandra.core.cql.session.DefaultBridgedReactiv
 import org.springframework.data.cassandra.core.cql.session.DefaultReactiveSessionFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * One shared Cassandra session for the REST APIs, opened on first use (asynchronously) and kept. A failed connect is
@@ -34,7 +35,10 @@ public class CassandraSessionProvider {
 
     public CassandraSessionProvider(RtsApiSettings settings) {
         this.cfg = settings.cassandra();
+        // builder() and buildAsync() set the driver up synchronously (config, Netty) on the subscribing thread: never a
+        // Reactor parallel or event-loop thread that is also running rooms and requests
         this.session = Mono.defer(() -> Mono.fromCompletionStage(builder().buildAsync()))
+                .subscribeOn(Schedulers.boundedElastic())
                 .doOnNext(s -> {
                     opened.set(s);
                     log.info("Cassandra session open: {} keyspace {}", cfg.contactPoints(), cfg.keyspace());

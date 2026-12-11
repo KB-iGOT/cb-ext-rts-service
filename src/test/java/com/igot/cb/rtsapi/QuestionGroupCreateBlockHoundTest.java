@@ -85,10 +85,10 @@ class QuestionGroupCreateBlockHoundTest {
         keys = g.generateKeyPair();
         RtsApiSettings settings = TestSettings.settings();
         RtsSettings.Jwt jwt = new RtsSettings.Jwt("", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
-                "", ISSUER, "", "", "realm_access.roles", List.of("PROGRAM_COORDINATOR"));
+                "", ISSUER, "", "");
         RtsSettings rts = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth("pass", "jwt", jwt, Duration.ofSeconds(60), "demo", "/rts/ws", List.of()), null);
-        users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings, rts);
+                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws", List.of()), null);
+        users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings);
 
         ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
         @SuppressWarnings("unchecked")

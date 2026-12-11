@@ -90,4 +90,12 @@ class ProgramViewTest {
         assertTrue(empty.hasBatchSettings(), "an empty list is set (and grants nothing)");
         assertTrue(empty.batchActivities("NATIONAL_LEAD_TRAINER").isEmpty());
     }
+
+    @Test
+    void nameIsKeptInTheCompactCopy() throws Exception {
+        ObjectMapper m = new ObjectMapper();
+        ProgramView p = ProgramView.of(m.readTree("{\"identifier\": \"do_1\", \"name\": \"Karmayogi Kartavya\"}"), m);
+        org.junit.jupiter.api.Assertions.assertEquals("Karmayogi Kartavya", p.compact().name());
+        org.junit.jupiter.api.Assertions.assertNull(ProgramView.of(m.readTree("{}"), m).name());
+    }
 }

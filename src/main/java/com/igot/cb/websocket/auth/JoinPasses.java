@@ -41,8 +41,4 @@ public class JoinPasses {
     Duration passTtl() {
         return auth.passTtl();
     }
-
-    public boolean enabled() {
-        return auth.passes();
-    }
 }

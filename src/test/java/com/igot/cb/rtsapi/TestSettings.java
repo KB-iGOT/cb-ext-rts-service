@@ -26,13 +26,13 @@ public final class TestSettings {
     /** The default test settings with another rtsapi.timestamp-format. */
     public static RtsApiSettings withTimestampFormat(String format) {
         RtsApiSettings s = settings();
-        return new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.allowDemoIdentity(), s.cassandra(),
+        return new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.cassandra(),
                 s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(), format, s.search());
     }
 
     /** imageDomains: rtsapi.images.allowed-domains (empty = no image URL allowed). */
     public static RtsApiSettings settings(int writesPerMinute, List<String> imageDomains) {
-        return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"), false,
+        return new RtsApiSettings("user_roles", List.of("CONTENT_CREATOR"),
                 new RtsApiSettings.Cassandra(List.of("localhost:9042"), "datacenter1", "sunbird_courses", "", "",
                         Duration.ofSeconds(2), null),
                 new RtsApiSettings.ContentService("http://localhost:1", "/content/v3/hierarchy/{id}?mode=edit",

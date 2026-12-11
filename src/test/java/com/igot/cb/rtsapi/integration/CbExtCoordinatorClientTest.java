@@ -82,7 +82,7 @@ class CbExtCoordinatorClientTest {
         });
         server.start();
         RtsApiSettings s = TestSettings.settings();
-        RtsApiSettings withCbExt = new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(), s.allowDemoIdentity(),
+        RtsApiSettings withCbExt = new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(),
                 s.cassandra(), s.contentService(), s.elasticsearch(), s.limits(), s.rateLimit(), s.images(),
                 s.timestampFormat(), s.search(), new RtsApiSettings.Coordination(null,
                         "http://127.0.0.1:" + server.getAddress().getPort(), null, Duration.ofSeconds(2), null, 0));

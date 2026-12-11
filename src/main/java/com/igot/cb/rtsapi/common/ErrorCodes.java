@@ -16,6 +16,8 @@ public final class ErrorCodes {
     public static final String NOT_ENROLLED = "RTS_NOT_ENROLLED";
     public static final String SESSION_NOT_LIVE = "RTS_SESSION_NOT_LIVE";
     public static final String RUN_ENDED = "RTS_RUN_ENDED";
+    /** A report asked for before the interaction's run in the batch session has ended (or before it was launched). */
+    public static final String SESSION_NOT_ENDED = "RTS_SESSION_NOT_ENDED";
     public static final String INVALID_CODE = "RTS_INVALID_CODE";
     public static final String PAYLOAD_TOO_LARGE = "RTS_PAYLOAD_TOO_LARGE";
     public static final String UNSUPPORTED_MEDIA_TYPE = "RTS_UNSUPPORTED_MEDIA_TYPE";

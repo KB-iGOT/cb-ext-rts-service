@@ -27,7 +27,6 @@ import java.util.stream.Stream;
 import com.nimbusds.jose.jwk.JWK;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -35,21 +34,19 @@ import reactor.core.scheduler.Schedulers;
 /**
  * Keycloak access token (RS256): signature from the realm's public keys (the /keys/ folder every iGOT service has,
  * a single public key, or the JWKS URL), expiry, and the issuer (sso.url + "realms/" + sso.realm) if set.
- * userId, name and role are read from its claims by {@link IdentityVerifier#fromClaims}.
+ * userId and name are read from its claims by {@link IdentityVerifier#fromClaims}. The only token check of the
+ * service (#14 validate and the REST APIs).
  */
 @Component
-@ConditionalOnProperty(name = "rts.auth.identity", havingValue = "jwt", matchIfMissing = true)
 public class JwtIdentityVerifier implements IdentityVerifier {
 
     private static final Logger log = LoggerFactory.getLogger(JwtIdentityVerifier.class);
 
     private final DefaultJWTProcessor<SecurityContext> processor = new DefaultJWTProcessor<>();
     private final boolean configured;
-    private final RtsSettings.Jwt jwt;
 
     public JwtIdentityVerifier(RtsSettings settings) throws Exception {
         RtsSettings.Jwt jwt = settings.auth().jwt();
-        this.jwt = jwt;
         JWKSource<SecurityContext> keys = null;
         String source = null;
         List<JWK> fromDir = jwt == null ? List.of() : readKeysDir(jwt.keysDir());
@@ -65,11 +62,9 @@ public class JwtIdentityVerifier implements IdentityVerifier {
         }
         configured = keys != null;
         if (!configured) {
-            // fail on use, not on start, so a pod in url mode or without auth config still starts
-            if (settings.auth().passes()) {
-                log.error("rts.auth.identity=jwt but no realm key: accesstoken.publickey.basepath has no key file and "
-                        + "neither rts.auth.jwt.public-key nor jwks-uri is set: every POST /rts/v1/join will be refused");
-            }
+            // fail on use, not on start, so a pod without auth config still starts (health checks)
+            log.error("No realm key: accesstoken.publickey.basepath has no key file and neither rts.auth.jwt.public-key "
+                    + "nor jwks-uri is set: every #14 validate and REST call will be refused");
             return;
         }
         processor.setJWSKeySelector(new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, keys));
@@ -97,7 +92,7 @@ public class JwtIdentityVerifier implements IdentityVerifier {
             } catch (Exception e) {
                 throw IdentityVerifier.unauthenticated("Invalid token: " + e.getMessage());
             }
-            return IdentityVerifier.fromClaims(c, jwt);
+            return IdentityVerifier.fromClaims(c);
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
