@@ -50,9 +50,8 @@ public class ValidateController {
     /** #14 in the API contract (ids in the body); same /rts/v1 prefix as the REST APIs. */
     static final String VALIDATE_PATH = "/rts/v1/live-interaction/connect";
     private static final List<String> ACTIONS = List.of(AuthStore.LAUNCH, AuthStore.JOIN);
-    /** Join link placeholder of the interaction id; {groupId} still read so older rts.auth.join-link values work. */
+    /** Join link placeholder of the interaction id. */
     static final String JOIN_LINK_GROUP_ID = "{" + Constants.KEY_GROUP_ID + "}";
-    private static final String JOIN_LINK_GROUP_ID_OLD = "{" + Constants.LEGACY_KEY_GROUP_ID + "}";
 
     /**
      * {"request": {"programId": "do_…", "batchId": "…", "sessionId": "do_…", "rtsQuestionGroupId": "do_…", "action": "LAUNCH" |
@@ -196,7 +195,6 @@ public class ValidateController {
         }
         return joinLink.replace("{programId}", encode(ids.programId())).replace("{batchId}", encode(ids.batchId()))
                 .replace("{sessionId}", encode(ids.sessionId())).replace(JOIN_LINK_GROUP_ID, encode(ids.groupId()))
-                .replace(JOIN_LINK_GROUP_ID_OLD, encode(ids.groupId()))
                 .replace("{code}", encode(code));
     }
 
