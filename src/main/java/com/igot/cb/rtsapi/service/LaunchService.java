@@ -111,7 +111,8 @@ public class LaunchService {
      * a batch interaction (404 / 409); with rights on the batch (AccessPolicy.batchAccess MANAGER) the launch's state and code,
      * also before it is launched (Lobby); without them, Stage View only (403 on Deck) and no code. 409 RTS_RUN_ENDED
      * after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch LIVE (409
-     * RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), code right (400 RTS_INVALID_CODE); Stage View is for coordinators.
+     * RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), and the code right when one is sent (400 RTS_INVALID_CODE): the app sends it
+     * from the QR, the web Join sends none; Stage View is for coordinators.
      */
     public Mono<Launched> join(RequestUser user, Target t, String rtsCode, boolean stage) {
         Mono<Map<String, String>> members = access.hasCoordinatorRole(user)
@@ -270,7 +271,7 @@ public class LaunchService {
                     if (Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())) {
                         return Mono.error(runEnded());
                     }
-                    if (l.rtsCode() == null || !l.rtsCode().equals(rtsCode)) {
+                    if (rtsCode != null && !rtsCode.equals(l.rtsCode())) {
                         return Mono.error(new RtsApiException(HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_CODE,
                                 Constants.MSG_INVALID_CODE));
                     }

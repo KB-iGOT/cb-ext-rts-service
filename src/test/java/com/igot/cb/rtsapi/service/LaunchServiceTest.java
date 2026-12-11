@@ -477,7 +477,6 @@ class LaunchServiceTest {
         String rtsCode = service.launch(pc(), t).block().rtsCode();
         String wrong = rtsCode.equals("000000") ? "000001" : "000000";
         assertEquals("RTS_INVALID_CODE", code(service.join(learner("u1"), t, wrong, false)));
-        assertEquals("RTS_INVALID_CODE", code(service.join(learner("u1"), t, null, false)));
         assertEquals("RTS_FORBIDDEN", code(service.join(learner("u1"), t, rtsCode, true)), "Stage View");
         Launched ok = service.join(learner("u1"), t, rtsCode, false).block();
         assertEquals("PARTICIPANT", ok.role());
@@ -486,6 +485,21 @@ class LaunchServiceTest {
         service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 1).block();
         assertEquals("RTS_RUN_ENDED", code(service.join(learner("u1"), t, rtsCode, false)));
         assertEquals("RTS_RUN_ENDED", code(service.join(pc(), t, null, false)));
+    }
+
+    @Test
+    void learnersMayJoinWithoutACodeButStillNeedEnrolmentAndALiveRun() {
+        Target t = target("b1", "do_300", "g1");
+        assertEquals("RTS_NOT_ENROLLED", code(service.join(learner("u1"), t, null, false)));
+        batches.enrolments.add("u1|do_100|b1");
+        assertEquals("RTS_SESSION_NOT_LIVE", code(service.join(learner("u1"), t, null, false)));
+        service.launch(pc(), t).block();
+        Launched ok = service.join(learner("u1"), t, null, false).block();
+        assertEquals("PARTICIPANT", ok.role(), "web Join sends no code");
+        assertNull(ok.rtsCode());
+        assertEquals("RTS_FORBIDDEN", code(service.join(learner("u1"), t, null, true)), "Stage View");
+        service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 1).block();
+        assertEquals("RTS_RUN_ENDED", code(service.join(learner("u1"), t, null, false)));
     }
 
     @Test
