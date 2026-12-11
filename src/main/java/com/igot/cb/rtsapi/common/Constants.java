@@ -416,6 +416,20 @@ public final class Constants {
     public static final String KEY_OPTION_ID = "optionId";
     public static final String KEY_WORD = "word";
     public static final String KEY_REPORT_TYPE = "reportType";
+    /** Report JSON (Reports tab cards, "Who responded"). */
+    public static final String KEY_QUESTION_NO = "questionNo";
+    public static final String KEY_RESPONSE_COUNT = "responseCount";
+    public static final String KEY_CORRECT_COUNT = "correctCount";
+    public static final String KEY_CORRECT_PERCENT = "correctPercent";
+    public static final String KEY_CORRECT = "correct";
+    public static final String KEY_COUNT = "count";
+    public static final String KEY_PERCENT = "percent";
+    public static final String KEY_TEXT_ANSWERS = "textAnswers";
+    public static final String KEY_USER_ID = "userId";
+    public static final String KEY_NAME = "name";
+    public static final String KEY_ANSWERED_ON = "answeredOn";
+    public static final String KEY_IS_CORRECT = "isCorrect";
+    public static final String KEY_RESPONDENTS = "respondents";
     /** Fields of a saved answer (rts_response.answer): {"choice":[..]} | {"text":".."} | {"words":[..]}. */
     public static final String KEY_REPORT_CHOICE = "choice";
     public static final String KEY_REPORT_WORDS = "words";

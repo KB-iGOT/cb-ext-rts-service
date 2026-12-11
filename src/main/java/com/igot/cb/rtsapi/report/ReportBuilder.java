@@ -3,6 +3,7 @@ package com.igot.cb.rtsapi.report;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.common.Constants;
+import com.igot.cb.rtsapi.model.QuestionType;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -52,31 +53,10 @@ public final class ReportBuilder {
     static final String NO_RESPONSES_ROW = "(no responses)";
     static final String YES = "Yes";
     static final String NO = "No";
-    static final String KEY_QUESTION_NO = "questionNo";
-    static final String KEY_QUESTION_IMAGE_URL = "questionImageUrl";
-    static final String KEY_TYPE = "type";
-    static final String KEY_MODE = "mode";
-    static final String KEY_RESPONSE_COUNT = "responseCount";
-    static final String KEY_CORRECT_COUNT = "correctCount";
-    static final String KEY_CORRECT_PERCENT = "correctPercent";
-    static final String KEY_CORRECT = "correct";
-    static final String KEY_COUNT = "count";
-    static final String KEY_PERCENT = "percent";
-    static final String KEY_WORD = "word";
-    static final String KEY_WORDS = "words";
-    static final String KEY_TEXT_ANSWERS = "textAnswers";
-    static final String KEY_USER_ID = "userId";
-    static final String KEY_NAME = "name";
-    static final String KEY_ANSWERED_ON = "answeredOn";
-    static final String KEY_IS_CORRECT = "isCorrect";
-    static final String KEY_OPTION_ID = "optionId";
-    static final String KEY_RESPONDENTS = "respondents";
+    private static final java.util.regex.Pattern INNER_SPACES =
+            java.util.regex.Pattern.compile("\\s+", java.util.regex.Pattern.UNICODE_CHARACTER_CLASS);
     private static final byte[] BOM = {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
     private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
-    private static final String TYPE_SINGLE = "SINGLE";
-    private static final String TYPE_MULTI = "MULTI";
-    private static final String TYPE_TEXT = "TEXT";
-    private static final String TYPE_WORD_CLOUD = "WORD_CLOUD";
 
     /** What the report is about: shown in the first columns. */
     public record Run(String programName, String programId, String batchId) {
@@ -90,7 +70,7 @@ public final class ReportBuilder {
      * One question of the interaction, in deck order (no = 1, 2, …). mode: GRADED / POLL (null for open-ended and word
      * cloud). correctOptionIds: graded choice questions only.
      */
-    public record Question(int no, UUID questionId, String type, String mode, String text, String imageUrl,
+    public record Question(int no, UUID questionId, QuestionType type, String mode, String text, String imageUrl,
             List<Option> options, Set<String> correctOptionIds) {
     }
 
@@ -145,9 +125,9 @@ public final class ReportBuilder {
             List<Parsed> given = byQuestion.getOrDefault(q.questionId(), List.of());
             int responses = learners(given);
             switch (q.type()) {
-                case TYPE_SINGLE, TYPE_MULTI -> optionRows(csv, run, q, given, responses);
-                case TYPE_WORD_CLOUD -> wordRows(csv, run, q, given);
-                default -> csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()),
+                case SINGLE, MULTI -> optionRows(csv, run, q, given, responses);
+                case WORD_CLOUD -> wordRows(csv, run, q, given);
+                case TEXT -> csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()),
                         FREE_TEXT_ROW, responses, responses > 0 ? 100 : 0, "");
             }
         }
@@ -168,7 +148,8 @@ public final class ReportBuilder {
     }
 
     /**
-     * Every word given (none left out), counted once per learner, case and spaces ignored; shown as first written.
+     * Every word given (none left out), counted once per learner, as {@link #wordKey} compares them; shown as first
+     * written.
      * Share % = the word's count ÷ all words counted. Most given first, ties A-Z.
      */
     private void wordRows(Csv csv, Run run, Question q, List<Parsed> given) {
@@ -227,7 +208,7 @@ public final class ReportBuilder {
         for (Parsed p : given) {
             Set<String> seen = new HashSet<>();
             for (String w : p.words()) {
-                String key = w.toLowerCase(Locale.ROOT);
+                String key = wordKey(w);
                 if (!key.isEmpty() && seen.add(key)) {
                     counts.merge(key, 1, Integer::sum);
                     shown.putIfAbsent(key, w);
@@ -243,7 +224,7 @@ public final class ReportBuilder {
      * The question cards of the Reports tab, in deck order. Every card: questionNo, questionId, text, imageUrl, type,
      * mode, responseCount (learners who answered). Graded choice: correctCount, correctPercent (chosen options exactly
      * the correct ones). Choice: every option in deck order with correct, count, percent (of responseCount; for
-     * multiple choice they can add up to more than 100). Word cloud: every word (once per learner, case ignored) with
+     * multiple choice they can add up to more than 100). Word cloud: every word (once per learner, compared as {@link #wordKey}) with
      * count and percent (of all words), most given first. Open-ended: the answers with the learner, oldest first.
      */
     public List<Map<String, Object>> summary(List<Question> questions, List<Answer> answers,
@@ -254,13 +235,13 @@ public final class ReportBuilder {
             List<Parsed> given = byQuestion.getOrDefault(q.questionId(), List.of());
             int responses = learners(given);
             Map<String, Object> card = card(q);
-            card.put(KEY_RESPONSE_COUNT, responses);
+            card.put(Constants.KEY_RESPONSE_COUNT, responses);
             switch (q.type()) {
-                case TYPE_SINGLE, TYPE_MULTI -> {
+                case SINGLE, MULTI -> {
                     if (graded(q)) {
                         int correct = (int) given.stream().filter(p -> correct(q, p)).count();
-                        card.put(KEY_CORRECT_COUNT, correct);
-                        card.put(KEY_CORRECT_PERCENT, share(correct, responses));
+                        card.put(Constants.KEY_CORRECT_COUNT, correct);
+                        card.put(Constants.KEY_CORRECT_PERCENT, share(correct, responses));
                     }
                     Map<String, Integer> counts = optionCounts(given);
                     List<Map<String, Object>> options = new ArrayList<>();
@@ -270,33 +251,33 @@ public final class ReportBuilder {
                         m.put(Constants.KEY_ID, o.id());
                         m.put(Constants.KEY_TEXT, o.text());
                         m.put(Constants.KEY_IMAGE_URL, o.imageUrl());
-                        m.put(KEY_CORRECT, graded(q) ? q.correctOptionIds().contains(o.id()) : null);
-                        m.put(KEY_COUNT, count);
-                        m.put(KEY_PERCENT, share(count, responses));
+                        m.put(Constants.KEY_CORRECT, graded(q) ? q.correctOptionIds().contains(o.id()) : null);
+                        m.put(Constants.KEY_COUNT, count);
+                        m.put(Constants.KEY_PERCENT, share(count, responses));
                         options.add(m);
                     }
                     card.put(Constants.KEY_OPTIONS, options);
                 }
-                case TYPE_WORD_CLOUD -> {
+                case WORD_CLOUD -> {
                     WordCounts w = wordCounts(given);
                     List<Map<String, Object>> words = new ArrayList<>();
                     w.sorted().forEach(e -> {
                         Map<String, Object> m = new LinkedHashMap<>();
-                        m.put(KEY_WORD, w.shown().get(e.getKey()));
-                        m.put(KEY_COUNT, e.getValue());
-                        m.put(KEY_PERCENT, share(e.getValue(), w.total()));
+                        m.put(Constants.KEY_WORD, w.shown().get(e.getKey()));
+                        m.put(Constants.KEY_COUNT, e.getValue());
+                        m.put(Constants.KEY_PERCENT, share(e.getValue(), w.total()));
                         words.add(m);
                     });
-                    card.put(KEY_WORDS, words);
+                    card.put(Constants.KEY_REPORT_WORDS, words);
                 }
-                default -> {
+                case TEXT -> {
                     List<Map<String, Object>> texts = new ArrayList<>();
                     for (Parsed p : byTime(given)) {
                         Map<String, Object> m = learner(p, time);
                         m.put(Constants.KEY_TEXT, p.text() == null ? "" : p.text());
                         texts.add(m);
                     }
-                    card.put(KEY_TEXT_ANSWERS, texts);
+                    card.put(Constants.KEY_TEXT_ANSWERS, texts);
                 }
             }
             cards.add(card);
@@ -311,13 +292,13 @@ public final class ReportBuilder {
 
     /**
      * "Who responded" of one question card: the learners who answered it, oldest answer first; with optionId only those
-     * who chose that option, with word only those who gave that word (case and spaces ignored). Each with their answer
+     * who chose that option, with word only those who gave that word (compared as {@link #wordKey}). Each with their answer
      * (choice: the options chosen, words, or text) and, for graded questions, isCorrect.
      */
     public Map<String, Object> respondents(Question q, List<Answer> answers, String optionId, String word,
             Function<Instant, String> time) {
         List<Parsed> given = byTime(group(List.of(q), answers).getOrDefault(q.questionId(), List.of()));
-        String key = word == null ? null : word.strip().toLowerCase(Locale.ROOT);
+        String key = word == null ? null : wordKey(word);
         Map<String, Option> options = new LinkedHashMap<>();
         q.options().forEach(o -> options.put(o.id(), o));
         List<Map<String, Object>> people = new ArrayList<>();
@@ -325,12 +306,12 @@ public final class ReportBuilder {
             if (optionId != null && !p.choice().contains(optionId)) {
                 continue;
             }
-            if (key != null && p.words().stream().noneMatch(w -> w.toLowerCase(Locale.ROOT).equals(key))) {
+            if (key != null && p.words().stream().noneMatch(w -> wordKey(w).equals(key))) {
                 continue;
             }
             Map<String, Object> m = learner(p, time);
             switch (q.type()) {
-                case TYPE_SINGLE, TYPE_MULTI -> {
+                case SINGLE, MULTI -> {
                     List<Map<String, Object>> chosen = new ArrayList<>();
                     for (String id : new LinkedHashSet<>(p.choice())) {
                         Option o = options.get(id);
@@ -341,43 +322,43 @@ public final class ReportBuilder {
                     }
                     m.put(Constants.KEY_REPORT_CHOICE, chosen);
                 }
-                case TYPE_WORD_CLOUD -> m.put(KEY_WORDS, p.words());
-                default -> m.put(Constants.KEY_TEXT, p.text() == null ? "" : p.text());
+                case WORD_CLOUD -> m.put(Constants.KEY_REPORT_WORDS, p.words());
+                case TEXT -> m.put(Constants.KEY_TEXT, p.text() == null ? "" : p.text());
             }
             if (graded(q)) {
-                m.put(KEY_IS_CORRECT, correct(q, p));
+                m.put(Constants.KEY_IS_CORRECT, correct(q, p));
             }
             people.add(m);
         }
         Map<String, Object> result = card(q);
-        result.put(KEY_RESPONSE_COUNT, given.size());
+        result.put(Constants.KEY_RESPONSE_COUNT, learners(given));
         if (optionId != null) {
-            result.put(KEY_OPTION_ID, optionId);
+            result.put(Constants.KEY_OPTION_ID, optionId);
         }
         if (word != null) {
-            result.put(KEY_WORD, word.strip());
+            result.put(Constants.KEY_WORD, normalisedWord(word));
         }
-        result.put(KEY_COUNT, people.size());
-        result.put(KEY_RESPONDENTS, people);
+        result.put(Constants.KEY_COUNT, people.size());
+        result.put(Constants.KEY_RESPONDENTS, people);
         return result;
     }
 
     private static Map<String, Object> card(Question q) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put(KEY_QUESTION_NO, q.no());
+        m.put(Constants.KEY_QUESTION_NO, q.no());
         m.put(Constants.KEY_QUESTION_ID, q.questionId().toString());
         m.put(Constants.KEY_TEXT, q.text());
-        m.put(KEY_QUESTION_IMAGE_URL, q.imageUrl());
-        m.put(KEY_TYPE, q.type());
-        m.put(KEY_MODE, q.mode());
+        m.put(Constants.KEY_QUESTION_IMAGE_URL, q.imageUrl());
+        m.put(Constants.KEY_TYPE, q.type().name());
+        m.put(Constants.KEY_MODE, q.mode());
         return m;
     }
 
     private static Map<String, Object> learner(Parsed p, Function<Instant, String> time) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put(KEY_USER_ID, p.answer().userId());
-        m.put(KEY_NAME, p.answer().name());
-        m.put(KEY_ANSWERED_ON, p.answer().answeredOn() == null ? null : time.apply(p.answer().answeredOn()));
+        m.put(Constants.KEY_USER_ID, p.answer().userId());
+        m.put(Constants.KEY_NAME, p.answer().name());
+        m.put(Constants.KEY_ANSWERED_ON, p.answer().answeredOn() == null ? null : time.apply(p.answer().answeredOn()));
         return m;
     }
 
@@ -413,7 +394,7 @@ public final class ReportBuilder {
         if (n != null) {
             n.path(Constants.KEY_REPORT_CHOICE).forEach(c -> choice.add(c.asText("")));
             n.path(Constants.KEY_REPORT_WORDS).forEach(w -> {
-                String t = w.asText("").strip();
+                String t = normalisedWord(w.asText(""));
                 if (!t.isEmpty()) {
                     words.add(t);
                 }
@@ -426,13 +407,13 @@ public final class ReportBuilder {
 
     private static String responseText(Question q, Parsed p) {
         return switch (q.type()) {
-            case TYPE_SINGLE, TYPE_MULTI -> {
+            case SINGLE, MULTI -> {
                 Map<String, String> labels = new HashMap<>();
                 q.options().forEach(o -> labels.put(o.id(), o.label()));
                 yield String.join(MULTI_SEPARATOR, p.choice().stream().map(id -> labels.getOrDefault(id, id)).toList());
             }
-            case TYPE_WORD_CLOUD -> String.join(MULTI_SEPARATOR, p.words());
-            default -> p.text() == null ? "" : p.text();
+            case WORD_CLOUD -> String.join(MULTI_SEPARATOR, p.words());
+            case TEXT -> p.text() == null ? "" : p.text();
         };
     }
 
@@ -452,16 +433,25 @@ public final class ReportBuilder {
     }
 
     private static boolean graded(Question q) {
-        return Constants.MODE_GRADED.equals(q.mode()) && (TYPE_SINGLE.equals(q.type()) || TYPE_MULTI.equals(q.type()));
+        return Constants.MODE_GRADED.equals(q.mode()) && q.type().isChoice();
     }
 
-    static String typeLabel(String type) {
-        return switch (type == null ? "" : type) {
-            case TYPE_SINGLE -> "Single choice";
-            case TYPE_MULTI -> "Multiple choice";
-            case TYPE_WORD_CLOUD -> "Word cloud";
-            case TYPE_TEXT -> "Open-ended";
-            default -> type == null ? "" : type;
+    /** A word as given, tidied: spaces at the ends dropped, and any run of spaces inside (tabs too) made one space. */
+    static String normalisedWord(String word) {
+        return INNER_SPACES.matcher(word.strip()).replaceAll(" ");
+    }
+
+    /** How two words are compared: tidied (normalisedWord) and case ignored, so "New  Delhi" = "new delhi". */
+    static String wordKey(String word) {
+        return normalisedWord(word).toLowerCase(Locale.ROOT);
+    }
+
+    static String typeLabel(QuestionType type) {
+        return switch (type) {
+            case SINGLE -> "Single choice";
+            case MULTI -> "Multiple choice";
+            case WORD_CLOUD -> "Word cloud";
+            case TEXT -> "Open-ended";
         };
     }
 

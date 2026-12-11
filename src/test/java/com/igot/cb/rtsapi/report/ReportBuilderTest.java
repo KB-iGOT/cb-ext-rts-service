@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igot.cb.rtsapi.model.QuestionType;
 import com.igot.cb.rtsapi.report.ReportBuilder.Answer;
 import com.igot.cb.rtsapi.report.ReportBuilder.Option;
 import com.igot.cb.rtsapi.report.ReportBuilder.Question;
@@ -33,16 +34,16 @@ class ReportBuilderTest {
     static final Instant T0 = Instant.parse("2026-11-12T05:30:07Z");
 
     static final List<Question> QUESTIONS = List.of(
-            new Question(1, Q1, "SINGLE", "GRADED", "Which is an Outer Fruit, for Seema?", null,
+            new Question(1, Q1, QuestionType.SINGLE, "GRADED", "Which is an Outer Fruit, for Seema?", null,
                     List.of(option("o1", "Inner peace of mind"), option("o2", "Wealth & resources")),
                     Set.of("o2")),
-            new Question(2, Q2, "MULTI", "GRADED", "Select all the Inner Fruits.", null,
+            new Question(2, Q2, QuestionType.MULTI, "GRADED", "Select all the Inner Fruits.", null,
                     List.of(option("a", "Peace of mind"), option("b", "Quiet satisfaction"),
                             option("c", "Material gain")), Set.of("a", "b")),
-            new Question(3, Q3, "SINGLE", "POLL", "How ready do you feel?", null,
+            new Question(3, Q3, QuestionType.SINGLE, "POLL", "How ready do you feel?", null,
                     List.of(option("r1", "Very ready"), option("r2", "Not yet")), Set.of()),
-            new Question(4, Q4, "WORD_CLOUD", null, "3 words?", null, List.of(), Set.of()),
-            new Question(5, Q5, "TEXT", null, "In one line?", null, List.of(), Set.of()));
+            new Question(4, Q4, QuestionType.WORD_CLOUD, null, "3 words?", null, List.of(), Set.of()),
+            new Question(5, Q5, QuestionType.TEXT, null, "In one line?", null, List.of(), Set.of()));
 
     static Option option(String id, String text) {
         return new Option(id, text, text, null);
@@ -230,5 +231,32 @@ class ReportBuilderTest {
 
         Map<String, Object> text = BUILDER.respondents(QUESTIONS.get(4), answers(), null, null, Instant::toString);
         assertEquals("=HYPERLINK(\"x\")", list(text.get("respondents")).get(1).get("text"), "JSON is not escaped");
+    }
+
+    @Test
+    void wordsDifferingOnlyInCaseOrSpacesAreOneWord() {
+        assertEquals("New Delhi", ReportBuilder.normalisedWord("  New \t  Delhi "));
+        assertEquals(ReportBuilder.wordKey("new delhi"), ReportBuilder.wordKey("New  Delhi"));
+        List<Answer> a = List.of(
+                new Answer(Q4, "u1", "A", "{\"words\":[\"New  Delhi\"]}", null, T0),
+                new Answer(Q4, "u2", "B", "{\"words\":[\"new delhi\", \"NEW\\u00A0DELHI\"]}", null, T0.plusSeconds(1)));
+        List<Map<String, Object>> words = list(BUILDER.summary(QUESTIONS, a, Instant::toString).get(3).get("words"));
+        assertEquals(1, words.size(), words.toString());
+        assertEquals("New Delhi", words.get(0).get("word"), "shown as first written, inner spaces made one");
+        assertEquals(2, words.get(0).get("count"), "once per learner");
+        Map<String, Object> who = BUILDER.respondents(QUESTIONS.get(3), a, null, "NEW   delhi", Instant::toString);
+        assertEquals("NEW delhi", who.get("word"), "the word asked for, tidied");
+        assertEquals(2, who.get("count"));
+    }
+
+    @Test
+    void theTabAndWhoRespondedCountLearnersNotRows() {
+        // two rows for one learner (not possible in rts_response, whose key has user_id): still one response
+        List<Answer> a = List.of(
+                new Answer(Q1, "u1", "Fatima Pillai", "{\"choice\":[\"o1\"]}", false, T0),
+                new Answer(Q1, "u1", "Fatima Pillai", "{\"choice\":[\"o2\"]}", true, T0.plusSeconds(5)),
+                new Answer(Q1, "u2", "Rajesh Malhotra", "{\"choice\":[\"o2\"]}", true, T0.plusSeconds(9)));
+        assertEquals(2, BUILDER.summary(QUESTIONS, a, Instant::toString).get(0).get("responseCount"));
+        assertEquals(2, BUILDER.respondents(QUESTIONS.get(0), a, null, null, Instant::toString).get("responseCount"));
     }
 }

@@ -14,6 +14,7 @@ import com.igot.cb.rtsapi.integration.CachedProgramClient;
 import com.igot.cb.rtsapi.integration.CoordinatorClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
+import com.igot.cb.rtsapi.model.QuestionType;
 import com.igot.cb.rtsapi.report.ReportBuilder;
 import com.igot.cb.rtsapi.report.ReportBuilder.Answer;
 import com.igot.cb.rtsapi.report.ReportBuilder.Option;
@@ -66,9 +67,6 @@ public class ReportService {
     private static final Logger log = LoggerFactory.getLogger(ReportService.class);
     private static final List<String> ANSWER_FIELDS = List.of(Constants.QUESTION_ID, Constants.USER_ID,
             Constants.USER_NAME, Constants.ANSWER, Constants.IS_CORRECT, Constants.ANSWERED_ON);
-    private static final String TYPE_SINGLE = "SINGLE";
-    private static final String TYPE_MULTI = "MULTI";
-    private static final String TYPE_WORD_CLOUD = "WORD_CLOUD";
 
     /** Where the interaction ran: the run's ids. */
     public record RunKey(String programId, String batchId, String sessionId, String groupId) {
@@ -150,9 +148,6 @@ public class ReportService {
                             : builder.questionResultsCsv(meta, run.questions(), run.answers());
                     String name = "rts_" + ReportBuilder.fileNamePart(key.batchId()) + "_"
                             + ReportBuilder.fileNamePart(key.groupId()) + "_" + type.fileSuffix + ".csv";
-                    log.info("Report {}: program={} batch={} session={} group={} questions={} answers={} bytes={}",
-                            type, key.programId(), key.batchId(), key.sessionId(), key.groupId(),
-                            run.questions().size(), run.answers().size(), content.length);
                     return new ApiFile(name, Constants.MEDIA_TYPE_CSV, content);
                 })));
     }
@@ -325,16 +320,15 @@ public class ReportService {
 
     /** optionId only for choice questions and one of theirs (404 otherwise); word only for word clouds. */
     private static void checkFilter(Question q, String optionId, String word) {
-        boolean choice = TYPE_SINGLE.equals(q.type()) || TYPE_MULTI.equals(q.type());
         if (optionId != null) {
-            if (!choice) {
+            if (!q.type().isChoice()) {
                 throw RtsApiException.invalid(Constants.VAL_REPORT_OPTION_CHOICE_ONLY);
             }
             if (q.options().stream().noneMatch(o -> o.id().equals(optionId))) {
                 throw RtsApiException.notFound(Constants.MSG_OPTION_NOT_FOUND);
             }
         }
-        if (word != null && !TYPE_WORD_CLOUD.equals(q.type())) {
+        if (word != null && q.type() != QuestionType.WORD_CLOUD) {
             throw RtsApiException.invalid(Constants.VAL_REPORT_WORD_CLOUD_ONLY);
         }
     }
@@ -366,7 +360,11 @@ public class ReportService {
         }
         Set<String> correct = new LinkedHashSet<>();
         body.path(Constants.KEY_CORRECT_OPTION_IDS).forEach(c -> correct.add(c.asText()));
-        return new Question(no, q.questionId(), q.type(), q.mode(), body.path(Constants.KEY_TEXT).asText(""),
+        QuestionType type = QuestionType.parse(q.type()).orElseThrow(() -> {
+            log.error("Report: stored question type unknown: question={} type={}", q.questionId(), q.type());
+            return RtsApiException.serverError(Constants.MSG_BODY_NOT_READ);
+        });
+        return new Question(no, q.questionId(), type, q.mode(), body.path(Constants.KEY_TEXT).asText(""),
                 text(body, Constants.KEY_QUESTION_IMAGE_URL), List.copyOf(options), Set.copyOf(correct));
     }
 
