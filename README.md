@@ -98,6 +98,30 @@ and writes Cassandra with `RtsResponseWriter`:
 
 `RtsResponseKafkaFlowTest` runs a live session over WebSockets through an embedded Kafka broker to the consumer.
 
+## Reports (REST module)
+
+Three APIs for the Reports tab, all `POST` with `{"request": {"programId", "batchId", "sessionId",
+"rtsQuestionGroupId", …}}` (where it ran, as for connect):
+
+| API | Extra fields | Returns |
+|---|---|---|
+| `/rts/v1/live-interaction/report/summary` | – | The question cards (JSON): responses, % correct, every option's count and %, every word, open-ended answers |
+| `/rts/v1/live-interaction/report/respondents` | `questionId`, `optionId`? or `word`? | "Who responded" (JSON): the learners of the question, option or word, with their answer |
+| `/rts/v1/live-interaction/report` | `reportType`: `RESPONDENTS` \| `QUESTION_RESULTS` | That CSV file (`text/csv`, attachment), layout of the sample reports (UTF-8 with BOM) |
+
+- `rts_{batchId}_{rtsQuestionGroupId}_respondents.csv`: Program Name, Program ID, Batch ID, User ID, Participant,
+  Q no, Question, Type, Mode, Response, Is correct, Timestamp. One row per learner per question (open-ended answers
+  included); several options or words joined with ` | `; Is correct Yes / No for graded questions; Timestamp in IST.
+- `rts_{batchId}_{rtsQuestionGroupId}_question_results.csv`: Batch ID, Q no, Question, Type, Mode, Answer / option,
+  Responses, Share %, Is correct. Every option (most chosen first; share of the learners who answered), every
+  word-cloud word (once per learner; share of all words), one row per open-ended question.
+
+Only for a Program Coordinator or a trainer with rights on the batch (as LAUNCH; also after the batch has ended), and
+only after the run ended: before, 409 `RTS_SESSION_NOT_ENDED`. Errors are the JSON envelope. All three read the same
+data the same way (`ReportService.load`: the interaction's questions, locked at launch, and one read of the run's
+`rts_response` partition), so the tab and the files show the same numbers. Kong: covered by the connect route
+(`/rts/v1/live-interaction*`); uiproxy needs the three paths in its whitelist.
+
 ## Try it with friends
 
 `docker compose up --build -d`, then open `http://<your-ip>:8000` (nginx spreading people over two pods; `:8080`/`:8081` are the pods directly): a page to join as the coordinator or a learner.

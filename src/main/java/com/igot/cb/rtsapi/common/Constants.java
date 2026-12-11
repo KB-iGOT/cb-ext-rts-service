@@ -385,6 +385,42 @@ public final class Constants {
     public static final String PATH_QUESTION_GROUP_COPY = PATH_QUESTION_GROUP + "/copy";
     public static final String API_ID_GROUP_COPY = "api.rts.group.copy";
     public static final String API_ID_CONNECT = "api.rts.live-interaction.connect";
+
+    // ---------------------------------------------------------------- reports (after a run has ended)
+    public static final String PATH_LIVE_INTERACTION = API_BASE_PATH + "/live-interaction";
+    /** Download one CSV (reportType RESPONDENTS / QUESTION_RESULTS), as the sample reports. */
+    public static final String PATH_REPORT = PATH_LIVE_INTERACTION + "/report";
+    /** The Reports tab: question cards (JSON). */
+    public static final String PATH_REPORT_SUMMARY = PATH_REPORT + "/summary";
+    /** "Who responded" of one question card (JSON). */
+    public static final String PATH_REPORT_RESPONDENTS = PATH_REPORT + "/respondents";
+    public static final String API_ID_REPORT = "api.rts.live-interaction.report";
+    public static final String API_ID_REPORT_SUMMARY = "api.rts.live-interaction.report.summary";
+    public static final String API_ID_REPORT_RESPONDENTS = "api.rts.live-interaction.report.respondents";
+    public static final String MSG_SESSION_NOT_ENDED = "Report will be available after the session ends";
+    public static final String MSG_QUESTION_NOT_IN_GROUP = "Question not found in this interaction";
+    public static final String MSG_OPTION_NOT_FOUND = "Option not found in this question";
+    public static final String VAL_REPORT_TYPE = "reportType: must be RESPONDENTS or QUESTION_RESULTS";
+    public static final String VAL_REPORT_QUESTION_ID = "%s: must be a questionId of this interaction";
+    public static final String VAL_REPORT_OPTION_ID = "%s: 1-20 letters, digits, - or _";
+    public static final String VAL_REPORT_WORD = "%s: 1-%d characters";
+    public static final String VAL_REPORT_OPTION_OR_WORD = "optionId and word: give one or neither";
+    public static final String VAL_REPORT_OPTION_CHOICE_ONLY = "optionId: only for single and multiple choice questions";
+    public static final String VAL_REPORT_WORD_CLOUD_ONLY = "word: only for word cloud questions";
+    public static final int MAX_REPORT_WORD_LENGTH = 100;
+    public static final String MEDIA_TYPE_CSV = "text/csv;charset=UTF-8";
+    public static final String KEY_LIVE_STATUS = "liveStatus";
+    public static final String KEY_LAUNCHED_ON = "launchedOn";
+    public static final String KEY_ENDED_ON = "endedOn";
+    public static final String KEY_RESPONDER_COUNT = "responderCount";
+    public static final String KEY_OPTION_ID = "optionId";
+    public static final String KEY_WORD = "word";
+    public static final String KEY_REPORT_TYPE = "reportType";
+    /** Fields of a saved answer (rts_response.answer): {"choice":[..]} | {"text":".."} | {"words":[..]}. */
+    public static final String KEY_REPORT_CHOICE = "choice";
+    public static final String KEY_REPORT_WORDS = "words";
+    /** Size of a returned file, in the API log line. */
+    public static final String KEY_BYTES = "bytes";
     // #5 copy request
     public static final String KEY_TARGET = "target";
     /** Added to the source title when the copy request has no title. */
@@ -398,6 +434,7 @@ public final class Constants {
     public static final String CONTENT_RESULT = "result";
     public static final String CONTENT_CONTENT = "content";
     public static final String CONTENT_IDENTIFIER = "identifier";
+    public static final String CONTENT_NAME = "name";
     public static final String CONTENT_STATUS = "status";
     public static final String CONTENT_CHANNEL = "channel";
     public static final String CONTENT_CREATED_BY = "createdBy";
