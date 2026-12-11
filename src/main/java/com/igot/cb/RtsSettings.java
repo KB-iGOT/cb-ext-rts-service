@@ -1,7 +1,6 @@
 package com.igot.cb;
 
 import java.time.Duration;
-import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /** All rts.* settings from application.properties. Survey state is always in Redis, shared by all pods. */
@@ -31,10 +30,10 @@ public record RtsSettings(Ws ws, Room room, Stats stats, Pod pod, Auth auth, Kaf
 
     /**
      * Sockets open only with a one-time pass from #14 validate; the caller of #14 is checked with the Keycloak token
-     * (jwt). passTtl: life of a pass. wsUrl: returned to the client. allowedOrigins: browser origins allowed to open
-     * the socket (empty: any).
+     * (jwt). passTtl: life of a pass. wsUrl: returned to the client. No origin check: a socket is useless without a
+     * pass, and sockets never use cookies.
      */
-    public record Auth(Jwt jwt, Duration passTtl, String wsUrl, List<String> allowedOrigins) {
+    public record Auth(Jwt jwt, Duration passTtl, String wsUrl) {
     }
 
     /**

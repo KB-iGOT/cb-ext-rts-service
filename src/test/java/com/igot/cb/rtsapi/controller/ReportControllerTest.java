@@ -104,7 +104,7 @@ class ReportControllerTest {
         RtsSettings.Jwt jwt = new RtsSettings.Jwt("", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
                 "", ISSUER, "", "");
         RtsSettings rts = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws", List.of()), null);
+                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws"), null);
         RequestUserResolver users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings);
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
         batchRows.put("b1", TestBatches.ended("do_100", "b1", "nlt1", List.of()));

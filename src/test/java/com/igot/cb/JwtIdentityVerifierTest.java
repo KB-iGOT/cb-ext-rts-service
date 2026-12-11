@@ -109,7 +109,7 @@ class JwtIdentityVerifierTest {
     }
 
     private static JwtIdentityVerifier verifier(RtsSettings.Jwt jwt) {
-        RtsSettings.Auth auth = new RtsSettings.Auth(jwt, null, "/rts/ws", List.of());
+        RtsSettings.Auth auth = new RtsSettings.Auth(jwt, null, "/rts/ws");
         try {
             return new JwtIdentityVerifier(new RtsSettings(null, null, null, null, auth, null));
         } catch (Exception e) {

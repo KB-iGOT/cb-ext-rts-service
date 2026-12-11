@@ -49,7 +49,8 @@ The role is never taken from the client. Every socket opens the same way; there 
    same person by user id (same answers, current state). A coordinator may instead reconnect with
    `/ws?resume=...` (the resume token in its `SESSION_STATE`, up to `rts.auth.resume-max-age`).
 
-`RTS_AUTH_ALLOWED_ORIGINS` limits which web origins may open a socket.
+There is no origin check: any page (portal, CBP, the app's WebView) may open the socket, which does nothing without a
+pass, and sockets never use cookies.
 
 ## Room rules and Kafka events (Protocol §17)
 
@@ -233,7 +234,6 @@ need Redis (run them locally before pushing).
 | `RoomKeys` | roomKey from the four ids |
 | `RoomEvents`, `EventSender`: `KafkaEventSender`, `LogEventSender` | Kafka events per closed question and at the end, through the Redis outbox |
 | `rtsapi.events`: `RtsResponseConsumer`, `RtsResponseWriter`; `rtsapi.config.KafkaConsumerConfiguration` | the rts.response consumer: Cassandra writes, failures logged |
-| `OriginFilter` | refuses sockets from web origins not in `rts.auth.allowed-origins` |
 | `IdentityVerifier`: `JwtIdentityVerifier` | who is calling #14 and the REST APIs (Keycloak token) |
 | `AuthStore`: `RedisAuthStore` | one-time passes |
 | `PodPresence`: `RedisPodPresence` | pod heartbeat and socket records, so a crashed pod's sockets are counted out |

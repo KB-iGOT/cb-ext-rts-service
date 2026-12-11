@@ -43,7 +43,7 @@ class RtsApiContextTest {
                 .withUserConfiguration(Scan.class)
                 .withBean(IdentityVerifier.class, () -> authorization -> Mono.empty())
                 .withBean(RtsSettings.class, () -> new RtsSettings(null, null, null, null,
-                        new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws", List.of()), null))
+                        new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws"), null))
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();

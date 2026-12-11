@@ -151,7 +151,7 @@ class QuestionGroupControllerTest {
         RtsSettings.Jwt jwt = new RtsSettings.Jwt("", Base64.getEncoder().encodeToString(keys.getPublic().getEncoded()),
                 "", ISSUER, "", "");
         RtsSettings rts = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws", List.of()), null);
+                new RtsSettings.Auth(jwt, Duration.ofSeconds(60), "/rts/ws"), null);
         RequestUserResolver users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings);
 
         ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
