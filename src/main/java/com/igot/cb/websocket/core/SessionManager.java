@@ -550,10 +550,10 @@ public class SessionManager {
         return store.view(c.code).flatMap(v -> {
             PushView cur = v.current();
             if (cur == null || !cur.pushId().equals(pushId)) {
-                return notCurrent(c.code).then();
+                return Mono.error(notCurrent(v));
             }
             return store.reopen(c.code, pushId, cur.question().questionId(), endsAt)
-                    .switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
+                    .switchIfEmpty(Mono.error(() -> notCurrent(v)))
                     .flatMap(p -> {
                         c.send(frames.ok("RESUME_ANSWERS", requestId, v.roomId(), map("pushId", pushId,
                                 "endsAt", endsAt)));
@@ -565,14 +565,24 @@ public class SessionManager {
 
     private Mono<Void> showResults(Conn c, String requestId, JsonNode data) {
         String pushId = data.path("pushId").asText("");
-        // the current question's id: the mark is also kept in its history (MARK checks the pushId is current)
-        return store.view(c.code).flatMap(v -> store.mark(c.code, pushId,
-                        v.current() == null ? "" : v.current().question().questionId(), "shown"))
-                .switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
-                .flatMap(p -> Mono.zip(store.view(c.code), store.results(c.code, p)).flatMap(t -> {
-                    c.send(frames.ok("SHOW_RESULTS", requestId, t.getT1().roomId(), map("pushId", pushId)));
-                    return publish(c.code, "RESULTS_SHOWN", ALL, t.getT1().roomId(), t.getT2());
-                }));
+        // one read of the room: it gives the current question (whose id MARK needs for the history) and the roomId
+        return store.view(c.code).flatMap(v -> {
+            PushView p = v.current();
+            if (p == null || !p.pushId().equals(pushId)) {
+                return Mono.error(notCurrent(v));
+            }
+            return store.mark(c.code, pushId, p.question().questionId(), "shown").flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
+                return store.results(c.code, shown).flatMap(results -> {
+                    c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
+                    return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
+                });
+            });
+        });
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {
@@ -587,20 +597,24 @@ public class SessionManager {
             if (!v.current().question().graded()) {
                 return Mono.error(new RtsError("NOT_GRADED", "This question has no correct answer"));
             }
-            return store.mark(c.code, pushId, v.current().question().questionId(), "revealed").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
-                    .flatMap(p -> {
-                        c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
-                        return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
-                                map("pushId", pushId, "correctOptionIds", p.question().correctOptionIds()));
-                    });
+            Question q = v.current().question();
+            return store.mark(c.code, pushId, q.questionId(), "revealed").flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
+                return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
+                        map("pushId", pushId, "correctOptionIds", q.correctOptionIds()));
+            });
         });
     }
 
     /** NOT_LIVE if the room is not running, else NOT_CURRENT_QUESTION. */
-    private Mono<PushView> notCurrent(String code) {
-        return store.view(code).flatMap(v -> Mono.error(v.running()
-                ? new RtsError("NOT_CURRENT_QUESTION", "pushId is not the current question")
-                : new RtsError("NOT_LIVE", "Session is not live")));
+    /** The error for a pushId that is not the current question, from a view already read. */
+    private static RtsError notCurrent(SessionView v) {
+        return v.running() ? new RtsError("NOT_CURRENT_QUESTION", "pushId is not the current question")
+                : new RtsError("NOT_LIVE", "Session is not live");
     }
 
     private Mono<Void> endByCoordinator(Conn c, String requestId) {

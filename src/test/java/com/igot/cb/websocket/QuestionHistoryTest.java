@@ -69,6 +69,14 @@ class QuestionHistoryTest {
         String p2 = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         asha.next("QUESTION_PUSHED");
 
+        // Q1's push is no longer current: refused, and nothing is marked on Q2
+        pc.send("SHOW_RESULTS", Map.of("pushId", p1));
+        assertEquals("NOT_CURRENT_QUESTION", pc.next("SHOW_RESULTS_RESULT").at("/error/code").asText());
+        pc.send("REVEAL_ANSWER", Map.of("pushId", p1));
+        assertEquals("NOT_CURRENT_QUESTION", pc.next("REVEAL_ANSWER_RESULT").at("/error/code").asText());
+        pc.send("RESUME_ANSWERS", Map.of("pushId", p1));
+        assertEquals("NOT_CURRENT_QUESTION", pc.next("RESUME_ANSWERS_RESULT").at("/error/code").asText());
+
         // the PC refreshes the page
         pc.close();
         asha.next("COORDINATOR_AWAY");

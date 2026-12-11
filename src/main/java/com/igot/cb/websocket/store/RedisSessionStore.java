@@ -387,9 +387,9 @@ public class RedisSessionStore implements SessionStore {
     }
 
     @Override
-    public Mono<PushView> mark(String code, String pushId, String questionId, String field) {
-        return run(MARK, List.of(room(code), qKey(code, questionId, "meta")), pushId, field).filter("1"::equals)
-                .flatMap(ok -> view(code)).mapNotNull(SessionView::current).filter(p -> p.pushId().equals(pushId));
+    public Mono<Boolean> mark(String code, String pushId, String questionId, String field) {
+        return run(MARK, List.of(room(code), qKey(code, questionId, "meta")), pushId, field).map("1"::equals)
+                .defaultIfEmpty(false);
     }
 
     @Override
