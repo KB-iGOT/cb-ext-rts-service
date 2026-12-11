@@ -141,7 +141,7 @@ public class ReportService {
      */
     public Mono<ApiFile> csv(RequestUser user, RunKey key, String reportType) {
         return Mono.fromCallable(() -> ReportType.parse(reportType))
-                .flatMap(type -> load(user, key).flatMap(run -> offLoop(() -> {
+                .flatMap(type -> load(user, key, null).flatMap(run -> offLoop(() -> {
                     Run meta = new Run(run.program().name(), key.programId(), key.batchId());
                     byte[] content = type == ReportType.RESPONDENTS
                             ? builder.respondentsCsv(meta, run.questions(), run.answers())
@@ -154,7 +154,7 @@ public class ReportService {
 
     /** The Reports tab: the run and its question cards (see ReportBuilder.summary). */
     public Mono<Map<String, Object>> summary(RequestUser user, RunKey key) {
-        return load(user, key)
+        return load(user, key, null)
                 .flatMap(run -> offLoop(() -> {
                     Map<String, Object> result = runView(key, run);
                     result.put(Constants.KEY_QUESTIONS, builder.summary(run.questions(), run.answers(),
@@ -173,7 +173,7 @@ public class ReportService {
                     validateKey(key);
                     return questionId(questionId, optionId, word);
                 })
-                .flatMap(qid -> load(user, key).flatMap(run -> offLoop(() -> {
+                .flatMap(qid -> load(user, key, qid).flatMap(run -> offLoop(() -> {
                     Question q = run.questions().stream().filter(x -> x.questionId().equals(qid)).findFirst()
                             .orElseThrow(() -> RtsApiException.notFound(Constants.MSG_QUESTION_NOT_IN_GROUP));
                     checkFilter(q, optionId, word);
@@ -185,8 +185,11 @@ public class ReportService {
 
     // ---------------------------------------------------------------- loading one ended run
 
-    /** Access, the ended run and its data; see the class comment for the checks. */
-    Mono<Loaded> load(RequestUser user, RunKey key) {
+    /**
+     * Access, the ended run and its data; see the class comment for the checks. questionId: only that question's answers
+     * are read ("Who responded"); null = every answer of the run (the tab and the CSVs).
+     */
+    Mono<Loaded> load(RequestUser user, RunKey key, UUID questionId) {
         return Mono.fromRunnable(() -> validateKey(key))
                 .then(Mono.defer(() -> members(user, key.programId())))
                 .flatMap(members -> programs.readDraftHierarchy(key.programId())
@@ -200,7 +203,7 @@ public class ReportService {
                                         batch)))))
                 .flatMap(program -> endedRun(key)
                         .flatMap(launch -> group(launch)
-                                .flatMap(group -> Mono.zip(groups.findCurrentQuestions(group), answers(key))
+                                .flatMap(group -> Mono.zip(groups.findCurrentQuestions(group), answers(key, questionId))
                                         .flatMap(t -> offLoop(() -> new Loaded(program, launch, group,
                                                 questions(t.getT1()), t.getT2()))))))
                 .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
@@ -254,13 +257,19 @@ public class ReportService {
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)));
     }
 
-    /** Every saved answer of the run: one rts_response partition. */
-    private Mono<List<Answer>> answers(RunKey key) {
+    /**
+     * The saved answers of the run: its rts_response partition, or with questionId only that question's rows
+     * (question_id is the first clustering column, so this reads one slice of the partition, not all of it).
+     */
+    private Mono<List<Answer>> answers(RunKey key, UUID questionId) {
         Map<String, Object> partition = new LinkedHashMap<>();
         partition.put(Constants.PROGRAM_ID, key.programId());
         partition.put(Constants.BATCH_ID, key.batchId());
         partition.put(Constants.SESSION_ID, key.sessionId());
         partition.put(Constants.GROUP_ID, key.groupId());
+        if (questionId != null) {
+            partition.put(Constants.QUESTION_ID, questionId);
+        }
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_RESPONSE, partition, ANSWER_FIELDS, null)
                 .map(row -> new Answer((UUID) row.get(Constants.QUESTION_ID), (String) row.get(Constants.USER_ID),
                         (String) row.get(Constants.USER_NAME), (String) row.get(Constants.ANSWER),

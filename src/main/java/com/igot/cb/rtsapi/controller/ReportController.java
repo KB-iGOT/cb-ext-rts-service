@@ -10,6 +10,7 @@ import com.igot.cb.rtsapi.model.ReportRespondentsBody;
 import com.igot.cb.rtsapi.model.ReportSummaryBody;
 import com.igot.cb.rtsapi.service.ReportService;
 import com.igot.cb.rtsapi.service.ReportService.RunKey;
+import com.igot.cb.rtsapi.support.RateLimiter;
 import java.util.Map;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.ResponseEntity;
@@ -32,17 +33,21 @@ import reactor.core.publisher.Mono;
  * (JSON envelope).</li>
  * </ul>
  * Errors: the JSON envelope (400, 401, 403, 404, 409 RTS_SESSION_NOT_ENDED, 503). Under /rts/v1/live-interaction, so
- * the Kong route of connect covers them. Read only, so no write rate limit.
+ * the Kong route of connect covers them. Read only, so no write rate limit; each call reads a run's answers, so they
+ * share a per-user read limit (rtsapi.rate-limit.report-reads-per-minute, 429).
  */
 @RestController
 public class ReportController {
 
     private final RequestUserResolver users;
+    private final RateLimiter rateLimiter;
     private final ReportService service;
     private final JsonBodies bodies;
 
-    public ReportController(RequestUserResolver users, ReportService service, RtsApiSettings settings) {
+    public ReportController(RequestUserResolver users, RateLimiter rateLimiter, ReportService service,
+            RtsApiSettings settings) {
         this.users = users;
+        this.rateLimiter = rateLimiter;
         this.service = service;
         this.bodies = new JsonBodies(settings);
     }
@@ -57,7 +62,8 @@ public class ReportController {
         String msgId = ApiResponses.msgId(requestId);
         Map<String, Object> ids = ApiCallLog.ids();
         return ApiCallLog.runFile(Constants.API_ID_REPORT, msgId, ids, users.resolve(token),
-                user -> bodies.read(httpRequest, body, ReportBody.class)
+                user -> rateLimiter.checkReportRead(user.userId())
+                        .then(bodies.read(httpRequest, body, ReportBody.class))
                         .flatMap(parsed -> {
                             ReportBody.Request r = parsed.request() != null ? parsed.request()
                                     : new ReportBody.Request(null, null, null, null, null);
@@ -80,7 +86,8 @@ public class ReportController {
         String msgId = ApiResponses.msgId(requestId);
         Map<String, Object> ids = ApiCallLog.ids();
         return ApiCallLog.run(Constants.API_ID_REPORT_SUMMARY, msgId, ids, users.resolve(token),
-                user -> bodies.read(httpRequest, body, ReportSummaryBody.class)
+                user -> rateLimiter.checkReportRead(user.userId())
+                        .then(bodies.read(httpRequest, body, ReportSummaryBody.class))
                         .flatMap(parsed -> {
                             ReportSummaryBody.Request r = parsed.request() != null ? parsed.request()
                                     : new ReportSummaryBody.Request(null, null, null, null);
@@ -100,7 +107,8 @@ public class ReportController {
         String msgId = ApiResponses.msgId(requestId);
         Map<String, Object> ids = ApiCallLog.ids();
         return ApiCallLog.run(Constants.API_ID_REPORT_RESPONDENTS, msgId, ids, users.resolve(token),
-                user -> bodies.read(httpRequest, body, ReportRespondentsBody.class)
+                user -> rateLimiter.checkReportRead(user.userId())
+                        .then(bodies.read(httpRequest, body, ReportRespondentsBody.class))
                         .flatMap(parsed -> {
                             ReportRespondentsBody.Request r = parsed.request() != null ? parsed.request()
                                     : new ReportRespondentsBody.Request(null, null, null, null, null, null, null);

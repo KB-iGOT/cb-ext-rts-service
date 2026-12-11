@@ -34,8 +34,9 @@ import org.slf4j.LoggerFactory;
  * row for an open-ended question; Share % = responses of the row ÷ learners who answered the question (for a word
  * cloud: ÷ all words given), rounded.</li>
  * </ul>
- * UTF-8 with a BOM, so Excel shows Hindi and other scripts correctly. Cells that a spreadsheet would run as a formula
- * (starting with = + - @) are prefixed with ' (learners' answers and names are free text).
+ * UTF-8 with a BOM (written first, rows encoded straight after it), so Excel shows Hindi and other scripts
+ * correctly. Cells that a spreadsheet would run as a formula (starting with = + - @) are prefixed with ' (learners'
+ * answers and names are free text).
  *
  * <p>And, for the Reports tab, the same counts as JSON ({@link #summary}) and the learners behind one option, word
  * or question ({@link #respondents}).
@@ -479,24 +480,37 @@ public final class ReportBuilder {
     /** RFC 4180 CSV (LF line ends, as the samples), UTF-8 with a BOM. */
     static final class Csv {
 
-        private final StringBuilder sb = new StringBuilder();
+        /** The file: the BOM first, then the rows encoded straight into it (no second copy to put the BOM in front). */
+        private final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8192);
+        private final java.io.Writer writer;
+
+        Csv() {
+            out.write(BOM, 0, BOM.length);
+            writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8));
+        }
 
         void row(Object... cells) {
-            for (int i = 0; i < cells.length; i++) {
-                if (i > 0) {
-                    sb.append(',');
+            try {
+                for (int i = 0; i < cells.length; i++) {
+                    if (i > 0) {
+                        writer.write(',');
+                    }
+                    writer.write(cell(cells[i]));
                 }
-                sb.append(cell(cells[i]));
+                writer.write('\n');
+            } catch (java.io.IOException e) {
+                // a ByteArrayOutputStream never fails
+                throw new java.io.UncheckedIOException(e);
             }
-            sb.append('\n');
         }
 
         byte[] bytes() {
-            byte[] text = sb.toString().getBytes(StandardCharsets.UTF_8);
-            byte[] out = new byte[BOM.length + text.length];
-            System.arraycopy(BOM, 0, out, 0, BOM.length);
-            System.arraycopy(text, 0, out, BOM.length, text.length);
-            return out;
+            try {
+                writer.flush();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+            return out.toByteArray();
         }
 
         static String cell(Object value) {

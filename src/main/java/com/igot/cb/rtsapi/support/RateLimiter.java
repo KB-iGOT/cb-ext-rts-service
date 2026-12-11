@@ -14,7 +14,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Fixed-window limits per user, in Redis (shared by all pods): write calls (rts:rl:write:{userId}:{window number}) and
- * #14 validate calls (rts:rl:validate:...), plus the wrong join code lockout (rts:rl:code:{userId}:{roomKey}). A window
+ * #14 validate calls (rts:rl:validate:...) and report reads (rts:rl:report:...), plus the wrong join code lockout (rts:rl:code:{userId}:{roomKey}). A window
  * key's TTL (rtsapi.rate-limit.key-ttl, default 2 min) is set on every call and a lockout key gets
  * rtsapi.rate-limit.wrong-code-lockout, so no key stays without expiry. Settings come from rtsapi.rate-limit.*. If
  * Redis can't be reached the call is let through (logged): the limit protects against abuse, it is not an access
@@ -33,6 +33,7 @@ public class RateLimiter {
     private final int validatePerMinute;
     private final int wrongCodeAttempts;
     private final Duration wrongCodeLockout;
+    private final int reportReadsPerMinute;
 
     public RateLimiter(ReactiveStringRedisTemplate redis, RtsApiSettings settings) {
         this.redis = redis;
@@ -44,6 +45,7 @@ public class RateLimiter {
         this.validatePerMinute = cfg.validatePerMinute();
         this.wrongCodeAttempts = cfg.wrongCodeAttempts();
         this.wrongCodeLockout = cfg.wrongCodeLockout();
+        this.reportReadsPerMinute = cfg.reportReadsPerMinute();
     }
 
     public Mono<Void> checkWrite(String userId) {
@@ -53,6 +55,11 @@ public class RateLimiter {
     /** #14 validate (LAUNCH / JOIN): rtsapi.rate-limit.validate-per-minute calls per user per window, else 429. */
     public Mono<Void> checkValidate(String userId) {
         return checkWindow(Constants.RATE_LIMIT_VALIDATE_KEY_PREFIX, userId, validatePerMinute);
+    }
+
+    /** Report reads: rtsapi.rate-limit.report-reads-per-minute calls per user per window, else 429. */
+    public Mono<Void> checkReportRead(String userId) {
+        return checkWindow(Constants.RATE_LIMIT_REPORT_KEY_PREFIX, userId, reportReadsPerMinute);
     }
 
     /**

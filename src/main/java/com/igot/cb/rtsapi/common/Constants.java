@@ -487,6 +487,7 @@ public final class Constants {
     public static final String PARENT_PATH_SEGMENT = "/../";
     public static final String RATE_LIMIT_KEY_PREFIX = "rts:rl:write:";
     public static final String RATE_LIMIT_VALIDATE_KEY_PREFIX = "rts:rl:validate:";
+    public static final String RATE_LIMIT_REPORT_KEY_PREFIX = "rts:rl:report:";
     public static final String WRONG_CODE_KEY_PREFIX = "rts:rl:code:";
     public static final String COLON = ":";
     public static final String GROUP_ID_PREFIX = "do_";

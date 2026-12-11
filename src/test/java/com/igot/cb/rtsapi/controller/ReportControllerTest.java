@@ -71,7 +71,18 @@ class ReportControllerTest {
     static KeyPair keys;
 
     final FakeQuestionGroupRepository groups = new FakeQuestionGroupRepository();
-    final InMemoryCassandra cassandra = new InMemoryCassandra();
+    /** Every rts_response read, by the properties it was made with. */
+    final List<Map<String, Object>> reads = new java.util.ArrayList<>();
+    final InMemoryCassandra cassandra = new InMemoryCassandra() {
+        @Override
+        public reactor.core.publisher.Flux<Map<String, Object>> getRecordsByProperties(String keyspace, String table,
+                Map<String, Object> propertyMap, List<String> fields, Integer limit) {
+            reads.add(Map.copyOf(propertyMap));
+            return super.getRecordsByProperties(keyspace, table, propertyMap, fields, limit);
+        }
+    };
+    /** What the report read limiter's Redis counter returns (calls in this window). */
+    final java.util.concurrent.atomic.AtomicLong reportCalls = new java.util.concurrent.atomic.AtomicLong();
     final Map<String, LaunchRepository.Launch> launchRows = new HashMap<>();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final Map<String, String> members = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER",
@@ -120,7 +131,18 @@ class ReportControllerTest {
                 batches, groups, launches, cassandra, new AccessPolicy(settings), new QuestionGroupValidator(settings),
                 MAPPER, settings, new SourceResolver(id -> Mono.just(program), batches, groups, id -> Mono.empty(),
                         MAPPER));
-        client = WebTestClient.bindToController(new ReportController(users, service, settings)).build();
+        org.springframework.data.redis.core.ReactiveStringRedisTemplate redis =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveStringRedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.data.redis.core.ReactiveValueOperations<String, String> ops =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveValueOperations.class);
+        org.mockito.Mockito.when(redis.opsForValue()).thenReturn(ops);
+        org.mockito.Mockito.when(ops.increment(org.mockito.ArgumentMatchers.anyString()))
+                .thenAnswer(i -> Mono.just(reportCalls.incrementAndGet()));
+        org.mockito.Mockito.when(redis.expire(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(Duration.class))).thenReturn(Mono.just(true));
+        client = WebTestClient.bindToController(new ReportController(users,
+                new com.igot.cb.rtsapi.support.RateLimiter(redis, settings), service, settings)).build();
 
         // a Content Creator's interaction of session do_300, run in batch b1 (it may be reused from another session)
         groups.store(new StoredGroup("do_100", "do_300", "do_g1", null, "Design Understanding", null, null, "LOCKED",
@@ -336,5 +358,31 @@ class ReportControllerTest {
         assertEquals("RTS_UNAUTHORIZED", MAPPER.readTree(client.post().uri("/rts/v1/live-interaction/report")
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(BODY).exchange().expectStatus().isUnauthorized()
                 .expectBody().returnResult().getResponseBody()).path("params").path("err").asText());
+    }
+
+    @Test
+    void whoRespondedReadsOnlyItsQuestionsRows() throws Exception {
+        launch("ENDED");
+        String pc = token("pc1", List.of("PROGRAM_COORDINATOR"));
+        summary(pc, 200);
+        assertTrue(!reads.get(reads.size() - 1).containsKey("question_id"), "the tab reads the whole run");
+        JsonNode r = respondents(pc, ", \"questionId\": \"" + q2 + "\"", 200).path("result");
+        Map<String, Object> read = reads.get(reads.size() - 1);
+        assertEquals(q2, read.get("question_id"), "one slice of the partition");
+        assertEquals(5, read.size(), "partition key + question_id");
+        assertEquals(1, r.path("count").asInt());
+        assertEquals("Asha", r.path("respondents").get(0).path("name").asText());
+    }
+
+    @Test
+    void reportReadsAreRateLimitedPerUser() throws Exception {
+        launch("ENDED");
+        String pc = token("pc1", List.of("PROGRAM_COORDINATOR"));
+        reportCalls.set(29);
+        summary(pc, 200);
+        assertEquals("RTS_TOO_MANY_REQUESTS", summary(pc, 429).path("params").path("err").asText(), "31st call");
+        assertEquals("RTS_TOO_MANY_REQUESTS", respondents(pc, ", \"questionId\": \"" + q1 + "\"", 429)
+                .path("params").path("err").asText());
+        assertEquals("RTS_TOO_MANY_REQUESTS", error(pc, BODY, 429).path("params").path("err").asText());
     }
 }
