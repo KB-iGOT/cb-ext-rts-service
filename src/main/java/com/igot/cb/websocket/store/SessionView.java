@@ -103,6 +103,18 @@ public record SessionView(String code, String roomId, Status status, String coor
     public record Participant(String userId, String name, boolean connected) {
     }
 
+    /**
+     * A question already pushed in the room, for the PC's SESSION_STATE after a refresh / reconnect (so the deck can
+     * show which questions were asked and their results). status: OPEN or CLOSED. pushSeq: times pushed (2+ after
+     * Prev); lastPushId: its latest push. answeredCount: learners who answered it (any push). resultsShown /
+     * answerRevealed: of its latest push. results: counts of its latest push, as RESULTS_SHOWN carries them (null for
+     * a question pushed before the room recorded them).
+     */
+    public record AskedQuestion(String questionId, String type, String mode, String status, int pushSeq,
+            Long pushedOn, String lastPushId, long answeredCount, boolean resultsShown, boolean answerRevealed,
+            Map<String, Object> results) {
+    }
+
     /** A free-text answer to the current question, as the PC sees it live (LIVE_TEXT_ANSWERS). */
     public record TextAnswer(String userId, String name, String text) {
     }

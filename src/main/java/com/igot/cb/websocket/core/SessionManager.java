@@ -231,7 +231,7 @@ public class SessionManager {
      * free-text answers to the current question, which otherwise reach the PC only as live events.
      */
     private record Snapshot(Map<String, Object> results, List<SessionView.Participant> participants,
-            List<SessionView.TextAnswer> texts) {
+            List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked) {
     }
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
@@ -241,14 +241,18 @@ public class SessionManager {
                 : Mono.just(List.of());
         Mono<List<SessionView.TextAnswer>> texts = c.coordinator && p != null && "TEXT".equals(p.question().type())
                 ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
-        return Mono.zip(results, participants, texts).map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3()));
+        // PC only: the questions asked so far, so a refreshed deck shows their status and results
+        Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
+        return Mono.zip(results, participants, texts, asked)
+                .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4()));
     }
 
     /**
      * SESSION_STATE: everything a (re)connecting socket needs to carry on from where the survey is now; the events
-     * it missed are not replayed, and nothing about earlier questions is sent. For the current question: the
-     * results and (learners) the correct answer if the PC showed / revealed them meanwhile, and (PC) the free-text
-     * answers so far. PC: also the list of learners who joined, connected or not.
+     * it missed are not replayed. For the current question: the results and (learners) the correct answer if the PC
+     * showed / revealed them meanwhile, and (PC) the free-text answers so far. PC: also the list of learners who
+     * joined, connected or not, and "questions": every question asked so far with its status and results
+     * (SessionView.AskedQuestion), so a refreshed page shows them again. Learners get no history.
      */
     private byte[] state(Conn c, SessionView v, long connected, String myAnswer, Snapshot s) {
         Map<String, Object> results = s.results();
@@ -278,6 +282,7 @@ public class SessionManager {
                 "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,
+                "questions", c.coordinator ? s.asked() : null,
                 "currentPush", current,
                 "myAnswer", myAnswer == null ? null : map("status", myAnswer),
                 "resumeToken", c.resumeToken,
@@ -560,7 +565,10 @@ public class SessionManager {
 
     private Mono<Void> showResults(Conn c, String requestId, JsonNode data) {
         String pushId = data.path("pushId").asText("");
-        return store.mark(c.code, pushId, "shown").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
+        // the current question's id: the mark is also kept in its history (MARK checks the pushId is current)
+        return store.view(c.code).flatMap(v -> store.mark(c.code, pushId,
+                        v.current() == null ? "" : v.current().question().questionId(), "shown"))
+                .switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
                 .flatMap(p -> Mono.zip(store.view(c.code), store.results(c.code, p)).flatMap(t -> {
                     c.send(frames.ok("SHOW_RESULTS", requestId, t.getT1().roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, t.getT1().roomId(), t.getT2());
@@ -579,7 +587,7 @@ public class SessionManager {
             if (!v.current().question().graded()) {
                 return Mono.error(new RtsError("NOT_GRADED", "This question has no correct answer"));
             }
-            return store.mark(c.code, pushId, "revealed").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
+            return store.mark(c.code, pushId, v.current().question().questionId(), "revealed").switchIfEmpty(Mono.defer(() -> notCurrent(c.code)))
                     .flatMap(p -> {
                         c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
                         return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),

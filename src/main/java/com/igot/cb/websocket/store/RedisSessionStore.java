@@ -40,7 +40,8 @@ import reactor.core.scheduler.Schedulers;
  * rts:{rk}:q:{qid}:ans          set   learners who answered this question (one answer per question, any push)
  * rts:{rk}:q:{qid}:resp         hash  userId -> {answer, isCorrect, answeredOn, name}: the question's Kafka event
  * rts:{rk}:q:{qid}:state        str   OPEN | CLOSING | CLOSED: only one pod sends the close event
- * rts:{rk}:q:{qid}:meta         hash  type mode pushSeq pushedOn
+ * rts:{rk}:q:{qid}:meta         hash  type mode pushSeq pushedOn, and of its latest push: pushId q (question JSON)
+ *                                     shown revealed (the PC's question history after a refresh)
  * rts:{rk}:{pushId}:cnt         hash  total, c:{optionId}
  * rts:{rk}:{pushId}:words       zset  word -> count
  * rts:{rk}:{pushId}:texts       list  open-ended answers {userId, name, text}, oldest first
@@ -99,7 +100,8 @@ public class RedisSessionStore implements SessionStore {
             redis.call('SADD', KEYS[2], ARGV[3])
             redis.call('PEXPIRE', KEYS[2], ARGV[5])
             local seq = redis.call('HINCRBY', KEYS[3], 'pushSeq', 1)
-            redis.call('HSET', KEYS[3], 'type', ARGV[6], 'mode', ARGV[7], 'pushedOn', ARGV[4])
+            redis.call('HSET', KEYS[3], 'type', ARGV[6], 'mode', ARGV[7], 'pushedOn', ARGV[4], 'pushId', pid,
+                'q', ARGV[1], 'shown', '0', 'revealed', '0')
             redis.call('PEXPIRE', KEYS[3], ARGV[5])
             redis.call('SET', KEYS[4], 'OPEN', 'PX', ARGV[5])
             local closed, closedQ = '', ''
@@ -133,9 +135,11 @@ public class RedisSessionStore implements SessionStore {
             return '1'
             """, String.class);
 
+    /** KEYS: room, q:meta (also marked there, for the question history). ARGV: pushId, field. */
     private static final RedisScript<String> MARK = RedisScript.of("""
             if redis.call('HGET', KEYS[1], 'pushId') ~= ARGV[1] then return '0' end
             redis.call('HSET', KEYS[1], ARGV[2], '1')
+            if redis.call('HGET', KEYS[2], 'pushId') == ARGV[1] then redis.call('HSET', KEYS[2], ARGV[2], '1') end
             return '1'
             """, String.class);
 
@@ -383,8 +387,8 @@ public class RedisSessionStore implements SessionStore {
     }
 
     @Override
-    public Mono<PushView> mark(String code, String pushId, String field) {
-        return run(MARK, List.of(room(code)), pushId, field).filter("1"::equals)
+    public Mono<PushView> mark(String code, String pushId, String questionId, String field) {
+        return run(MARK, List.of(room(code), qKey(code, questionId, "meta")), pushId, field).filter("1"::equals)
                 .flatMap(ok -> view(code)).mapNotNull(SessionView::current).filter(p -> p.pushId().equals(pushId));
     }
 
@@ -461,6 +465,35 @@ public class RedisSessionStore implements SessionStore {
     public Mono<Map<String, String>> questionMeta(String code, String questionId) {
         return off(redis.<String, String>opsForHash().entries(qKey(code, questionId, "meta"))
                 .collectMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    @Override
+    public Mono<List<SessionView.AskedQuestion>> askedQuestions(String code) {
+        return off(redis.opsForSet().members(qids(code)).collectList())
+                .flatMapMany(Flux::fromIterable)
+                .flatMap(qid -> askedQuestion(code, qid), 8)
+                .collectSortedList(Comparator.comparing(SessionView.AskedQuestion::pushedOn,
+                        Comparator.nullsLast(Comparator.naturalOrder())));
+    }
+
+    /** One question of the room's history: meta, state, who answered, and the results of its latest push. */
+    private Mono<SessionView.AskedQuestion> askedQuestion(String code, String qid) {
+        Mono<Map<String, String>> meta = questionMeta(code, qid);
+        Mono<String> state = off(redis.opsForValue().get(qKey(code, qid, "state"))).defaultIfEmpty("");
+        Mono<Long> answered = off(redis.opsForSet().size(qKey(code, qid, "ans"))).defaultIfEmpty(0L);
+        return Mono.zip(meta, state, answered).flatMap(t -> {
+            Map<String, String> m = t.getT1();
+            String pushId = m.get("pushId");
+            boolean shown = "1".equals(m.get("shown"));
+            boolean revealed = "1".equals(m.get("revealed"));
+            Question q = pushId == null || m.get("q") == null ? null : readQuestion(m.get("q"));
+            Mono<Map<String, Object>> results = q == null ? Mono.just(Map.of())
+                    : results(code, new PushView(pushId, q, false, null, shown, revealed));
+            String status = "OPEN".equals(t.getT2()) ? "OPEN" : "CLOSED";
+            return results.map(r -> new SessionView.AskedQuestion(qid, m.get("type"), m.get("mode"), status,
+                    (int) parseLong(m.getOrDefault("pushSeq", "0")).longValue(), parseLong(m.get("pushedOn")), pushId,
+                    t.getT3(), shown, revealed, r.isEmpty() ? null : r));
+        });
     }
 
     // ---------------------------------------------------------------- who is connected

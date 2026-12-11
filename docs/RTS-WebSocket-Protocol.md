@@ -429,6 +429,27 @@ participant receives `resultsShown`/`answerRevealed` flags, result data only if 
 only if the answer was revealed. `myAnswer` is present when that participant answered the current question.
 Coordinators also receive `participants: [{userId, name, connected}]`.
 
+Coordinators also receive `questions`: every question pushed in the room so far, oldest push first, so a page that
+was refreshed (or a PC who reconnects) can show again which questions were asked and their results:
+
+```json
+"questions": [
+  { "questionId": "Q-100", "type": "SINGLE", "mode": "GRADED", "status": "CLOSED", "pushSeq": 1,
+    "pushedOn": 1796297100000, "lastPushId": "P-1", "answeredCount": 78,
+    "resultsShown": true, "answerRevealed": true,
+    "results": { "pushId": "P-1", "total": 78, "counts": { "o1": 12, "o2": 66 } } },
+  { "questionId": "Q-101", "type": "SINGLE", "mode": "GRADED", "status": "OPEN", "pushSeq": 1,
+    "pushedOn": 1796297220000, "lastPushId": "P-2", "answeredCount": 0,
+    "resultsShown": false, "answerRevealed": false,
+    "results": { "pushId": "P-2", "total": 0, "counts": { "o1": 0, "o2": 0 } } }
+]
+```
+
+`status` is `OPEN` (answers still accepted) or `CLOSED`. `pushSeq` counts pushes of the question (2+ after Prev);
+`lastPushId`, `resultsShown`, `answerRevealed` and `results` are of its latest push, and `results` has the shape of
+section 6.2 for its type. `answeredCount` counts learners who answered the question in any push. The list is empty
+before the first push; participants never receive it.
+
 `connected` counts distinct connected participants, not sockets. During `PAUSED`, treat the room status as
 authoritative and disable answer submission even if the current question's `answersOpen` flag is still true.
 
