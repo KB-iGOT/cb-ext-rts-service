@@ -59,7 +59,7 @@ class ValidateControllerTest {
         when(limiter.wrongCodeLocked(anyString(), anyString())).thenReturn(Mono.just(false));
         when(limiter.recordWrongCode(anyString(), anyString())).thenReturn(Mono.empty());
         RtsSettings settings = new RtsSettings(null, null, null, null,
-                new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws", List.of()),
+                new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws"),
                 null);
         AuthStore store = new AuthStore() {
             public Mono<Void> putPass(String id, Pass p, Duration ttl) {

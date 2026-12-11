@@ -53,7 +53,7 @@ code; LAUNCH locks the group and writes the batch session's `rts_session_link` r
 ### 2. Upgrade the HTTP request to WebSocket
 
 The browser opens the configured WebSocket path, normally `/ws`, with `?pass=...`. `WebSocketConfig` maps that path
-to `RtsWebSocketHandler`; `OriginFilter` can reject a disallowed browser origin before the upgrade. The handler
+to `RtsWebSocketHandler`. There is no origin check: the socket is useless without a pass. The handler
 atomically consumes the pass from Redis. Missing, invalid, expired, or already-used passes produce `ERROR
 UNAUTHORIZED` and close with `4401`.
 
@@ -160,7 +160,6 @@ retries the event in order.
 | File | Purpose |
 |---|---|
 | `WebSocketConfig.java` | Maps the configured socket URL to the handler and configures the WebSocket upgrade. |
-| `OriginFilter.java` | Applies the configured browser-origin allow-list before upgrade. |
 | `ShutdownCloser.java` | Closes sockets during application shutdown so clients can reconnect promptly. |
 
 ### `core`

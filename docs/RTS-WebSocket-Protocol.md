@@ -83,12 +83,11 @@ Validation errors are returned in the platform envelope with these status mappin
 `RTS_INVALID_CODE` (400, wrong join code), `RTS_BATCH_NOT_STARTED` (409) and `RTS_GROUP_DELETED` (409) are also
 returned by these checks.
 
-### 1.3 Origin check and refused sockets
+### 1.3 Refused sockets
 
-Before the upgrade, `OriginFilter` rejects a browser `Origin` not present in `rts.auth.allowed-origins` with HTTP
-403 and `ORIGIN_NOT_ALLOWED`. An empty allow-list disables the check; requests without an `Origin` header are also
-allowed (for example, command-line clients). After upgrade, a missing/invalid/used/expired pass gets an `ERROR`
-frame and close code 4401.
+Any web page (portal, CBP, the app's WebView) may open the socket: there is no origin check, because a socket does
+nothing without a pass and sockets never use cookies. After the upgrade, a missing/invalid/used/expired pass gets an
+`ERROR` frame and close code 4401.
 
 ## 2. Room and identifier model
 
@@ -463,7 +462,6 @@ Choice counts are keyed by option ID. In a multi-choice question, the sum of opt
 | `ALREADY_ANSWERED` | `SUBMIT_ANSWER_RESULT` | Learner already answered this question ID. |
 | `ANSWERS_STOPPED` | `SUBMIT_ANSWER_RESULT` | Room/question/deadline does not permit this answer. |
 | `TRY_AGAIN` | Request result or join failure | Temporary service/store failure; retry or reconnect with backoff. |
-| `ORIGIN_NOT_ALLOWED` | HTTP 403 before upgrade | Browser origin is not in `rts.auth.allowed-origins`. |
 
 ### 7.2 WebSocket close codes
 
