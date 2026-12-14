@@ -1,5 +1,6 @@
 package com.igot.cb.rtsapi.integration;
 
+import com.igot.cb.redis.RedisKeys;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,7 +58,7 @@ public class CbExtCoordinatorClient implements CoordinatorClient {
 
     @Override
     public Mono<Map<String, String>> coordinators(String programId, String token) {
-        String key = Constants.COORDINATOR_CACHE_KEY + programId;
+        String key = RedisKeys.coordinators(programId);
         return cached(key).switchIfEmpty(Mono.defer(() -> fetch(programId, token)
                 .flatMap(found -> store(key, found).thenReturn(found))));
     }

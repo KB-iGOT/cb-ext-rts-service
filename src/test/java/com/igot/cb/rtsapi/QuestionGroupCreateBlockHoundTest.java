@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -42,7 +43,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
-import org.springframework.data.redis.core.ReactiveValueOperations;
+import org.springframework.data.redis.core.ReactiveHashOperations;
 import reactor.blockhound.BlockHound;
 import reactor.blockhound.BlockingOperationError;
 import reactor.core.publisher.Mono;
@@ -92,9 +93,9 @@ class QuestionGroupCreateBlockHoundTest {
 
         ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
         @SuppressWarnings("unchecked")
-        ReactiveValueOperations<String, String> ops = mock(ReactiveValueOperations.class);
-        when(redis.opsForValue()).thenReturn(ops);
-        when(ops.increment(anyString())).thenReturn(Mono.just(1L));
+        ReactiveHashOperations<String, Object, Object> hash = mock(ReactiveHashOperations.class);
+        when(redis.opsForHash()).thenReturn(hash);
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(1L));
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
         rateLimiter = new RateLimiter(redis, settings);
 

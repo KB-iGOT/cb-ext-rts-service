@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.auth;
 
+import com.igot.cb.redis.RedisKeys;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -62,7 +63,7 @@ class ResumeTokensTest {
         ResumeTokens.Issued t = tokens.issue(PC, NOW.toEpochMilli()).block();
         assertNotNull(t);
         assertEquals(4 * 3600, t.expiresIn());
-        verify(ops).set(eq(ResumeTokens.KEY_PREFIX + t.token()), anyString(), eq(Duration.ofHours(4)));
+        verify(ops).set(eq(RedisKeys.resume(t.token())), anyString(), eq(Duration.ofHours(4)));
         ResumeTokens.Resume r = tokens.take(t.token()).block();
         assertEquals(PC, r.pass());
         assertEquals(NOW.toEpochMilli(), r.firstIssuedOn());
@@ -98,9 +99,9 @@ class ResumeTokensTest {
     @Test
     void aCleanCloseDeletesALostOneKeepsItForTheGrace() {
         tokens.released("t1", true).block();
-        verify(redis).delete(ResumeTokens.KEY_PREFIX + "t1");
+        verify(redis).delete(RedisKeys.resume("t1"));
         tokens.released("t2", false).block();
-        verify(redis).expire(ResumeTokens.KEY_PREFIX + "t2", Duration.ofMinutes(5).plusSeconds(30));
+        verify(redis).expire(RedisKeys.resume("t2"), Duration.ofMinutes(5).plusSeconds(30));
         tokens.released(null, true).block();
     }
 }

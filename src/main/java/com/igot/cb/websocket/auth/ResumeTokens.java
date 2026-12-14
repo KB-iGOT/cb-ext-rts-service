@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.auth;
 
+import com.igot.cb.redis.RedisKeys;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.RtsSettings;
 import com.igot.cb.websocket.auth.AuthStore.Pass;
@@ -40,7 +41,6 @@ public class ResumeTokens {
     /** ERROR code when the token is unknown, used, expired or past the cap (client calls #14 validate again). */
     public static final String RESUME_INVALID = "RESUME_INVALID";
     public static final String MSG_RESUME_INVALID = "Resume token invalid or expired, please validate again";
-    static final String KEY_PREFIX = "rts:resume:";
     static final Duration GRACE_EXTRA = Duration.ofSeconds(30);
     private static final int MAX_TOKEN_LENGTH = 64;
 
@@ -87,7 +87,7 @@ public class ResumeTokens {
         String id = Base64.getUrlEncoder().withoutPadding().encodeToString(b);
         try {
             String json = mapper.writeValueAsString(new Resume(pass, firstIssuedOn));
-            return redis.opsForValue().set(KEY_PREFIX + id, json, Duration.ofMillis(left)).publishOn(worker)
+            return redis.opsForValue().set(RedisKeys.resume(id), json, Duration.ofMillis(left)).publishOn(worker)
                     .thenReturn(new Issued(id, Math.max(1, left / 1000)));
         } catch (Exception e) {
             return Mono.error(e);
@@ -99,7 +99,7 @@ public class ResumeTokens {
         if (id == null || id.isBlank() || id.length() > MAX_TOKEN_LENGTH) {
             return Mono.empty();
         }
-        return redis.opsForValue().getAndDelete(KEY_PREFIX + id).publishOn(worker)
+        return redis.opsForValue().getAndDelete(RedisKeys.resume(id)).publishOn(worker)
                 .map(json -> {
                     try {
                         return mapper.readValue(json, Resume.class);
@@ -115,7 +115,7 @@ public class ResumeTokens {
         if (id == null) {
             return Mono.empty();
         }
-        String key = KEY_PREFIX + id;
+        String key = RedisKeys.resume(id);
         return (clean ? redis.delete(key).then() : redis.expire(key, grace).then()).publishOn(worker);
     }
 }

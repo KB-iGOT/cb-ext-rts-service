@@ -16,7 +16,7 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 | PC starts | `START_SESSION` → everyone waiting gets `SESSION_STARTED` (a second Start does not create a second room) |
 | PC pushes a question (optional timer) | `PUSH_QUESTION` → learners get `QUESTION_PUSHED` (no correct answer); the PC gets `PUSH_DELIVERY {delivered, failed}` 2 s later |
 | Learner answers | `SUBMIT_ANSWER` → `RECORDED`, or `NOT_RECORDED` with `ANSWERS_STOPPED`, `ALREADY_ANSWERED`, `INVALID_ANSWER`, `NOT_CURRENT_QUESTION`, `NO_ACTIVE_QUESTION` |
-| PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text |
+| PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text; `ANSWER_RECEIVED {userId, name, answeredOn}` per answer (PC's controls only) for the list of who answered |
 | PC controls | `STOP_ANSWERS`, `RESUME_ANSWERS`, `SHOW_RESULTS`, `REVEAL_ANSWER` (graded only) |
 | Learner joins a running survey | PC gets `PARTICIPANT_JOINED {userId, name, pod, connected}` (learners who joined while WAITING are counted in the PC's `SESSION_STATE.connected`) |
 | Learner leaves or drops | PC gets `PARTICIPANT_LEFT {reason: LEFT / CONNECTION_LOST}` |
@@ -176,13 +176,11 @@ if Redis drops while running, joins and answers reply `TRY_AGAIN`. Layout (LLD �
 | Key | Type | Holds |
 |---|---|---|
 | `rts:{code}:room` | hash | roomId (= roomKey), status, coordinatorId, pausedAt, pushCount, current pushId / questionId / question, open, endsAt, shown, revealed, programId / batchId / sessionId / groupId |
-| `rts:{code}:names` | hash | learner userId → name, everyone who joined (lobby list, joinedCount) |
-| `rts:{code}:conn` | hash | learner userId → open sockets; the 200 cap counts its fields (one atomic script); a hash also tells one tab from two |
+| `rts:{code}:people` | hash | learner userId → `{open sockets}|{name}` for everyone who joined (kept at 0 after leaving: lobby list, joinedCount); `~connected` = learners connected now (the 200 cap, one atomic script; two tabs = one learner) |
 | `rts:{code}:pcs` | set | PC (DECK) socket ids; the room pauses only when the last one drops; Stage View is not counted |
-| `rts:{code}:qids` | set | questionIds pushed in the room |
-| `rts:{code}:q:{questionId}:ans / resp / state / meta` | set / hash / string / hash | who answered this question (any push); their answers for the Kafka event; OPEN / CLOSING / CLOSED; type, mode, pushSeq, pushedOn |
-| `rts:{code}:{pushId}:cnt / words / texts` | hash / zset / list | total + count per option id (`c:o1` …); word-cloud counts; open-ended answers (userId, name, text) |
-| `rts:{code}:{pushId}:dlv / dlvf` | hash / set | sockets the question was written to (summed over pods); who it failed for |
+| `rts:{code}:questions` | hash | `{questionId}:{attr}` for every question pushed: state (OPEN / CLOSING / CLOSED), type, mode, pushSeq, pushedOn, and of its latest push pushId, q, shown, revealed |
+| `rts:{code}:q:{questionId}:resp` | hash | who answered this question (any push; one field per learner, so a second answer is refused) and their answers for the Kafka event |
+| `rts:{code}:{pushId}:cnt / words / texts` | hash / zset / list | total + count per option id (`c:o1` …), `dlv` sockets the question was written to (summed over pods), `f:{userId}` who it failed for; word-cloud counts; open-ended answers (userId, name, text) |
 | `rts:{code}:out:{questionId}` / `out:~end`, `rts:{code}:pending`, `rts:flush` | string / zset / zset | Kafka outbox: events not yet acknowledged, in send order; rooms with unsent events |
 | `rts:pass:{id}` | string | one-time pass written by #14; expires after 60 s; removed on use |
 | channel `rts:room:{code}` | pub/sub | every survey event; each pod with sockets of the survey writes it to them |
@@ -212,7 +210,8 @@ While the survey runs, anyone can come back and carries on from where the survey
 gets everything in `SESSION_STATE`; events it missed are not replayed and nothing about earlier questions is sent:
 the current question, its own answer, and, if the PC showed them meanwhile, the results and (learners) the correct
 answer. A PC also gets `participants` (everyone who joined, `connected` or not) and, for a free-text question, its
-`textAnswers` so far (kept in `rts:{code}:{pushId}:texts`), which otherwise reach the PC only as live events.
+`textAnswers` so far (kept in `rts:{code}:{pushId}:texts`), which otherwise reach the PC only as live events, and
+(PC's controls, not Stage View) `responders`: who answered the current question and when, from its saved responses.
 
 Tests: `SurveyFlowTest`, `RoomRulesTest` (lobby, ended rooms, one answer per question, TIMER stop and grace, Stage
 View, Kafka events and the outbox with Kafka down), `ValidatePassTest` (#14 and passes) and `PcJoinTest` run the

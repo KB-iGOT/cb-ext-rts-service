@@ -1,5 +1,6 @@
 package com.igot.cb.rtsapi.support;
 
+import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
@@ -13,9 +14,10 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Fixed-window limits per user, in Redis (shared by all pods): write calls (rts:rl:write:{userId}:{window number}) and
- * #14 validate calls (rts:rl:validate:...) and report reads (rts:rl:report:...), plus the wrong join code lockout (rts:rl:code:{userId}:{roomKey}). A window
- * key's TTL (rtsapi.rate-limit.key-ttl, default 2 min) is set on every call and a lockout key gets
+ * Fixed-window limits per user, in Redis (shared by all pods): one hash per user per window,
+ * rts:rl:user:{userId}:{window number}, with a counter field per limit (write calls, #14 validate calls, report
+ * reads), so each limit is counted on its own; plus the wrong join code lockout (rts:rl:code:{userId}:{roomKey}). A
+ * window hash's TTL (rtsapi.rate-limit.key-ttl, default 2 min) is set on every call and a lockout key gets
  * rtsapi.rate-limit.wrong-code-lockout, so no key stays without expiry. Settings come from rtsapi.rate-limit.*. If
  * Redis can't be reached the call is let through (logged): the limit protects against abuse, it is not an access
  * control.
@@ -49,17 +51,17 @@ public class RateLimiter {
     }
 
     public Mono<Void> checkWrite(String userId) {
-        return checkWindow(Constants.RATE_LIMIT_KEY_PREFIX, userId, writesPerMinute);
+        return checkWindow(Constants.RATE_LIMIT_FIELD_WRITE, userId, writesPerMinute);
     }
 
     /** #14 validate (LAUNCH / JOIN): rtsapi.rate-limit.validate-per-minute calls per user per window, else 429. */
     public Mono<Void> checkValidate(String userId) {
-        return checkWindow(Constants.RATE_LIMIT_VALIDATE_KEY_PREFIX, userId, validatePerMinute);
+        return checkWindow(Constants.RATE_LIMIT_FIELD_VALIDATE, userId, validatePerMinute);
     }
 
     /** Report reads: rtsapi.rate-limit.report-reads-per-minute calls per user per window, else 429. */
     public Mono<Void> checkReportRead(String userId) {
-        return checkWindow(Constants.RATE_LIMIT_REPORT_KEY_PREFIX, userId, reportReadsPerMinute);
+        return checkWindow(Constants.RATE_LIMIT_FIELD_REPORT, userId, reportReadsPerMinute);
     }
 
     /**
@@ -70,7 +72,7 @@ public class RateLimiter {
         if (wrongCodeAttempts <= 0) {
             return Mono.just(false);
         }
-        return redis.opsForValue().get(wrongCodeKey(userId, roomKey))
+        return redis.opsForValue().get(RedisKeys.wrongCode(userId, roomKey))
                 .map(n -> Long.parseLong(n) >= wrongCodeAttempts)
                 .defaultIfEmpty(false)
                 .timeout(redisTimeout)
@@ -85,7 +87,7 @@ public class RateLimiter {
         if (wrongCodeAttempts <= 0) {
             return Mono.empty();
         }
-        String key = wrongCodeKey(userId, roomKey);
+        String key = RedisKeys.wrongCode(userId, roomKey);
         return redis.opsForValue().increment(key)
                 .flatMap(n -> n == 1 ? redis.expire(key, wrongCodeLockout).thenReturn(n) : Mono.just(n))
                 .timeout(redisTimeout)
@@ -102,17 +104,17 @@ public class RateLimiter {
                 .then();
     }
 
-    private static String wrongCodeKey(String userId, String roomKey) {
-        return Constants.WRONG_CODE_KEY_PREFIX + userId + Constants.COLON + roomKey;
-    }
 
-    /** limit calls per user per window under prefix (0 = off); one key per window, its TTL set on every call. */
-    private Mono<Void> checkWindow(String prefix, String userId, int limit) {
+    /**
+     * limit calls per user per window, counted in field of the user's window hash (0 = off); its TTL set on every
+     * call.
+     */
+    private Mono<Void> checkWindow(String field, String userId, int limit) {
         if (limit <= 0) {
             return Mono.empty();
         }
-        String key = prefix + userId + Constants.COLON + (System.currentTimeMillis() / windowMillis);
-        return redis.opsForValue().increment(key)
+        String key = RedisKeys.rateLimit(userId, System.currentTimeMillis() / windowMillis);
+        return redis.opsForHash().increment(key, field, 1)
                 .flatMap(n -> redis.expire(key, keyTtl).thenReturn(n))
                 .timeout(redisTimeout)
                 .onErrorResume(e -> {

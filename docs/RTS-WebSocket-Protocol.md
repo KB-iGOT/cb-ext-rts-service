@@ -350,6 +350,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `LIVE_STATS` | Coordinators | Changed connected/delivered/failed/answered counts while a live question exists. |
 | `LIVE_RESULTS` | Coordinators | Results accompanying changed live stats while answers are open. |
 | `LIVE_TEXT_ANSWERS` | Coordinators | A text answer was recorded. |
+| `ANSWER_RECEIVED` | Coordinators (controls only, not Stage View) | A learner's answer was recorded (any question type): `{pushId, questionId, userId, name, answeredOn}` (epoch ms). Who and when only, never the answer; for the PC's responders list ("Asha · 1m ago", formatted on the screen). |
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
@@ -403,7 +404,9 @@ This is the first protocol frame for a successful join. It is a point-in-time sn
 ```
 
 `currentPush` is null/absent if there is no current question. The coordinator's current push includes
-`correctOptionIds`, `resultsShown`, and `answerRevealed`; for a text question it also includes `textAnswers`. A
+`correctOptionIds`, `resultsShown`, and `answerRevealed`; for a text question it also includes `textAnswers`. On the
+coordinator's controls (not Stage View) it also includes `responders: [{userId, name, answeredOn}]`, everyone who
+answered the current question so far, oldest first (the same as the `ANSWER_RECEIVED` events). A
 participant receives `resultsShown`/`answerRevealed` flags, result data only if results were shown, and correct IDs
 only if the answer was revealed. `myAnswer` is present when that participant answered the current question.
 Coordinators also receive `participants: [{userId, name, connected}]`.

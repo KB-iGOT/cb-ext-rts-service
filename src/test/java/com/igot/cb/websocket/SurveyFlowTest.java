@@ -213,6 +213,70 @@ class SurveyFlowTest {
         assertTrue(l.at("/currentPush/textAnswers").isMissingNode());
     }
 
+    /**
+     * The PC's responders list: ANSWER_RECEIVED {userId, name, answeredOn} per recorded answer (never the answer
+     * itself), to the PC's controls only (not Stage View, not learners); after a refresh the same list comes in
+     * SESSION_STATE.currentPush.responders, oldest first.
+     */
+    @Test
+    void pcSeesWhoAnsweredAndWhenAlsoAfterARefresh() throws Exception {
+        String g = run + "S7";
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        Client ravi = connect(g, "ravi", "PARTICIPANT");
+        Client pc = connect(g, "pc", "COORDINATOR");
+        Client stage = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "pc",
+                "COORDINATOR", "STAGE"));
+        stage.next("SESSION_STATE");
+        pc.send("START_SESSION", Map.of());
+        asha.next("SESSION_STARTED");
+        ravi.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QR", "type", "SINGLE", "mode", "POLL",
+                "text", "Pick", "options", opts("A", "B"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        asha.next("QUESTION_PUSHED");
+        ravi.next("QUESTION_PUSHED");
+
+        long before = System.currentTimeMillis();
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+        JsonNode first = pc.next("ANSWER_RECEIVED").path("data");
+        assertEquals("asha", first.path("userId").asText());
+        assertEquals("asha", first.path("name").asText());
+        assertEquals("QR", first.path("questionId").asText());
+        assertEquals(pushId, first.path("pushId").asText());
+        assertTrue(first.path("answeredOn").asLong() >= before, "answer time in epoch ms");
+        assertTrue(first.path("answer").isMissingNode() && first.path("choice").isMissingNode(),
+                "who and when only, never what");
+
+        Thread.sleep(20);
+        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
+        ravi.next("SUBMIT_ANSWER_RESULT");
+        assertEquals("ravi", pc.next("ANSWER_RECEIVED").at("/data/userId").asText());
+
+        // Stage View (projector) and learners never get it
+        Thread.sleep(500);
+        for (Client c : new Client[] {stage, asha, ravi}) {
+            assertTrue(c.in.stream().noneMatch(f -> "ANSWER_RECEIVED".equals(f.path("event").asText())));
+        }
+
+        // after a refresh the PC gets the list again, oldest first; Stage View and learners don't
+        pc.close();
+        asha.next("COORDINATOR_AWAY");
+        JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
+        assertEquals(2, cp.path("responders").size());
+        assertEquals("asha", cp.at("/responders/0/userId").asText());
+        assertEquals("asha", cp.at("/responders/0/name").asText());
+        assertEquals(first.path("answeredOn").asLong(), cp.at("/responders/0/answeredOn").asLong());
+        assertEquals("ravi", cp.at("/responders/1/userId").asText());
+        stage.close();
+        JsonNode sv = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "pc",
+                "COORDINATOR", "STAGE")).next("SESSION_STATE").at("/data/currentPush");
+        assertTrue(sv.path("responders").isMissingNode());
+        asha.close();
+        JsonNode lv = connect(g, "asha", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
+        assertTrue(lv.path("responders").isMissingNode());
+    }
+
     @Test
     void learnerNotShownBeforeResultsOrReveal() throws Exception {
         Client asha = connect(run + "S4", "asha", "PARTICIPANT");

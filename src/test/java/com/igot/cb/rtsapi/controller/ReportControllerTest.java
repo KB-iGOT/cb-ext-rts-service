@@ -134,10 +134,11 @@ class ReportControllerTest {
         org.springframework.data.redis.core.ReactiveStringRedisTemplate redis =
                 org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveStringRedisTemplate.class);
         @SuppressWarnings("unchecked")
-        org.springframework.data.redis.core.ReactiveValueOperations<String, String> ops =
-                org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveValueOperations.class);
-        org.mockito.Mockito.when(redis.opsForValue()).thenReturn(ops);
-        org.mockito.Mockito.when(ops.increment(org.mockito.ArgumentMatchers.anyString()))
+        org.springframework.data.redis.core.ReactiveHashOperations<String, Object, Object> hash =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveHashOperations.class);
+        org.mockito.Mockito.when(redis.opsForHash()).thenReturn(hash);
+        org.mockito.Mockito.when(hash.increment(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyLong()))
                 .thenAnswer(i -> Mono.just(reportCalls.incrementAndGet()));
         org.mockito.Mockito.when(redis.expire(org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(Duration.class))).thenReturn(Mono.just(true));

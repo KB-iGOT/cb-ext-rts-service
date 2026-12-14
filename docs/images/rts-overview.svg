@@ -52,7 +52,7 @@
 <text x="1257" y="247" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal" style="">→ publish event</text>
 <text x="1257" y="264" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal" style="">→ every pod sends</text>
 <text x="1257" y="281" font-size="12" fill="#b91c1c" text-anchor="start" font-weight="normal" style="">   to its own sockets</text>
-<text x="40" y="470" font-size="12" fill="#52606d" text-anchor="start" font-weight="normal" style="">Keys per survey code:  rts:{code}:room · :conn · :names · :pcs · :{pushId}:ans / cnt / words / dlv</text>
+<text x="40" y="470" font-size="12" fill="#52606d" text-anchor="start" font-weight="normal" style="">Keys per survey code:  rts:{code}:room · :people · :pcs · :questions · :q:{qid}:resp · :{pushId}:cnt / words / texts</text>
 <text x="40" y="490" font-size="12" fill="#52606d" text-anchor="start" font-weight="normal" style="">Pass store: single-use join passes (60 s).  Pod presence: heartbeats every 5 s; a pod silent for 20 s is cleaned up by the others.</text>
 </g>
 </svg>

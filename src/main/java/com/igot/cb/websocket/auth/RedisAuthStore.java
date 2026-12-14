@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.auth;
 
+import com.igot.cb.redis.RedisKeys;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -26,14 +27,11 @@ public class RedisAuthStore implements AuthStore {
         this.mapper = mapper;
     }
 
-    private static String passKey(String id) {
-        return "rts:pass:" + id;
-    }
 
     @Override
     public Mono<Void> putPass(String id, Pass pass, Duration ttl) {
         try {
-            return redis.opsForValue().set(passKey(id), mapper.writeValueAsString(pass), ttl).publishOn(worker)
+            return redis.opsForValue().set(RedisKeys.pass(id), mapper.writeValueAsString(pass), ttl).publishOn(worker)
                     .then();
         } catch (Exception e) {
             return Mono.error(e);
@@ -42,7 +40,7 @@ public class RedisAuthStore implements AuthStore {
 
     @Override
     public Mono<Pass> takePass(String id) {
-        return redis.opsForValue().getAndDelete(passKey(id)).publishOn(worker).map(json -> {
+        return redis.opsForValue().getAndDelete(RedisKeys.pass(id)).publishOn(worker).map(json -> {
             try {
                 return mapper.readValue(json, Pass.class);
             } catch (Exception e) {
