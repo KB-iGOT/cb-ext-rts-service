@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -63,7 +64,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
-import org.springframework.data.redis.core.ReactiveValueOperations;
+import org.springframework.data.redis.core.ReactiveHashOperations;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
@@ -160,9 +161,9 @@ class QuestionGroupControllerTest {
 
         ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
         @SuppressWarnings("unchecked")
-        ReactiveValueOperations<String, String> ops = mock(ReactiveValueOperations.class);
-        when(redis.opsForValue()).thenReturn(ops);
-        when(ops.increment(anyString())).thenAnswer(i -> Mono.just(redisCount.get()));
+        ReactiveHashOperations<String, Object, Object> hash = mock(ReactiveHashOperations.class);
+        when(redis.opsForHash()).thenReturn(hash);
+        when(hash.increment(anyString(), any(), anyLong())).thenAnswer(i -> Mono.just(redisCount.get()));
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
 
         ProgramClient programClient = id -> {

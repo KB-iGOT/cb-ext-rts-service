@@ -237,8 +237,6 @@ public final class Constants {
     public static final String CB_EXT_COORDINATORS = "coordinators";
     public static final String CB_EXT_USER_ID = "userId";
     public static final String CB_EXT_TRAINER_TYPE = "trainerType";
-    /** Redis key of a program's coordinators: rts:pc:{programId} -> {"userId": "ROLE_CODE", ...}. */
-    public static final String COORDINATOR_CACHE_KEY = "rts:pc:";
     // sunbird_courses.course_batch (owned by course-service; read only)
     public static final String TABLE_COURSE_BATCH = "course_batch";
     public static final String COURSE_ID = "courseid";
@@ -485,10 +483,10 @@ public final class Constants {
     public static final String HTTPS = "https";
     public static final String PATH_SEPARATOR = "/";
     public static final String PARENT_PATH_SEGMENT = "/../";
-    public static final String RATE_LIMIT_KEY_PREFIX = "rts:rl:write:";
-    public static final String RATE_LIMIT_VALIDATE_KEY_PREFIX = "rts:rl:validate:";
-    public static final String RATE_LIMIT_REPORT_KEY_PREFIX = "rts:rl:report:";
-    public static final String WRONG_CODE_KEY_PREFIX = "rts:rl:code:";
+    /** Fields of the rate-limit hash (RedisKeys.rateLimit): one counter per limit. */
+    public static final String RATE_LIMIT_FIELD_WRITE = "write";
+    public static final String RATE_LIMIT_FIELD_VALIDATE = "validate";
+    public static final String RATE_LIMIT_FIELD_REPORT = "report";
     public static final String COLON = ":";
     public static final String GROUP_ID_PREFIX = "do_";
     public static final String GROUP_ID_RANDOM_FORMAT = "%06d";

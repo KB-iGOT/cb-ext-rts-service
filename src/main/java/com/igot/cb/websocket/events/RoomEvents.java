@@ -1,5 +1,7 @@
 package com.igot.cb.websocket.events;
 
+import com.igot.cb.redis.LuaScripts;
+import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.store.RoomKeys;
 import com.igot.cb.RtsSettings;
@@ -49,10 +51,8 @@ public class RoomEvents {
 
     private static final Logger log = LoggerFactory.getLogger(RoomEvents.class);
     static final String END = "~end";
-    private static final String FLUSH = "rts:flush";
     /** Keeps the oldest time a room has had unsent events (ZADD NX). */
-    private static final RedisScript<Long> FLUSH_ADD = RedisScript.of(
-            "return redis.call('ZADD', KEYS[1], 'NX', ARGV[2], ARGV[1])", Long.class);
+    private static final RedisScript<Long> FLUSH_ADD = LuaScripts.load("flush-add", Long.class);
 
     private final SessionStore store;
     private final ReactiveStringRedisTemplate redis;
@@ -74,17 +74,8 @@ public class RoomEvents {
         this.pod = pod;
     }
 
-    private static String out(String code, String member) {
-        return "rts:{" + code + "}:out:" + member;
-    }
 
-    private static String pending(String code) {
-        return "rts:{" + code + "}:pending";
-    }
 
-    private static String lock(String code) {
-        return "rts:{" + code + "}:flushlock";
-    }
 
     /** closedReason: NEXT, STOPPED, TIMER or SESSION_END. Completes when sent or queued for the retry loop. */
     public Mono<Void> questionClosed(String code, String questionId, String closedReason, long closedOn) {
@@ -178,10 +169,10 @@ public class RoomEvents {
 
     private Mono<Void> enqueue(String code, String member, String json) {
         long now = System.currentTimeMillis();
-        return redis.opsForValue().set(out(code, member), json, ttl)
-                .then(redis.opsForZSet().add(pending(code), member, now))
-                .then(redis.expire(pending(code), ttl))
-                .then(redis.execute(FLUSH_ADD, List.of(FLUSH), List.of(code, Long.toString(now))).then())
+        return redis.opsForValue().set(RedisKeys.outbox(code, member), json, ttl)
+                .then(redis.opsForZSet().add(RedisKeys.pending(code), member, now))
+                .then(redis.expire(RedisKeys.pending(code), ttl))
+                .then(redis.execute(FLUSH_ADD, List.of(RedisKeys.FLUSH), List.of(code, Long.toString(now))).then())
                 .publishOn(worker).then();
     }
 
@@ -198,20 +189,20 @@ public class RoomEvents {
      */
     Mono<Boolean> flush(String code) {
         String owner = pod + "-" + System.nanoTime();
-        return redis.opsForValue().setIfAbsent(lock(code), owner, Duration.ofSeconds(30)).publishOn(worker)
+        return redis.opsForValue().setIfAbsent(RedisKeys.flushLock(code), owner, Duration.ofSeconds(30)).publishOn(worker)
                 .flatMap(locked -> !locked ? Mono.just(false) : sendPending(code)
-                        .then(redis.opsForZSet().size(pending(code)))
-                        .flatMap(left -> left == 0 ? redis.opsForZSet().remove(FLUSH, code).then()
+                        .then(redis.opsForZSet().size(RedisKeys.pending(code)))
+                        .flatMap(left -> left == 0 ? redis.opsForZSet().remove(RedisKeys.FLUSH, code).then()
                                 : Mono.<Void>empty())
                         .onErrorResume(e -> Mono.empty())
-                        .then(redis.opsForValue().get(lock(code)).filter(owner::equals)
-                                .flatMap(o -> redis.delete(lock(code))).then())
+                        .then(redis.opsForValue().get(RedisKeys.flushLock(code)).filter(owner::equals)
+                                .flatMap(o -> redis.delete(RedisKeys.flushLock(code))).then())
                         .publishOn(worker)
                         .thenReturn(true));
     }
 
     private Mono<Void> sendPending(String code) {
-        return redis.opsForZSet().range(pending(code), Range.unbounded()).collectList().publishOn(worker)
+        return redis.opsForZSet().range(RedisKeys.pending(code), Range.unbounded()).collectList().publishOn(worker)
                 .flatMap(members -> Flux.fromIterable(members).concatMap(m -> sendOne(code, m)
                         // stop at the first failure: later events must not overtake it
                         .thenReturn(Boolean.TRUE)
@@ -225,7 +216,7 @@ public class RoomEvents {
     }
 
     private Mono<Void> sendOne(String code, String member) {
-        return redis.opsForValue().get(out(code, member)).publishOn(worker)
+        return redis.opsForValue().get(RedisKeys.outbox(code, member)).publishOn(worker)
                 .flatMap(json -> {
                     String key;
                     try {
@@ -244,15 +235,15 @@ public class RoomEvents {
                     }));
                 })
                 // sent, or the event is gone (expired): either way it leaves the queue
-                .then(redis.opsForZSet().remove(pending(code), member))
-                .then(redis.delete(out(code, member)))
+                .then(redis.opsForZSet().remove(RedisKeys.pending(code), member))
+                .then(redis.delete(RedisKeys.outbox(code, member)))
                 .then();
     }
 
     /** Retry loop (every pod, every heartbeat): rooms whose oldest unsent event is older than retry-after. */
     public Mono<Void> retry() {
         long cutoff = System.currentTimeMillis() - retryAfter.toMillis();
-        return redis.opsForZSet().rangeByScore(FLUSH, Range.closed(0d, (double) cutoff), Limit.limit().count(50))
+        return redis.opsForZSet().rangeByScore(RedisKeys.FLUSH, Range.closed(0d, (double) cutoff), Limit.limit().count(50))
                 .publishOn(worker)
                 .concatMap(code -> flush(code).onErrorResume(e -> Mono.just(false)))
                 .then();

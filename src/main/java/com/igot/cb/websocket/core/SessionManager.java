@@ -59,6 +59,8 @@ public class SessionManager {
     static final String ALL = "ALL";
     static final String PARTICIPANTS = "PARTICIPANTS";
     static final String COORDINATORS = "COORDINATORS";
+    /** To the PC's controls only (not Stage View, which may be on a projector): who answered and when. */
+    static final String ANSWER_RECEIVED = "ANSWER_RECEIVED";
 
     private final SessionStore store;
     private final RoomEvents events;
@@ -223,10 +225,12 @@ public class SessionManager {
     /**
      * What SESSION_STATE needs besides the survey view. results: of the current question once shown (else empty).
      * participants, texts: PC only (else empty): everyone who joined with whether they are connected, and the
-     * free-text answers to the current question, which otherwise reach the PC only as live events.
+     * free-text answers to the current question, which otherwise reach the PC only as live events. responders: PC's
+     * controls only (not Stage View): who answered the current question and when, oldest first.
      */
     private record Snapshot(Map<String, Object> results, List<SessionView.Participant> participants,
-            List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked) {
+            List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked,
+            List<Map<String, Object>> responders) {
     }
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
@@ -238,8 +242,28 @@ public class SessionManager {
                 ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
         // PC only: the questions asked so far, so a refreshed deck shows their status and results
         Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
-        return Mono.zip(results, participants, texts, asked)
-                .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4()));
+        // PC's controls only: who answered the current question so far (its saved responses: name and time)
+        Mono<List<Map<String, Object>>> responders = c.coordinator && !c.stage && p != null
+                ? store.responses(c.code, p.question().questionId()).map(this::responders) : Mono.just(List.of());
+        return Mono.zip(results, participants, texts, asked, responders)
+                .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5()));
+    }
+
+    /** userId → saved response JSON ({name, answeredOn, …}) as [{userId, name, answeredOn}], oldest first. */
+    private List<Map<String, Object>> responders(Map<String, String> responses) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        responses.forEach((userId, json) -> {
+            try {
+                JsonNode r = mapper.readTree(json);
+                list.add(map("userId", userId, "name", r.path("name").asText(userId),
+                        "answeredOn", r.path("answeredOn").isNumber() ? r.path("answeredOn").asLong() : null));
+            } catch (Exception e) {
+                log.debug("Response of {} could not be read: {}", userId, e.toString());
+            }
+        });
+        list.sort(java.util.Comparator.comparing((Map<String, Object> m) -> (Long) m.get("answeredOn"),
+                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
+        return list;
     }
 
     /**
@@ -267,6 +291,9 @@ public class SessionManager {
             }
             if (c.coordinator && "TEXT".equals(p.question().type())) {
                 current.put("textAnswers", s.texts());
+            }
+            if (c.coordinator && !c.stage) {
+                current.put("responders", s.responders());
             }
         }
         RoomKeys.Ids ids = c.ids != null ? c.ids : v.ids();
@@ -660,7 +687,13 @@ public class SessionManager {
                     room.lateAnswerGrace().toMillis())
                     .flatMap(outcome -> {
                         Mono<Void> r = reply(c, requestId, pushId, outcome);
-                        if ("RECORDED".equals(outcome) && "TEXT".equals(q.type())) {
+                        if (!"RECORDED".equals(outcome)) {
+                            return r;
+                        }
+                        // the PC's responders list: name and time only, never the answer (counts are in LIVE_RESULTS)
+                        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null, map("pushId", pushId,
+                                "questionId", q.questionId(), "userId", c.userId, "name", c.name, "answeredOn", now)));
+                        if ("TEXT".equals(q.type())) {
                             return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
                                     map("pushId", pushId, "items", List.of(map("name", c.name, "text", text)))));
                         }
@@ -813,7 +846,7 @@ public class SessionManager {
         List<String> failed = new ArrayList<>();
         List<Conn> matched = new ArrayList<>();
         for (Conn c : set) {
-            if (!matches(e.target(), c)) {
+            if (!matches(e.target(), c) || (c.stage && ANSWER_RECEIVED.equals(e.event()))) {
                 continue;
             }
             matched.add(c);

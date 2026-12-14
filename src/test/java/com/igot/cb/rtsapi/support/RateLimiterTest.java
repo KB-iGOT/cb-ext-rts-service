@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.ReactiveHashOperations;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.ReactiveValueOperations;
 import reactor.core.publisher.Mono;
@@ -28,13 +30,16 @@ class RateLimiterTest {
 
     ReactiveStringRedisTemplate redis;
     ReactiveValueOperations<String, String> ops;
+    ReactiveHashOperations<String, Object, Object> hash;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
         redis = mock(ReactiveStringRedisTemplate.class);
         ops = mock(ReactiveValueOperations.class);
+        hash = mock(ReactiveHashOperations.class);
         when(redis.opsForValue()).thenReturn(ops);
+        when(redis.opsForHash()).thenReturn(hash);
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
     }
 
@@ -46,17 +51,18 @@ class RateLimiterTest {
 
     @Test
     void keyTtlFromConfigIsSetOnEveryCall() {
-        when(ops.increment(anyString())).thenReturn(Mono.just(1L), Mono.just(2L));
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(1L), Mono.just(2L));
         RateLimiter limiter = new RateLimiter(redis, settings(
                 new RtsApiSettings.RateLimit(60, Duration.ofMinutes(1), Duration.ofMinutes(3), Duration.ofSeconds(1))));
         limiter.checkWrite("u1").block(Duration.ofSeconds(5));
         limiter.checkWrite("u1").block(Duration.ofSeconds(5));
-        verify(redis, times(2)).expire(startsWith("rts:rl:write:u1:"), eq(Duration.ofMinutes(3)));
+        verify(hash, times(2)).increment(startsWith("rts:rl:user:u1:"), eq("write"), eq(1L));
+        verify(redis, times(2)).expire(startsWith("rts:rl:user:u1:"), eq(Duration.ofMinutes(3)));
     }
 
     @Test
     void overTheLimitIs429() {
-        when(ops.increment(anyString())).thenReturn(Mono.just(61L));
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(61L));
         RateLimiter limiter = new RateLimiter(redis, settings(new RtsApiSettings.RateLimit(60)));
         RtsApiException e = assertThrows(RtsApiException.class, () -> limiter.checkWrite("u1").block());
         assertEquals(ErrorCodes.TOO_MANY_REQUESTS, e.code());
@@ -64,7 +70,8 @@ class RateLimiterTest {
 
     @Test
     void redisDownLetsTheCallThrough() {
-        when(ops.increment(anyString())).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        when(hash.increment(anyString(), any(), anyLong()))
+                .thenReturn(Mono.error(new IllegalStateException("redis down")));
         RateLimiter limiter = new RateLimiter(redis, settings(new RtsApiSettings.RateLimit(60)));
         limiter.checkWrite("u1").block(Duration.ofSeconds(5));
     }
@@ -73,7 +80,7 @@ class RateLimiterTest {
     void zeroTurnsTheLimitOff() {
         RateLimiter limiter = new RateLimiter(redis, settings(new RtsApiSettings.RateLimit(0)));
         limiter.checkWrite("u1").block(Duration.ofSeconds(5));
-        verify(redis, times(0)).opsForValue();
+        verify(redis, times(0)).opsForHash();
     }
 
     @Test
@@ -96,14 +103,26 @@ class RateLimiterTest {
 
     @Test
     void validateHasItsOwnPerUserLimit() {
-        when(ops.increment(anyString())).thenReturn(Mono.just(31L));
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(31L));
         RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
         RtsApiException e = assertThrows(RtsApiException.class,
                 () -> limiter.checkValidate("u1").block(Duration.ofSeconds(5)));
         assertEquals(429, e.status().value());
-        verify(ops).increment(startsWith("rts:rl:validate:u1:"));
-        when(ops.increment(anyString())).thenReturn(Mono.just(30L));
+        verify(hash).increment(startsWith("rts:rl:user:u1:"), eq("validate"), eq(1L));
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(30L));
         limiter.checkValidate("u1").block(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void eachLimitHasItsOwnFieldInTheSameHash() {
+        when(hash.increment(anyString(), any(), anyLong())).thenReturn(Mono.just(1L));
+        RateLimiter limiter = new RateLimiter(redis, settings(limits(30, 5)));
+        limiter.checkWrite("u1").block(Duration.ofSeconds(5));
+        limiter.checkValidate("u1").block(Duration.ofSeconds(5));
+        limiter.checkReportRead("u1").block(Duration.ofSeconds(5));
+        verify(hash).increment(startsWith("rts:rl:user:u1:"), eq("write"), eq(1L));
+        verify(hash).increment(startsWith("rts:rl:user:u1:"), eq("validate"), eq(1L));
+        verify(hash).increment(startsWith("rts:rl:user:u1:"), eq("report"), eq(1L));
     }
 
     @Test
@@ -144,5 +163,6 @@ class RateLimiterTest {
         limiter.recordWrongCode("u1", "room1").block(Duration.ofSeconds(5));
         limiter.checkValidate("u1").block(Duration.ofSeconds(5));
         verify(redis, times(0)).opsForValue();
+        verify(redis, times(0)).opsForHash();
     }
 }

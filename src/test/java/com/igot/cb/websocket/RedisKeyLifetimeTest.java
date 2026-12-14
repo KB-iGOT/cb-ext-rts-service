@@ -57,11 +57,11 @@ class RedisKeyLifetimeTest {
         Thread.sleep(300);
 
         var keys = redis.keys("rts:{" + code + "}:*").collectList().block();
-        assertTrue(keys.size() >= 6, "room, conn, names, pcs, ans, cnt, texts, dlv: " + keys);
+        assertTrue(keys.size() >= 6, "room, people, pcs, questions, resp, cnt, texts: " + keys);
         for (String k : keys) {
             Duration ttl = redis.getExpire(k).block();
             // what the Kafka outbox may still need (Kafka down at the end) is kept for rts.room.ttl (12 h)
-            boolean outbox = k.matches(".*:q:[^:]+:(resp|meta|state)$") || k.endsWith(":qids")
+            boolean outbox = k.matches(".*:q:[^:]+:resp$") || k.endsWith(":questions")
                     || k.endsWith(":pending") || k.contains(":out:");
             Duration max = outbox ? Duration.ofHours(12) : Duration.ofHours(1);
             assertTrue(ttl != null && !ttl.isNegative() && ttl.compareTo(max) <= 0, k + " expires in " + ttl);

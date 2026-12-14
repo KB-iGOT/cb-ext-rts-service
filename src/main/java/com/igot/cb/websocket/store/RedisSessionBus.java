@@ -1,5 +1,6 @@
 package com.igot.cb.websocket.store;
 
+import com.igot.cb.redis.RedisKeys;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -60,9 +61,6 @@ public class RedisSessionBus implements SessionBus {
         }
     }
 
-    private static String channel(String code) {
-        return "rts:room:{" + code + "}";
-    }
 
     @Override
     public void onEvent(Consumer<Event> listener) {
@@ -74,15 +72,15 @@ public class RedisSessionBus implements SessionBus {
         Sub s = subs.computeIfAbsent(code, k -> new Sub());
         s.refs++;
         if (s.ready == null) {
-            s.ready = listenerContainer.receiveLater(ChannelTopic.of(channel(code)))
+            s.ready = listenerContainer.receiveLater(ChannelTopic.of(RedisKeys.channel(code)))
                     // deliver on a worker thread, not the Redis pub/sub I/O thread; order per survey is kept
                     .doOnNext(flux -> s.disposable = flux.publishOn(Schedulers.parallel()).subscribe(m -> {
                         try {
                             listener.accept(decode(code, m.getMessage()));
                         } catch (Exception e) {
-                            log.error("Bad event on {}", channel(code), e);
+                            log.error("Bad event on {}", RedisKeys.channel(code), e);
                         }
-                    }, e -> log.warn("Subscription to {} ended: {}", channel(code), e.toString())))
+                    }, e -> log.warn("Subscription to {} ended: {}", RedisKeys.channel(code), e.toString())))
                     .then()
                     .cache();
         }
@@ -110,7 +108,7 @@ public class RedisSessionBus implements SessionBus {
     public Mono<Void> publish(Event e) {
         String header = e.event() + "\t" + e.target() + "\t" + (e.pushId() == null ? "" : e.pushId()) + "\t"
                 + (e.closeAfter() ? "1" : "0");
-        return redis.convertAndSend(channel(e.code()), header + "\n" + new String(e.frame(), StandardCharsets.UTF_8))
+        return redis.convertAndSend(RedisKeys.channel(e.code()), header + "\n" + new String(e.frame(), StandardCharsets.UTF_8))
                 .publishOn(Schedulers.parallel()).then();
     }
 

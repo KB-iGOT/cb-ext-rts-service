@@ -1,5 +1,7 @@
 package com.igot.cb.websocket.presence;
 
+import com.igot.cb.redis.LuaScripts;
+import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.websocket.core.Conn;
 import com.igot.cb.RtsSettings;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -37,15 +39,9 @@ import reactor.util.function.Tuples;
 public class RedisPodPresence implements PodPresence {
 
     private static final Logger log = LoggerFactory.getLogger(RedisPodPresence.class);
-    private static final String PODS = "rts:pods";
-    private static final String PAUSED = "rts:paused";
 
     /** Removes a paused entry only if it is still the same pause (a newer pause of the survey is kept). */
-    private static final RedisScript<Long> TAKE_PAUSED = RedisScript.of("""
-            local s = redis.call('ZSCORE', KEYS[1], ARGV[1])
-            if s and tonumber(s) == tonumber(ARGV[2]) then return redis.call('ZREM', KEYS[1], ARGV[1]) end
-            return 0
-            """, Long.class);
+    private static final RedisScript<Long> TAKE_PAUSED = LuaScripts.load("take-paused", Long.class);
 
     private final ReactiveStringRedisTemplate redis;
     private final ObjectMapper mapper;
@@ -67,15 +63,12 @@ public class RedisPodPresence implements PodPresence {
     @PreDestroy
     void stop() {
         try {
-            redis.opsForZSet().remove(PODS, podId).block(Duration.ofSeconds(2));
+            redis.opsForZSet().remove(RedisKeys.PODS, podId).block(Duration.ofSeconds(2));
         } catch (Exception e) {
             log.debug("Pod deregistration: {}", e.toString());
         }
     }
 
-    private static String conns(String podId) {
-        return "rts:pod:{" + podId + "}:conns";
-    }
 
     @Override
     public Mono<Void> add(Conn c) {
@@ -86,18 +79,18 @@ public class RedisPodPresence implements PodPresence {
         } catch (Exception e) {
             return Mono.error(e);
         }
-        return redis.opsForHash().put(conns(podId), c.connId, v).publishOn(worker).then();
+        return redis.opsForHash().put(RedisKeys.podConnections(podId), c.connId, v).publishOn(worker).then();
     }
 
     @Override
     public Mono<Boolean> remove(Conn c) {
-        return redis.opsForHash().remove(conns(podId), c.connId).publishOn(worker).map(n -> n > 0);
+        return redis.opsForHash().remove(RedisKeys.podConnections(podId), c.connId).publishOn(worker).map(n -> n > 0);
     }
 
     @Override
     public Mono<Boolean> heartbeat() {
-        return redis.opsForZSet().add(PODS, podId, System.currentTimeMillis())
-                .flatMap(added -> redis.expire(conns(podId), ttl).thenReturn(added))
+        return redis.opsForZSet().add(RedisKeys.PODS, podId, System.currentTimeMillis())
+                .flatMap(added -> redis.expire(RedisKeys.podConnections(podId), ttl).thenReturn(added))
                 .publishOn(worker)
                 .map(added -> {
                     boolean reaped = added && registered;
@@ -108,14 +101,14 @@ public class RedisPodPresence implements PodPresence {
 
     @Override
     public Flux<Orphan> claimDeadPods(long cutoff) {
-        return redis.opsForZSet().rangeByScore(PODS, Range.closed(0d, (double) cutoff))
+        return redis.opsForZSet().rangeByScore(RedisKeys.PODS, Range.closed(0d, (double) cutoff))
                 .filter(id -> !id.equals(podId))
                 // ZREM claims the dead pod: only one sweeping pod gets 1
-                .concatMap(id -> redis.opsForZSet().remove(PODS, id).filter(n -> n > 0).map(n -> id))
+                .concatMap(id -> redis.opsForZSet().remove(RedisKeys.PODS, id).filter(n -> n > 0).map(n -> id))
                 .doOnNext(id -> log.warn("Pod {} has no heartbeat: cleaning up its sockets", id))
-                .concatMap(id -> redis.<String, String>opsForHash().entries(conns(id))
+                .concatMap(id -> redis.<String, String>opsForHash().entries(RedisKeys.podConnections(id))
                         // HDEL claims each socket: its own pod (if it was only slow) may be removing it too
-                        .concatMap(e -> redis.opsForHash().remove(conns(id), e.getKey()).filter(n -> n > 0)
+                        .concatMap(e -> redis.opsForHash().remove(RedisKeys.podConnections(id), e.getKey()).filter(n -> n > 0)
                                 .map(n -> orphan(e.getKey(), e.getValue()))))
                 .publishOn(worker);
     }
@@ -132,15 +125,15 @@ public class RedisPodPresence implements PodPresence {
 
     @Override
     public Mono<Void> paused(String code, long pausedAt) {
-        return redis.opsForZSet().add(PAUSED, code, pausedAt).publishOn(worker).then();
+        return redis.opsForZSet().add(RedisKeys.PAUSED, code, pausedAt).publishOn(worker).then();
     }
 
     @Override
     public Flux<Tuple2<String, Long>> takePausedBefore(long cutoff) {
-        return redis.opsForZSet().rangeByScoreWithScores(PAUSED, Range.closed(0d, (double) cutoff))
+        return redis.opsForZSet().rangeByScoreWithScores(RedisKeys.PAUSED, Range.closed(0d, (double) cutoff))
                 .concatMap(t -> {
                     long at = t.getScore().longValue();
-                    return redis.execute(TAKE_PAUSED, List.of(PAUSED), List.of(t.getValue(), Long.toString(at)))
+                    return redis.execute(TAKE_PAUSED, List.of(RedisKeys.PAUSED), List.of(t.getValue(), Long.toString(at)))
                             .next().filter(n -> n > 0).map(n -> Tuples.of(t.getValue(), at));
                 })
                 .publishOn(worker);
