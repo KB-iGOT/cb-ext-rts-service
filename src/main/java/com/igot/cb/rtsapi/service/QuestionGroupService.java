@@ -120,8 +120,10 @@ public class QuestionGroupService {
      * session, LIVE, ENDED), launchedOn, endedOn, endReason, from rts_session_link by the ids sent (where it runs, so
      * each program / batch using the interaction has its own). Without batchId these are left out.
      */
-    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String batchId,
+    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String batchIdSent,
             String groupId) {
+        // "" is no batch, as for the validator: no batch link looked at and no run fields
+        String batchId = batchIdSent == null || batchIdSent.isEmpty() ? null : batchIdSent;
         // ids are checked before anything is called with them (defer: the program read is built only after that)
         return Mono.fromRunnable(() -> validator.validateReadKey(programId, sessionId, batchId, groupId))
                 .then(Mono.defer(() -> findReadable(user, programId, sessionId, batchId, groupId)))

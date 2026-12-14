@@ -881,6 +881,9 @@ class QuestionGroupControllerTest {
         assertTrue(g.at("/launchedOn").isMissingNode());
         assertTrue(g.at("/endedOn").isMissingNode());
         assertTrue(g.at("/endReason").isMissingNode());
+        String emptyBatch = "{\"request\":{\"programId\":\"do_100\",\"sessionId\":\"do_301\",\"batchId\":\"\","
+                + "\"rtsQuestionGroupId\":\"do_950\"}}";
+        assertTrue(read(cc(), emptyBatch, 200).at("/result/liveStatus").isMissingNode(), "\"\" is no batch");
     }
 
     @Test
