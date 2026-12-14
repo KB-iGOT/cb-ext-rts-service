@@ -24,6 +24,7 @@ import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.LaunchRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupChange;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
@@ -75,6 +76,7 @@ public class QuestionGroupService {
     /** The interaction a session uses, also one linked from another program (#2 Read). */
     private final SourceResolver sources;
     private final BatchRepository batches;
+    private final LaunchRepository launches;
     private final int maxResourcesPerSession;
     private final int maxResourcesPerBatchSession;
     private final int maxTitleLength;
@@ -84,7 +86,7 @@ public class QuestionGroupService {
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
             QuestionGroupRepository repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
             ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepository batches,
-            SourceResolver sources) {
+            SourceResolver sources, LaunchRepository launches) {
         this.validator = validator;
         this.programs = programs;
         this.access = access;
@@ -96,6 +98,7 @@ public class QuestionGroupService {
         this.coordinators = coordinators;
         this.batches = batches;
         this.sources = sources;
+        this.launches = launches;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
         this.maxResourcesPerBatchSession = settings.coordination().maxResourcesPerBatchSession();
         this.maxTitleLength = settings.limits().maxTitleLength();
@@ -113,9 +116,14 @@ public class QuestionGroupService {
      * <p>programId / sessionId may also be where the interaction is used rather than where it lives (another session of
      * the program, or a link from another program, "Use existing"); batchId (optional) is then the batch whose metadata
      * links it. See findReadable.
+     * <p>With batchId, the run there is added for the lobby: liveStatus (NOT_STARTED when never launched in that batch
+     * session, LIVE, ENDED), launchedOn, endedOn, endReason, from rts_session_link by the ids sent (where it runs, so
+     * each program / batch using the interaction has its own). Without batchId these are left out.
      */
-    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String batchId,
+    public Mono<Map<String, Object>> read(RequestUser user, String programId, String sessionId, String batchIdSent,
             String groupId) {
+        // "" is no batch, as for the validator: no batch link looked at and no run fields
+        String batchId = batchIdSent == null || batchIdSent.isEmpty() ? null : batchIdSent;
         // ids are checked before anything is called with them (defer: the program read is built only after that)
         return Mono.fromRunnable(() -> validator.validateReadKey(programId, sessionId, batchId, groupId))
                 .then(Mono.defer(() -> findReadable(user, programId, sessionId, batchId, groupId)))
@@ -129,8 +137,29 @@ public class QuestionGroupService {
                                     .map(qs -> qs.stream().map(q -> storedView(group, q)).toList()),
                             Constants.STATUS_LOCKED.equals(group.status()) ? Mono.just(true)
                                     : repository.isLaunched(group.programId(), group.sessionId(), groupId))
-                            .map(t -> groupView(group, t.getT1(), t.getT2()));
+                            .map(t -> groupView(group, t.getT1(), t.getT2()))
+                            .flatMap(view -> batchId == null ? Mono.just(view)
+                                    : withRun(view, programId, sessionId, batchId, groupId));
                 });
+    }
+
+    /** The interaction's run in this batch session (see read); no launch row = NOT_STARTED. */
+    private Mono<Map<String, Object>> withRun(Map<String, Object> view, String programId, String sessionId,
+            String batchId, String groupId) {
+        return launches.findLaunch(programId, sessionId, batchId, groupId)
+                .map(l -> run(view, l.liveStatus(), l.launchedOn(), l.endedOn(), l.endReason()))
+                .defaultIfEmpty(view)
+                .map(v -> v.containsKey(Constants.KEY_LIVE_STATUS) ? v
+                        : run(v, Constants.LIVE_STATUS_NOT_STARTED, null, null, null));
+    }
+
+    private Map<String, Object> run(Map<String, Object> view, String liveStatus, Instant launchedOn, Instant endedOn,
+            String endReason) {
+        view.put(Constants.KEY_LIVE_STATUS, liveStatus);
+        view.put(Constants.KEY_LAUNCHED_ON, timestamps.format(launchedOn));
+        view.put(Constants.KEY_ENDED_ON, timestamps.format(endedOn));
+        view.put(Constants.KEY_END_REASON, endReason);
+        return view;
     }
 
     /**
