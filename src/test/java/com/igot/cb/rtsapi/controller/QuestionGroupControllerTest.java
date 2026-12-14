@@ -15,6 +15,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.JwtIdentityVerifier;
 import com.igot.cb.RtsSettings;
 import com.igot.cb.rtsapi.FakeBatchRepository;
+import com.igot.cb.rtsapi.FakeLaunches;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestBatches;
 import com.igot.cb.rtsapi.TestSettings;
@@ -27,6 +28,7 @@ import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
@@ -46,6 +48,7 @@ import com.nimbusds.jwt.SignedJWT;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Date;
@@ -124,6 +127,7 @@ class QuestionGroupControllerTest {
     };
     /** course_batch rows of do_100, by batchId. */
     final Map<String, BatchView> batchRows = new HashMap<>();
+    final FakeLaunches launches = new FakeLaunches();
     final BatchRepository batchRepository = new FakeBatchRepository((programId, batchId) -> Mono.justOrEmpty(
             "do_100".equals(programId) ? batchRows.get(batchId) : null));
     WebTestClient client;
@@ -172,7 +176,7 @@ class QuestionGroupControllerTest {
         QuestionGroupService service = new QuestionGroupService(new QuestionGroupValidator(settings), programClient,
                 new AccessPolicy(settings), repo, indexer, library, new IdGenerator(), MAPPER, settings,
                 coordinatorClient, batchRepository, new SourceResolver(programClient, batchRepository, repo,
-                        id -> Mono.justOrEmpty(locations.get(id)), MAPPER));
+                        id -> Mono.justOrEmpty(locations.get(id)), MAPPER), launches);
         return WebTestClient.bindToController(
                 new QuestionGroupController(users, new RateLimiter(redis, settings), service, settings)).build();
     }
@@ -829,6 +833,54 @@ class QuestionGroupControllerTest {
         read(pc(), readBody("do_100", "do_301", null, "do_950"), 404);
         assertEquals("From P1", read(pc(), readBody("do_100", "do_301", "b1", "do_950"), 200).at("/result/title")
                 .asText());
+    }
+
+    @Test
+    void withABatchIdReadAddsThatBatchsRunForTheLobby() throws Exception {
+        storeOtherProgramGroup();
+        String links = "{\"sessionDetails_v2\":[{\"sessionId\":\"do_301\",\"resources\":[{\"rtsQuestionGroupId\":"
+                + "\"do_950\"}]}]}";
+        ((FakeBatchRepository) batchRepository).attributes.put("do_100|b1", links);
+        ((FakeBatchRepository) batchRepository).attributes.put("do_100|b2", links);
+        ((FakeBatchRepository) batchRepository).attributes.put("do_100|b3", links);
+        locations.put("do_950", new QuestionGroupLocator.Location("do_777", "do_778"));
+        Instant launched = Instant.parse("2026-12-11T11:22:28.538Z");
+        Instant ended = Instant.parse("2026-12-11T11:25:40.627Z");
+        // keyed by where it runs (do_100 / do_301), not where the interaction lives (do_777 / do_778)
+        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b1", "do_950"), new Launch("do_100", "do_301", "b1",
+                "do_950", "do_777", "do_778", "482913", "ENDED", "pc1", launched, ended, "ENDED_BY_COORDINATOR"));
+        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b3", "do_950"), new Launch("do_100", "do_301", "b3",
+                "do_950", "do_777", "do_778", "482914", "LIVE", "pc1", launched, null, null));
+
+        JsonNode endedRun = read(pc(), readBody("do_100", "do_301", "b1", "do_950"), 200).at("/result");
+        assertEquals("From P1", endedRun.at("/title").asText());
+        assertEquals("ENDED", endedRun.at("/liveStatus").asText());
+        assertEquals("2026-12-11T11:22:28.538Z", endedRun.at("/launchedOn").asText());
+        assertEquals("2026-12-11T11:25:40.627Z", endedRun.at("/endedOn").asText());
+        assertEquals("ENDED_BY_COORDINATOR", endedRun.at("/endReason").asText());
+        assertTrue(endedRun.at("/rtsCode").isMissingNode(), "the join code is not read out here");
+
+        JsonNode live = read(pc(), readBody("do_100", "do_301", "b3", "do_950"), 200).at("/result");
+        assertEquals("LIVE", live.at("/liveStatus").asText());
+        assertTrue(live.at("/endedOn").isNull());
+        assertTrue(live.at("/endReason").isNull());
+
+        JsonNode notStarted = read(pc(), readBody("do_100", "do_301", "b2", "do_950"), 200).at("/result");
+        assertEquals("NOT_STARTED", notStarted.at("/liveStatus").asText(), "same interaction, another batch");
+        assertTrue(notStarted.at("/launchedOn").isNull());
+        assertTrue(notStarted.at("/endedOn").isNull());
+        assertTrue(notStarted.at("/endReason").isNull());
+    }
+
+    @Test
+    void withoutABatchIdReadHasNoRunFields() throws Exception {
+        storeOtherProgramGroup();
+        linkInProgram(",\"sourceProgramId\":\"do_777\",\"sourceSessionId\":\"do_778\"");
+        JsonNode g = read(cc(), readBody("do_100", "do_301", null, "do_950"), 200).at("/result");
+        assertTrue(g.at("/liveStatus").isMissingNode());
+        assertTrue(g.at("/launchedOn").isMissingNode());
+        assertTrue(g.at("/endedOn").isMissingNode());
+        assertTrue(g.at("/endReason").isMissingNode());
     }
 
     @Test

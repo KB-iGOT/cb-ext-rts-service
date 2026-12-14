@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.FakeBatchRepository;
+import com.igot.cb.rtsapi.FakeLaunches;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestBatches;
 import com.igot.cb.rtsapi.TestSettings;
@@ -29,7 +30,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.BeforeEach;
@@ -512,39 +512,4 @@ class LaunchServiceTest {
     }
 
     /** rts_session_link with the Cassandra semantics: insert if absent, end only while LIVE. */
-    static final class FakeLaunches implements LaunchRepository {
-        final Map<String, Launch> rows = new ConcurrentHashMap<>();
-        Runnable beforeInsert = () -> { };
-
-        static String key(String p, String s, String b, String g) {
-            return p + "|" + s + "|" + b + "|" + g;
-        }
-
-        @Override
-        public Mono<Launch> findLaunch(String p, String s, String b, String g) {
-            return Mono.justOrEmpty(rows.get(key(p, s, b, g)));
-        }
-
-        @Override
-        public Mono<Boolean> insertLaunch(Launch l) {
-            return Mono.fromSupplier(() -> {
-                beforeInsert.run();
-                return rows.putIfAbsent(key(l.programId(), l.sessionId(), l.batchId(), l.groupId()), l) == null;
-            });
-        }
-
-        @Override
-        public Mono<Boolean> endLaunch(String p, String s, String b, String g, String endedBy, Instant endedOn,
-                String endReason, Integer joinedCount) {
-            return Mono.fromSupplier(() -> {
-                Launch l = rows.get(key(p, s, b, g));
-                if (l == null || !"LIVE".equals(l.liveStatus())) {
-                    return false;
-                }
-                rows.put(key(p, s, b, g), new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(),
-                        l.rtsCode(), "ENDED", l.launchedBy(), l.launchedOn(), endedOn, endReason));
-                return true;
-            });
-        }
-    }
 }

@@ -412,6 +412,7 @@ public final class Constants {
     public static final String KEY_LIVE_STATUS = "liveStatus";
     public static final String KEY_LAUNCHED_ON = "launchedOn";
     public static final String KEY_ENDED_ON = "endedOn";
+    public static final String KEY_END_REASON = "endReason";
     public static final String KEY_RESPONDER_COUNT = "responderCount";
     public static final String KEY_OPTION_ID = "optionId";
     public static final String KEY_WORD = "word";
