@@ -67,7 +67,8 @@ class ValidatePassTest {
                     return Mono.error(new RtsError("RTS_FORBIDDEN", "Stage View is for coordinators"));
                 }
                 if (v.status() == SessionView.Status.ENDED) {
-                    return Mono.error(new RtsError("RTS_RUN_ENDED", "This live interaction has ended"));
+                    return Mono.just(SessionAccess.Access.closed("RTS_RUN_ENDED",
+                            "This live interaction ended on 15 Dec 2026"));
                 }
                 if (AuthStore.LAUNCH.equals(ask.action())) {
                     if (!coordinator) {
@@ -159,14 +160,19 @@ class ValidatePassTest {
     }
 
     @Test
-    void anEndedRoomRefusesNewPasses() throws Exception {
+    void anEndedRoomGivesNoPassButAnswers200WithItsStatusAndMessage() throws Exception {
         Client pc = connect(ok(validate("meena", true, "LAUNCH", null)).path("pass").asText());
         pc.next("SESSION_STATE");
         pc.send("END_SESSION", Map.of());
         pc.next("END_SESSION_RESULT");
         Thread.sleep(200);
-        assertEquals("RTS_RUN_ENDED", err(validate("asha", false, "JOIN", null), 409));
-        assertEquals("RTS_RUN_ENDED", err(validate("meena", true, "LAUNCH", null), 409));
+        for (JsonNode r : List.of(ok(validate("asha", false, "JOIN", null)),
+                ok(validate("meena", true, "LAUNCH", null)))) {
+            assertEquals("RTS_RUN_ENDED", r.path("liveStatus").asText());
+            assertEquals("This live interaction ended on 15 Dec 2026", r.path("message").asText());
+            assertEquals(2, r.size(), "liveStatus and message only: " + r);
+            assertTrue(r.path("pass").isMissingNode(), "no pass");
+        }
     }
 
     // ---------------------------------------------------------------- helpers

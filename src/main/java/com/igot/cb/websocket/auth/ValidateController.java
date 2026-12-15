@@ -36,9 +36,10 @@ import reactor.core.scheduler.Schedulers;
 /**
  * #14 validate (Tech Design 4.4, 7.5), in the REST module of this service: called before every WebSocket connection
  * and reconnection. Checks the caller's token, then {@link SessionAccess} (batch, session, link row, role or
- * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. The WebSocket module accepts only
- * that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body (portal:
- * /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
+ * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. When there is nothing to join or
+ * launch (ended, or outside the session's day) it answers 200 with liveStatus and message only, and no pass. The
+ * WebSocket module accepts only that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body
+ * (portal: /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
  */
 @RestController
 public class ValidateController {
@@ -125,6 +126,12 @@ public class ValidateController {
                                 ? limiter.recordWrongCode(who.userId(), ids.roomKey()).then(Mono.error(e))
                                 : Mono.error(e))
                         .flatMap(a -> {
+                    if (a.isClosed()) {
+                        log.info("No pass for {} in room {} ({}): {}", who.userId(), ids.roomKey(), action,
+                                a.liveStatus());
+                        return Mono.just(ResponseEntity.ok(envelope(msgId, "OK", null, null,
+                                map(Constants.KEY_LIVE_STATUS, a.liveStatus(), Constants.KEY_MESSAGE, a.message()))));
+                    }
                     String roomKey = ids.roomKey();
                     String passView = AuthStore.COORDINATOR.equals(a.role()) ? view : AuthStore.DECK;
                     Pass p = new Pass(who.userId(), who.name(), a.role(), passView, programId, batchId, sessionId,
@@ -214,7 +221,7 @@ public class ValidateController {
             case ErrorCodes.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED;
             case ErrorCodes.FORBIDDEN, ErrorCodes.NOT_ENROLLED -> HttpStatus.FORBIDDEN;
             case ErrorCodes.NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.RUN_ENDED, ErrorCodes.BATCH_CLOSED,
+            case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.BATCH_CLOSED,
                     ErrorCodes.BATCH_NOT_STARTED, ErrorCodes.GROUP_DELETED, ErrorCodes.CONFLICT -> HttpStatus.CONFLICT;
             case ErrorCodes.TRY_AGAIN -> HttpStatus.SERVICE_UNAVAILABLE;
             case ErrorCodes.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;

@@ -16,6 +16,7 @@ import com.igot.cb.rtsapi.search.QuestionGroupLocator;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.access.AccessPolicy;
 import com.igot.cb.rtsapi.auth.RequestUser;
+import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
@@ -26,6 +27,7 @@ import com.igot.cb.rtsapi.service.LaunchService.Launched;
 import com.igot.cb.rtsapi.service.LaunchService.Target;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -72,7 +74,8 @@ class LaunchServiceTest {
                     indexed.add(d);
                     return Mono.empty();
                 }, new AccessPolicy(TestSettings.settings()), new IdGenerator(),
-                new SourceResolver(programClient, batches, groups, id -> Mono.justOrEmpty(locations.get(id)), MAPPER));
+                new SourceResolver(programClient, batches, groups, id -> Mono.justOrEmpty(locations.get(id)), MAPPER),
+                new SessionSchedule(batches, MAPPER));
         batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of()));
         batchRows.put("b2", TestBatches.running("do_100", "b2", "someone", List.of()));
         batchRows.put("bEnded", TestBatches.ended("do_100", "bEnded", "nlt1", List.of()));
@@ -301,7 +304,7 @@ class LaunchServiceTest {
     void launchAfterTheRunEndedIsRefused() {
         service.launch(pc(), target("b1", "do_300", "g1")).block();
         service.end(target("b1", "do_300", "g1"), "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 3).block();
-        assertEquals("RTS_RUN_ENDED", code(service.launch(pc(), target("b1", "do_300", "g1"))));
+        assertEquals("RTS_RUN_ENDED", service.launch(pc(), target("b1", "do_300", "g1")).block().liveStatus());
     }
 
     @Test
@@ -483,8 +486,8 @@ class LaunchServiceTest {
         assertNull(ok.rtsCode(), "learners are not given the code back");
         assertNotNull(ok.launchedOn());
         service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 1).block();
-        assertEquals("RTS_RUN_ENDED", code(service.join(learner("u1"), t, rtsCode, false)));
-        assertEquals("RTS_RUN_ENDED", code(service.join(pc(), t, null, false)));
+        assertEquals("RTS_RUN_ENDED", service.join(learner("u1"), t, rtsCode, false).block().liveStatus());
+        assertEquals("RTS_RUN_ENDED", service.join(pc(), t, null, false).block().liveStatus());
     }
 
     @Test
@@ -499,7 +502,7 @@ class LaunchServiceTest {
         assertNull(ok.rtsCode());
         assertEquals("RTS_FORBIDDEN", code(service.join(learner("u1"), t, null, true)), "Stage View");
         service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 1).block();
-        assertEquals("RTS_RUN_ENDED", code(service.join(learner("u1"), t, null, false)));
+        assertEquals("RTS_RUN_ENDED", service.join(learner("u1"), t, null, false).block().liveStatus());
     }
 
     @Test
@@ -509,6 +512,93 @@ class LaunchServiceTest {
         assertTrue(service.end(t, "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 5).block());
         assertFalse(service.end(t, null, Instant.now(), "COORDINATOR_LEFT", 5).block());
         assertEquals("ENDED_BY_COORDINATOR", launches.rows.get("do_100|do_300|b1|g1").endReason());
+    }
+
+
+    // ── Session day and closed runs (200, no pass) ──────────
+
+    /** Batch b1's sessionDetails_v2 gives session do_300 this startDate (raw text). */
+    void sessionDay(String startDate) {
+        batches.attributes.put("do_100|b1", """
+                {"sessionDetails_v2":[{"sessionId":"do_300","startDate":"%s","startTime":"10:00 AM"}]}"""
+                .formatted(startDate));
+    }
+
+    static String day(LocalDate d) {
+        return d.format(Constants.SESSION_DAY_FORMAT);
+    }
+
+    @Test
+    void aFirstLaunchBeforeTheSessionsDayIsNotStarted() {
+        LocalDate tomorrow = TestBatches.today().plusDays(1);
+        sessionDay(tomorrow.toString());
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("RTS_SESSION_NOT_STARTED", l.liveStatus());
+        assertEquals("This live interaction will start on " + day(tomorrow), l.message());
+        assertTrue(l.isClosed());
+        assertNull(l.rtsCode());
+        assertTrue(launches.rows.isEmpty(), "no launch row");
+        assertEquals("ACTIVE", status("do_300", "g1"), "not locked");
+    }
+
+    @Test
+    void aFirstLaunchAfterTheSessionsDayIsExpired() {
+        LocalDate yesterday = TestBatches.today().minusDays(1);
+        sessionDay(yesterday.toString());
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("RTS_SESSION_EXPIRED", l.liveStatus());
+        assertEquals("This live interaction was scheduled on " + day(yesterday) + " and can no longer be started",
+                l.message());
+        assertTrue(launches.rows.isEmpty(), "no launch row");
+        assertEquals("ACTIVE", status("do_300", "g1"), "not locked");
+    }
+
+    @Test
+    void onTheSessionsDayOrWithoutADayTheLaunchGoesAhead() {
+        sessionDay(TestBatches.today().toString());
+        Launched today = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("LIVE", today.liveStatus());
+        assertFalse(today.isClosed());
+        assertNotNull(today.rtsCode());
+        for (String raw : new String[] {"", "15/12/2026"}) {
+            batches.attributes.put("do_100|b2", """
+                    {"sessionDetails_v2":[{"sessionId":"do_300","startDate":"%s"}]}""".formatted(raw));
+            assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
+                    "blank or unreadable day: not restricted");
+            launches.rows.clear();
+        }
+        batches.attributes.remove("do_100|b2");
+        assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
+                "no batch_attributes: not restricted");
+    }
+
+    @Test
+    void aRunStillLiveAfterItsDayIsReturnedAsItIs() {
+        Target t = target("b1", "do_300", "g1");
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        sessionDay(TestBatches.today().minusDays(1).toString());
+        Launched again = service.launch(pc(), t).block();
+        assertEquals("LIVE", again.liveStatus(), "a launch that went past midnight keeps running");
+        assertEquals(rtsCode, again.rtsCode());
+    }
+
+    @Test
+    void anEndedRunSaysTheSessionsDayElseTheDayItEnded() {
+        Target t = target("b1", "do_300", "g1");
+        batches.enrolments.add("u1|do_100|b1");
+        service.launch(pc(), t).block();
+        Instant endedOn = Instant.parse("2026-12-15T10:00:00Z");
+        service.end(t, "pc1", endedOn, "ENDED_BY_COORDINATOR", 1).block();
+        Launched noDay = service.join(learner("u1"), t, null, false).block();
+        assertEquals("RTS_RUN_ENDED", noDay.liveStatus());
+        assertEquals("This live interaction ended on 15 Dec 2026", noDay.message(), "the day it ended (IST)");
+        sessionDay("2026-12-14");
+        for (Launched l : List.of(service.join(learner("u1"), t, null, false).block(),
+                service.join(pc(), t, null, false).block(), service.launch(pc(), t).block())) {
+            assertEquals("RTS_RUN_ENDED", l.liveStatus());
+            assertEquals("This live interaction ended on 14 Dec 2026", l.message(), "the session's day");
+            assertNull(l.rtsCode());
+        }
     }
 
     /** rts_session_link with the Cassandra semantics: insert if absent, end only while LIVE. */
