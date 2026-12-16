@@ -40,6 +40,8 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.lang.management.ManagementFactory;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -75,8 +77,15 @@ class QuestionGroupCreateBlockHoundTest {
     static final QuestionGroupSearch LIBRARY = q -> Mono.just(new QuestionGroupSearch.Page(1, List.of(
             new QuestionGroupSearch.Hit("do_g1", "T", "do_100", "do_300", null, "cc1", java.time.Instant.parse("2026-12-01T10:00:00Z")))));
 
+    static final String BLOCKHOUND_JVM_FLAG = "-XX:+AllowRedefinitionToAddDeleteMethods";
+
     @BeforeAll
     static void setUp() throws Exception {
+        // BlockHound.install() is global for the JVM, so it runs only in the pom's own blockhound-test JVM (the one
+        // started with AllowRedefinitionToAddDeleteMethods). A build that runs this class with the other tests (a
+        // -Dtest filter skips the pom's excludes) skips it: installing there would fail, or break the other tests.
+        Assumptions.assumeTrue(ManagementFactory.getRuntimeMXBean().getInputArguments().contains(BLOCKHOUND_JVM_FLAG),
+                "BlockHound runs only in the blockhound-test JVM (" + BLOCKHOUND_JVM_FLAG + ")");
         // Writing a log line to the console is a blocking write; allowed here so the test checks our code. In
         // production the console appender has the same behaviour as every other WebFlux service in iGOT.
         BlockHound.install(b -> b.allowBlockingCallsInside("ch.qos.logback.classic.Logger", "callAppenders"));
