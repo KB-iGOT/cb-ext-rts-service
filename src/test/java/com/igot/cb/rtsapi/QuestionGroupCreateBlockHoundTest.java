@@ -100,7 +100,7 @@ class QuestionGroupCreateBlockHoundTest {
         rateLimiter = new RateLimiter(redis, settings);
 
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
-        ProgramClient programs = id -> Mono.just(program);
+        ProgramClient programs = (id, session) -> Mono.just(program);
         QuestionGroupRepository repo = FAKE;
         QuestionGroupIndexer indexer = d -> Mono.empty();
         // built here, as Spring builds it at start-up (its one-time seeding / node-id I/O happens off the event loop)
@@ -146,7 +146,7 @@ class QuestionGroupCreateBlockHoundTest {
     void readPathDoesNotBlockOnAnEventLoopThread() throws Exception {
         String token = token();
         // create first (fake store keeps nothing to read), then read a stored group
-        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g1", null, "T", null, null,
+        FAKE.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_g1", null, "T", null, null,
                 "ACTIVE", "cc1", java.time.Instant.now(), "cc1", java.time.Instant.now()), List.of(
                 new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
                         "{\"text\":\"Q\"}", 100, "ACTIVE")));
@@ -193,7 +193,7 @@ class QuestionGroupCreateBlockHoundTest {
     void copyPathDoesNotBlockOnAnEventLoopThread() throws Exception {
         String token = token();
         java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
-        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g3", null, "T", null, null,
+        FAKE.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_g3", null, "T", null, null,
                 "ACTIVE", "cc1", t0, "cc1", t0), List.of(
                 new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "SINGLE", "POLL",
                         "{\"text\":\"Q\",\"options\":[{\"id\":\"a\",\"text\":\"A\"},{\"id\":\"b\",\"text\":\"B\"}],"
@@ -220,7 +220,7 @@ class QuestionGroupCreateBlockHoundTest {
         assertEquals(1L, found.get("totalCount"));
 
         java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
-        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g4", null, "T", null, null,
+        FAKE.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_g4", null, "T", null, null,
                 "ACTIVE", "cc1", t0, "cc1", t0), List.of(
                 new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
                         "{\"text\":\"Q\"}", 100, "ACTIVE")));
@@ -240,7 +240,7 @@ class QuestionGroupCreateBlockHoundTest {
     void updateAndDeletePathsDoNotBlockOnAnEventLoopThread() throws Exception {
         String token = token();
         java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
-        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g2", null, "T", null, null,
+        FAKE.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_g2", null, "T", null, null,
                 "ACTIVE", "cc1", t0, "cc1", t0), List.of(
                 new QuestionGroupRepository.StoredQuestion(java.util.UUID.randomUUID(), "TEXT", null,
                         "{\"text\":\"Q\"}", 100, "ACTIVE")));
@@ -265,7 +265,7 @@ class QuestionGroupCreateBlockHoundTest {
         String token = token();
         java.time.Instant t0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
         java.util.UUID q1 = java.util.UUID.randomUUID();
-        FAKE.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_g5", null, "T", null, null,
+        FAKE.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_g5", null, "T", null, null,
                 "ACTIVE", "cc1", t0, "cc1", t0), List.of(
                 new QuestionGroupRepository.StoredQuestion(q1, "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
         com.igot.cb.rtsapi.model.PatchGroupBody.Request patch = new com.igot.cb.rtsapi.model.PatchGroupBody.Request(

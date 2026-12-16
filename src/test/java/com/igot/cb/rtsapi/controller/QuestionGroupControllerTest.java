@@ -29,7 +29,7 @@ import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
@@ -104,7 +104,7 @@ class QuestionGroupControllerTest {
     final List<QuestionGroupIndexer.GroupDocument> indexed = new ArrayList<>();
     final AtomicReference<Function<String, Mono<ProgramView>>> programs = new AtomicReference<>();
     final AtomicReference<Long> redisCount = new AtomicReference<>(1L);
-    /** Calls to ProgramClient.readDraftHierarchy (counted when called, before anything subscribes). */
+    /** Calls to ProgramClient.readProgram (counted when called, before anything subscribes). */
     final AtomicInteger programCalls = new AtomicInteger();
     /** #6 library: records each search call and answers with libraryResult. */
     final List<List<Object>> searches = new ArrayList<>();
@@ -166,7 +166,7 @@ class QuestionGroupControllerTest {
         when(hash.increment(anyString(), any(), anyLong())).thenAnswer(i -> Mono.just(redisCount.get()));
         when(redis.expire(anyString(), any(Duration.class))).thenReturn(Mono.just(true));
 
-        ProgramClient programClient = id -> {
+        ProgramClient programClient = (id, session) -> {
             programCalls.incrementAndGet();
             return Mono.defer(() -> programs.get().apply(id));
         };
@@ -466,7 +466,7 @@ class QuestionGroupControllerTest {
         storeCreated(post(trainer("nlt1"), forBatch(VALID, "b1").replace("do_300", "do_301"), 200));
         post(pc(), forBatch(VALID, "b2"), 200);
         QuestionGroupRepository.GroupRow first = savedGroups.get(0);
-        repo.store(new QuestionGroupRepository.StoredGroup(first.programId(), first.sessionId(), first.groupId(),
+        repo.store(new QuestionGroupRepository.StoredInteraction(first.programId(), first.sessionId(), first.groupId(),
                 first.batchId(), first.title(), null, null, "DELETED", "pc1", T0, "pc1", T0), List.of());
         post(pc(), toFull, 200);
     }
@@ -475,7 +475,7 @@ class QuestionGroupControllerTest {
     void storeCreated(JsonNode r) {
         QuestionGroupRepository.GroupRow g = savedGroups.get(savedGroups.size() - 1);
         assertEquals(g.groupId(), r.at("/result/rtsQuestionGroupId").asText());
-        repo.store(new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(), g.batchId(),
+        repo.store(new QuestionGroupRepository.StoredInteraction(g.programId(), g.sessionId(), g.groupId(), g.batchId(),
                 g.title(), g.description(), null, g.status(), g.createdBy(), g.createdOn(), g.createdBy(),
                 g.createdOn()), List.of());
     }
@@ -612,7 +612,8 @@ class QuestionGroupControllerTest {
     static final java.time.Instant T0 = java.time.Instant.parse("2026-12-02T10:00:00.123Z");
 
     void storeGroup(String status) {
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "Design Understanding",
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", GROUP, null,
+                "Design Understanding",
                 "Session check-in", null, status, "cc1", T0, "cc1", T0), List.of(
                 new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
                         "SINGLE", "GRADED", "{\"text\":\"Which principle?\",\"questionImageUrl\":\"https://bucket.example/q1.png\","
@@ -787,7 +788,8 @@ class QuestionGroupControllerTest {
 
     /** do_950 lives in program do_777, session do_778 (not do_100's). */
     void storeOtherProgramGroup() {
-        repo.store(new QuestionGroupRepository.StoredGroup("do_777", "do_778", "do_950", null, "From P1", null, null,
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_777", "do_778", "do_950", null, "From P1", null,
+                null,
                 "ACTIVE", "cc7", T0, "cc7", T0), List.of());
     }
 
@@ -848,9 +850,11 @@ class QuestionGroupControllerTest {
         Instant launched = Instant.parse("2026-12-11T11:22:28.538Z");
         Instant ended = Instant.parse("2026-12-11T11:25:40.627Z");
         // keyed by where it runs (do_100 / do_301), not where the interaction lives (do_777 / do_778)
-        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b1", "do_950"), new Launch("do_100", "do_301", "b1",
+        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b1", "do_950"), new LaunchRecord("do_100", "do_301",
+                "b1",
                 "do_950", "do_777", "do_778", "482913", "ENDED", "pc1", launched, ended, "ENDED_BY_COORDINATOR"));
-        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b3", "do_950"), new Launch("do_100", "do_301", "b3",
+        launches.rows.put(FakeLaunches.key("do_100", "do_301", "b3", "do_950"), new LaunchRecord("do_100", "do_301",
+                "b3",
                 "do_950", "do_777", "do_778", "482914", "LIVE", "pc1", launched, null, null));
 
         JsonNode endedRun = read(pc(), readBody("do_100", "do_301", "b1", "do_950"), 200).at("/result");
@@ -991,7 +995,7 @@ class QuestionGroupControllerTest {
         assertEquals(1, repo.updates.size());
         assertEquals(List.of(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
                 UUID.fromString("8f0e1c2c-cb2e-11f0-9d1b-6b1f3c0a1e01")), repo.replaced.get(0));
-        QuestionGroupRepository.GroupChange c = repo.updates.get(0);
+        QuestionGroupRepository.InteractionChange c = repo.updates.get(0);
         assertEquals("Design Understanding v2", c.title());
         assertNull(c.description(), "description not sent = cleared");
         assertEquals("cc1", c.updatedBy());
@@ -1024,8 +1028,9 @@ class QuestionGroupControllerTest {
     private void anotherSaveGetsThereFirst(String status) {
         repo.beforeWrite = () -> {
             String key = "do_100|do_300|" + GROUP;
-            QuestionGroupRepository.StoredGroup g = repo.groups.get(key);
-            repo.groups.put(key, new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(),
+            QuestionGroupRepository.StoredInteraction g = repo.groups.get(key);
+            repo.groups.put(key, new QuestionGroupRepository.StoredInteraction(g.programId(), g.sessionId(),
+                    g.groupId(),
                     g.batchId(), "Saved by the other request", g.description(), g.sourceGroupId(), status,
                     g.createdBy(), g.createdOn(), "cc2", T0.plusSeconds(1)));
         };
@@ -1055,7 +1060,7 @@ class QuestionGroupControllerTest {
     void readShowsOnlyTheQuestionsOfTheLatestSave() throws Exception {
         // left by an earlier race (before this guard): two sets ACTIVE, only one of the group's version
         java.time.Instant v2 = T0.plusSeconds(5);
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "T", null, null,
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", GROUP, null, "T", null, null,
                 "ACTIVE", "cc1", T0, "cc1", v2), List.of(
                 new QuestionGroupRepository.StoredQuestion(UUID.fromString("8f0e1c2a-cb2e-11f0-9d1b-6b1f3c0a1e01"),
                         "TEXT", null, "{\"text\":\"Lost save\"}", 100, "ACTIVE", T0.plusSeconds(4)),
@@ -1239,7 +1244,7 @@ class QuestionGroupControllerTest {
         storeGroup("ACTIVE");
         // another save of the same version gets to the store first
         repo.beforeWrite = () -> repo.groups.computeIfPresent("do_100|do_300|" + GROUP,
-                (k, g) -> new QuestionGroupRepository.StoredGroup(g.programId(), g.sessionId(), g.groupId(),
+                (k, g) -> new QuestionGroupRepository.StoredInteraction(g.programId(), g.sessionId(), g.groupId(),
                         g.batchId(), "Other", g.description(), g.sourceGroupId(), g.status(), g.createdBy(),
                         g.createdOn(), "cc2", T0.plusSeconds(1)));
         assertApiError(patch(cc(), groupPath("do_100", GROUP), patchBody(", \"title\": \"Mine\""), 409),
@@ -1402,8 +1407,8 @@ class QuestionGroupControllerTest {
     /** A batch interaction of do_300 (same questions as storeGroup), created by the batch's manager. */
     void storeBatchGroup(String groupId, String batchId) {
         storeGroup("ACTIVE");
-        QuestionGroupRepository.StoredGroup cc = repo.groups.get("do_100|do_300|" + GROUP);
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", groupId, batchId, cc.title(),
+        QuestionGroupRepository.StoredInteraction cc = repo.groups.get("do_100|do_300|" + GROUP);
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", groupId, batchId, cc.title(),
                 cc.description(), null, "ACTIVE", "pc1", T0, "pc1", T0),
                 repo.questions.get("do_100|" + GROUP));
     }
@@ -1435,8 +1440,8 @@ class QuestionGroupControllerTest {
     /** A program-level interaction of do_300 (no batchId, same questions as storeGroup) created by a coordinator. */
     void storeProgramItem(String groupId, String createdBy) {
         storeGroup("ACTIVE");
-        QuestionGroupRepository.StoredGroup cc = repo.groups.get("do_100|do_300|" + GROUP);
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", groupId, null, cc.title(),
+        QuestionGroupRepository.StoredInteraction cc = repo.groups.get("do_100|do_300|" + GROUP);
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", groupId, null, cc.title(),
                 cc.description(), null, "ACTIVE", createdBy, T0, createdBy, T0),
                 repo.questions.get("do_100|" + GROUP));
     }
@@ -1843,7 +1848,8 @@ class QuestionGroupControllerTest {
         copy(cc(), COPY.replace("\"target\"", "\"title\": \"  My version  \", \"target\""), 200);
         assertEquals("My version", savedGroups.get(0).title());
 
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", "do_901", null, "T".repeat(200), null,
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", "do_901", null, "T".repeat(200),
+                null,
                 null, "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(
                 UUID.randomUUID(), "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
         copy(cc(), COPY.replace("\"rtsQuestionGroupId\": \"do_900\"", "\"rtsQuestionGroupId\": \"do_901\""), 200);
@@ -1955,7 +1961,8 @@ class QuestionGroupControllerTest {
     @Test
     void aBatchInteractionIsNotCopiedFromAnotherProgram() throws Exception {
         otherProgram("cc1");
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, "b1", "Batch one", null, null,
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", GROUP, "b1", "Batch one", null,
+                null,
                 "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(UUID.randomUUID(),
                 "TEXT", null, "{\"text\":\"Q\"}", 100, "ACTIVE")));
         assertCopyError(copy(cc(), COPY_TO_OTHER, 404), "RTS_NOT_FOUND");
@@ -2098,7 +2105,7 @@ class QuestionGroupControllerTest {
 
     @Test
     void unreadableStoredQuestionIs500() throws Exception {
-        repo.store(new QuestionGroupRepository.StoredGroup("do_100", "do_300", GROUP, null, "T", null, null,
+        repo.store(new QuestionGroupRepository.StoredInteraction("do_100", "do_300", GROUP, null, "T", null, null,
                 "ACTIVE", "cc1", T0, "cc1", T0), List.of(new QuestionGroupRepository.StoredQuestion(UUID.randomUUID(),
                 "TEXT", null, "not json", 100, "ACTIVE")));
         assertCopyError(copy(cc(), COPY, 500), "RTS_SERVER_ERROR");

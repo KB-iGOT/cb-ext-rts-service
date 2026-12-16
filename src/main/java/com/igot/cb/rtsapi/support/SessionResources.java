@@ -20,7 +20,7 @@ public final class SessionResources {
      * An entry for the interaction. sourceProgramId / sourceSessionId: where it lives, null when the entry doesn't say
      * (an interaction of this session, or an entry written before the portal stored them).
      */
-    public record Link(String sourceProgramId, String sourceSessionId) {
+    public record SessionResourceLink(String sourceProgramId, String sourceSessionId) {
 
         public boolean hasSource() {
             return sourceProgramId != null && sourceSessionId != null;
@@ -28,7 +28,7 @@ public final class SessionResources {
     }
 
     /** The entry for groupId in a resources list (an array), if there is one. */
-    public static Optional<Link> find(JsonNode resources, String groupId) {
+    public static Optional<SessionResourceLink> find(JsonNode resources, String groupId) {
         if (resources == null || !resources.isArray() || groupId == null) {
             return Optional.empty();
         }
@@ -38,7 +38,7 @@ public final class SessionResources {
                 break;
             }
             if (names(entry, groupId)) {
-                return Optional.of(new Link(text(entry, Constants.RESOURCE_SOURCE_PROGRAM_ID),
+                return Optional.of(new SessionResourceLink(text(entry, Constants.RESOURCE_SOURCE_PROGRAM_ID),
                         text(entry, Constants.RESOURCE_SOURCE_SESSION_ID)));
             }
         }
@@ -46,7 +46,8 @@ public final class SessionResources {
     }
 
     /** The entry for groupId under sessionId in a batch's batch_attributes (sessionDetails_v2), if there is one. */
-    public static Optional<Link> findInBatch(JsonNode batchAttributes, String sessionId, String groupId) {
+    public static Optional<SessionResourceLink> findInBatch(JsonNode batchAttributes, String sessionId,
+            String groupId) {
         if (batchAttributes == null || sessionId == null) {
             return Optional.empty();
         }

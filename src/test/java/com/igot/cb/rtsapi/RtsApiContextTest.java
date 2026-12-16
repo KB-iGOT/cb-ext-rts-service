@@ -53,7 +53,7 @@ class RtsApiContextTest {
                     assertThat(s.contentCreatorRoles()).containsExactly("CONTENT_CREATOR");
                     assertThat(s.cassandra().keyspace()).isEqualTo("sunbird_courses");
                     assertThat(s.elasticsearch().index()).isEqualTo("rts_question_group");
-                    assertThat(s.contentService().hierarchyPath()).isEqualTo("/content/v3/hierarchy/{id}?mode=edit");
+                    assertThat(s.contentService().readPath()).isEqualTo("/content/v4/read/{id}");
                     assertThat(s.limits().maxCharsByType()).containsEntry("TEXT", 100).containsEntry("WORD_CLOUD", 20);
                     assertThat(s.limits().maxQuestions()).isEqualTo(10);
                     assertThat(s.limits().maxRequestBytes()).isEqualTo(65536);

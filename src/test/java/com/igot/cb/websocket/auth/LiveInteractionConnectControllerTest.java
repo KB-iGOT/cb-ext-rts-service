@@ -33,7 +33,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Mono;
 
 /** #14 validate: the body route (contract) and the older path route answer the same, with the same checks. */
-class ValidateControllerTest {
+class LiveInteractionConnectControllerTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final String BODY_LAUNCH = """
@@ -74,10 +74,11 @@ class ValidateControllerTest {
         IdentityVerifier identity = token -> "Bearer good".equals(token)
                 ? Mono.just(new Identity("pc1", "PC"))
                 : Mono.error(IdentityVerifier.unauthenticated("bad token"));
-        client = WebTestClient.bindToController(new ValidateController(new JoinPasses(store, settings), identity,
+        client = WebTestClient.bindToController(new LiveInteractionConnectController(new LiveInteractionConnectService(
+                new JoinPasses(store, settings), identity,
                 (who, ids, ask) -> access.check(who, ids, ask), settings, limiter,
                 "https://portal.example/app/live-interaction/join?programId={programId}&batchId={batchId}"
-                        + "&sessionId={sessionId}&rtsQuestionGroupId={rtsQuestionGroupId}&code={code}", 300)).build();
+                        + "&sessionId={sessionId}&rtsQuestionGroupId={rtsQuestionGroupId}&code={code}", 300))).build();
     }
 
     JsonNode post(String uri, String body, int status) throws Exception {

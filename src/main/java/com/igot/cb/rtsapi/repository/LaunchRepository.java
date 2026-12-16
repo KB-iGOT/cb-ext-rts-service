@@ -15,16 +15,16 @@ public interface LaunchRepository {
      * row is (rts_question_group); differ from programId / sessionId when the group is reused from another session.
      * liveStatus: LIVE or ENDED.
      */
-    record Launch(String programId, String sessionId, String batchId, String groupId, String sourceProgramId,
+    record LaunchRecord(String programId, String sessionId, String batchId, String groupId, String sourceProgramId,
             String sourceSessionId, String rtsCode, String liveStatus, String launchedBy, Instant launchedOn,
             Instant endedOn, String endReason) {
     }
 
     /** The launch of this group in this batch session; empty when it was never launched. Errors: RTS_TRY_AGAIN. */
-    Mono<Launch> findLaunch(String programId, String sessionId, String batchId, String groupId);
+    Mono<LaunchRecord> findLaunch(String programId, String sessionId, String batchId, String groupId);
 
     /** Writes the launch (plain INSERT), by the caller whose {@link LaunchStore#claim} got true. Errors: TRY_AGAIN. */
-    Mono<Void> insertLaunch(Launch launch);
+    Mono<Void> insertLaunch(LaunchRecord launch);
 
     /**
      * Records the end: live_status ENDED with who, when, why and how many joined (plain UPDATE), by the caller whose

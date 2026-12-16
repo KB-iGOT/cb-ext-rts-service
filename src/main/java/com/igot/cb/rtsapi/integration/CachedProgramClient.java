@@ -1,9 +1,13 @@
 package com.igot.cb.rtsapi.integration;
 
+import com.igot.cb.rtsapi.common.Constants;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,60 +17,99 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Program reads for LAUNCH / JOIN (#14 validate), cached on this pod for rtsapi.content-service.access-cache-ttl
- * (default 5 min), so content-service is not called on every join. Only the compact view (ProgramView.compact: creators,
- * batchSettings, offline sessions) is kept. A change to batchSettings or sessions reaches LAUNCH / JOIN within the TTL.
+ * Program reads for LAUNCH / JOIN (#14 validate), reports and linked interactions, cached on this pod so
+ * content-service is not called on every join: the program read (creators, batchSettings, childNodes) for
+ * rtsapi.content-service.access-cache-ttl (default 5 min) and each session read (sessionResources) for
+ * rtsapi.content-service.session-cache-ttl (default 1 min), each by its id. A change reaches these APIs within the TTL.
  * The question-group APIs keep reading content-service directly (they need the current sessionResources).
- * Not-found and errors are not cached. At most MAX_ENTRIES programs: beyond that, expired entries are dropped first,
- * then the cache is cleared (it only ever saves calls).
+ * Not-found and errors are not cached. At most MAX_ENTRIES entries per cache: beyond that, expired entries are dropped
+ * first, then the cache is cleared (it only ever saves calls).
  */
 @Component(CachedProgramClient.BEAN)
-public class CachedProgramClient implements ProgramClient {
+public class CachedProgramClient implements ProgramClient, ContentReader {
 
     public static final String BEAN = "cachedProgramClient";
     static final int MAX_ENTRIES = 1000;
     private static final Logger log = LoggerFactory.getLogger(CachedProgramClient.class);
 
-    private record Entry(ProgramView program, long expiresAt) {
-    }
-
-    private final ProgramClient source;
-    private final long ttlMillis;
-    private final Clock clock;
-    private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final ContentReader contentService;
+    private final ObjectMapper objectMapper;
+    private final Cache programCache;
+    private final Cache sessionCache;
 
     @Autowired
-    public CachedProgramClient(ContentServiceProgramClient source,
-            @Value("${rtsapi.content-service.access-cache-ttl:5m}") String ttl) {
-        this(source, DurationStyle.detectAndParse(ttl), Clock.systemUTC());
+    public CachedProgramClient(ContentServiceProgramClient contentService, ObjectMapper objectMapper,
+            @Value("${rtsapi.content-service.access-cache-ttl:5m}") String programTtl,
+            @Value("${rtsapi.content-service.session-cache-ttl:1m}") String sessionTtl) {
+        this(contentService, objectMapper, DurationStyle.detectAndParse(programTtl),
+                DurationStyle.detectAndParse(sessionTtl),
+                Clock.systemUTC());
     }
 
-    /** With any source and clock, for tests. ttl 0 = no caching. */
-    CachedProgramClient(ProgramClient source, Duration ttl, Clock clock) {
-        this.source = source;
-        this.ttlMillis = ttl.toMillis();
-        this.clock = clock;
+    /** With any source and clock, for tests. A ttl of 0 = no caching. */
+    CachedProgramClient(ContentReader contentService, ObjectMapper objectMapper, Duration programTtl,
+            Duration sessionTtl, Clock clock) {
+        this.contentService = contentService;
+        this.objectMapper = objectMapper;
+        this.programCache = new Cache(Constants.CACHE_NAME_PROGRAM, programTtl.toMillis(), clock);
+        this.sessionCache = new Cache(Constants.CACHE_NAME_SESSION, sessionTtl.toMillis(), clock);
     }
 
     @Override
-    public Mono<ProgramView> readDraftHierarchy(String programId) {
-        if (ttlMillis <= 0) {
-            return source.readDraftHierarchy(programId);
+    public Mono<ProgramView> readProgram(String programId, String sessionId) {
+        return ContentRead.readProgram(this, objectMapper, programId, sessionId);
+    }
+
+    @Override
+    public Mono<JsonNode> readProgramContent(String programId) {
+        return programCache.get(programId, () -> contentService.readProgramContent(programId));
+    }
+
+    @Override
+    public Mono<JsonNode> readSessionContent(String sessionId) {
+        return sessionCache.get(sessionId, () -> contentService.readSessionContent(sessionId));
+    }
+
+    /** One id -> content cache with its own TTL. */
+    private static final class Cache {
+
+        private record CachedContent(JsonNode content, long expiresAt) {
         }
-        long now = clock.millis();
-        Entry e = entries.get(programId);
-        if (e != null && e.expiresAt() > now) {
-            return Mono.just(e.program());
+
+        private final String name;
+        private final long ttlMillis;
+        private final Clock clock;
+        private final Map<String, CachedContent> entries = new ConcurrentHashMap<>();
+
+        Cache(String name, long ttlMillis, Clock clock) {
+            this.name = name;
+            this.ttlMillis = ttlMillis;
+            this.clock = clock;
         }
-        return source.readDraftHierarchy(programId).map(ProgramView::compact).doOnNext(p -> {
+
+        Mono<JsonNode> get(String contentId, Supplier<Mono<JsonNode>> readFromContentService) {
+            if (ttlMillis <= 0) {
+                return Mono.defer(readFromContentService);
+            }
+            return Mono.defer(() -> {
+                long now = clock.millis();
+                CachedContent cached = entries.get(contentId);
+                if (cached != null && cached.expiresAt() > now) {
+                    return Mono.just(cached.content());
+                }
+                return readFromContentService.get().doOnNext(content -> put(contentId, content, now));
+            });
+        }
+
+        private void put(String contentId, JsonNode content, long now) {
             if (entries.size() >= MAX_ENTRIES) {
-                entries.values().removeIf(x -> x.expiresAt() <= now);
+                entries.values().removeIf(cached -> cached.expiresAt() <= now);
                 if (entries.size() >= MAX_ENTRIES) {
-                    log.info("Program cache full ({} entries): cleared", entries.size());
+                    log.info("Content cache {} full ({} entries): cleared", name, entries.size());
                     entries.clear();
                 }
             }
-            entries.put(programId, new Entry(p, now + ttlMillis));
-        });
+            entries.put(contentId, new CachedContent(content, now + ttlMillis));
+        }
     }
 }

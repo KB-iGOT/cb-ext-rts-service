@@ -27,12 +27,12 @@ public interface QuestionGroupRepository {
      * A #3 Update of an interaction's row: new title / description (null clears it) and who changed it when (also the
      * new version).
      */
-    record GroupChange(String programId, String sessionId, String groupId, String title, String description,
+    record InteractionChange(String programId, String sessionId, String groupId, String title, String description,
             String updatedBy, Instant updatedOn) {
     }
 
     /** A stored rts_question_group row, as read back. */
-    record StoredGroup(String programId, String sessionId, String groupId, String batchId, String title,
+    record StoredInteraction(String programId, String sessionId, String groupId, String batchId, String title,
             String description, String sourceGroupId, String status, String createdBy, Instant createdOn,
             String updatedBy, Instant updatedOn) {
     }
@@ -72,20 +72,20 @@ public interface QuestionGroupRepository {
     Mono<Void> create(GroupRow group, List<QuestionRow> questions);
 
     /** The group with this full key (whatever its status); empty when there is none. Errors: RTS_TRY_AGAIN. */
-    Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId);
+    Mono<StoredInteraction> findGroup(String programId, String sessionId, String groupId);
 
     /**
      * The group with this id anywhere in the program (whatever its status, in whichever session holds it); empty when
      * the program has none. For callers that know where a group runs but not which session's row holds it (a group
      * reused from another session). Errors: RTS_TRY_AGAIN.
      */
-    Mono<StoredGroup> findGroupInProgram(String programId, String groupId);
+    Mono<StoredInteraction> findGroupInProgram(String programId, String groupId);
 
     /** The group's questions in creation order (all statuses; the caller filters). Errors: RTS_TRY_AGAIN. */
     Flux<StoredQuestion> findQuestions(String programId, String groupId);
 
     /** The group's current questions ({@link #currentQuestions}), in creation order. Errors: RTS_TRY_AGAIN. */
-    default Mono<List<StoredQuestion>> findCurrentQuestions(StoredGroup group) {
+    default Mono<List<StoredQuestion>> findCurrentQuestions(StoredInteraction group) {
         return findQuestions(group.programId(), group.groupId()).collectList()
                 .map(all -> currentQuestions(group.updatedOn(), all));
     }
@@ -97,7 +97,7 @@ public interface QuestionGroupRepository {
      * logged batch of the group's question partition: the ACTIVE ones marked DELETED, the new ones ACTIVE with the new
      * updated_on. False (nothing written) when the row had changed or was deleted. Errors: RTS_TRY_AGAIN.
      */
-    Mono<Boolean> update(GroupChange change, Instant expectedUpdatedOn, List<QuestionRow> questions);
+    Mono<Boolean> update(InteractionChange change, Instant expectedUpdatedOn, List<QuestionRow> questions);
 
     /**
      * #3a Partial update, with the same guard as {@link #update}: the group row first (still ACTIVE and still
@@ -110,7 +110,7 @@ public interface QuestionGroupRepository {
      * @param kept existing questions left as they are
      * @param added new questions (new ids)
      */
-    Mono<Boolean> patch(GroupChange change, Instant expectedUpdatedOn, List<QuestionRow> edited, List<UUID> kept,
+    Mono<Boolean> patch(InteractionChange change, Instant expectedUpdatedOn, List<QuestionRow> edited, List<UUID> kept,
             List<QuestionRow> added);
 
     /**

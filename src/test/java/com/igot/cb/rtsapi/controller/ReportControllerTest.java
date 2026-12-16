@@ -19,7 +19,7 @@ import com.igot.cb.rtsapi.events.InMemoryCassandra;
 import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.service.ReportService;
 import com.igot.cb.rtsapi.service.SourceResolver;
@@ -83,7 +83,7 @@ class ReportControllerTest {
     };
     /** What the report read limiter's Redis counter returns (calls in this window). */
     final java.util.concurrent.atomic.AtomicLong reportCalls = new java.util.concurrent.atomic.AtomicLong();
-    final Map<String, LaunchRepository.Launch> launchRows = new HashMap<>();
+    final Map<String, LaunchRepository.LaunchRecord> launchRows = new HashMap<>();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final Map<String, String> members = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER",
             "nlt2", "NATIONAL_LEAD_TRAINER");
@@ -110,12 +110,12 @@ class ReportControllerTest {
         batchRows.put("b1", TestBatches.ended("do_100", "b1", "nlt1", List.of()));
         LaunchRepository launches = new LaunchRepository() {
             @Override
-            public Mono<Launch> findLaunch(String programId, String sessionId, String batchId, String groupId) {
+            public Mono<LaunchRecord> findLaunch(String programId, String sessionId, String batchId, String groupId) {
                 return Mono.justOrEmpty(launchRows.get(programId + "|" + sessionId + "|" + batchId + "|" + groupId));
             }
 
             @Override
-            public Mono<Void> insertLaunch(Launch launch) {
+            public Mono<Void> insertLaunch(LaunchRecord launch) {
                 return Mono.error(new UnsupportedOperationException());
             }
 
@@ -126,9 +126,10 @@ class ReportControllerTest {
         };
         FakeBatchRepository batches = new FakeBatchRepository(
                 (p, b) -> Mono.justOrEmpty("do_100".equals(p) ? batchRows.get(b) : null));
-        ReportService service = new ReportService(id -> Mono.just(program), (p, token) -> Mono.just(members),
+        ReportService service = new ReportService((id, session) -> Mono.just(program), (p, token) -> Mono.just(members),
                 batches, groups, launches, cassandra, new AccessPolicy(settings), new QuestionGroupValidator(settings),
-                MAPPER, settings, new SourceResolver(id -> Mono.just(program), batches, groups, id -> Mono.empty(),
+                MAPPER, settings, new SourceResolver((id, session) -> Mono.just(program), batches, groups,
+                        id -> Mono.empty(),
                         MAPPER));
         org.springframework.data.redis.core.ReactiveStringRedisTemplate redis =
                 org.mockito.Mockito.mock(org.springframework.data.redis.core.ReactiveStringRedisTemplate.class);
@@ -145,7 +146,8 @@ class ReportControllerTest {
                 new com.igot.cb.rtsapi.support.RateLimiter(redis, settings), service, settings)).build();
 
         // a Content Creator's interaction of session do_300, run in batch b1 (it may be reused from another session)
-        groups.store(new StoredGroup("do_100", "do_300", "do_g1", null, "Design Understanding", null, null, "LOCKED",
+        groups.store(new StoredInteraction("do_100", "do_300", "do_g1", null, "Design Understanding", null, null,
+                "LOCKED",
                 "cc1", V1, "cc1", V1), List.of(
                 new StoredQuestion(q1, "SINGLE", "GRADED", """
                         {"text":"Which principle?","options":[{"id":"o1","text":"Integrity"},
@@ -172,7 +174,7 @@ class ReportControllerTest {
     }
 
     void launch(String liveStatus) {
-        launchRows.put("do_100|do_300|b1|do_g1", new LaunchRepository.Launch("do_100", "do_300", "b1", "do_g1",
+        launchRows.put("do_100|do_300|b1|do_g1", new LaunchRepository.LaunchRecord("do_100", "do_300", "b1", "do_g1",
                 "do_100", "do_300", "123456", liveStatus, "pc1", V1, null, null));
     }
 

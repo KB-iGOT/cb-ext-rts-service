@@ -29,7 +29,7 @@ public class CassandraLaunchRepository implements LaunchRepository {
     }
 
     @Override
-    public Mono<Launch> findLaunch(String programId, String sessionId, String batchId, String groupId) {
+    public Mono<LaunchRecord> findLaunch(String programId, String sessionId, String batchId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_SESSION_LINK,
                         key(programId, sessionId, batchId, groupId), LAUNCH_FIELDS, 1)
                 .next()
@@ -37,7 +37,7 @@ public class CassandraLaunchRepository implements LaunchRepository {
     }
 
     @Override
-    public Mono<Void> insertLaunch(Launch l) {
+    public Mono<Void> insertLaunch(LaunchRecord l) {
         Map<String, Object> row = key(l.programId(), l.sessionId(), l.batchId(), l.groupId());
         row.put(Constants.SOURCE_PROGRAM_ID, l.sourceProgramId());
         row.put(Constants.SOURCE_SESSION_ID, l.sourceSessionId());
@@ -75,8 +75,8 @@ public class CassandraLaunchRepository implements LaunchRepository {
         return key;
     }
 
-    static Launch toLaunch(Map<String, Object> r) {
-        return new Launch((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
+    static LaunchRecord toLaunch(Map<String, Object> r) {
+        return new LaunchRecord((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
                 (String) r.get(Constants.BATCH_ID), (String) r.get(Constants.GROUP_ID),
                 (String) r.get(Constants.SOURCE_PROGRAM_ID), (String) r.get(Constants.SOURCE_SESSION_ID),
                 (String) r.get(Constants.RTS_CODE), (String) r.get(Constants.LIVE_STATUS),

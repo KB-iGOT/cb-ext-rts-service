@@ -7,7 +7,7 @@ import java.util.UUID;
 /**
  * Writes a one-time pass to Redis exactly as #14 validate does once its checks pass, so a test socket opens the way
  * every real one does ({@code /ws?pass=...}). For tests of the live session itself; the #14 checks are covered by
- * ValidatePassTest, ValidateControllerTest and LaunchServiceTest.
+ * ValidatePassTest, LiveInteractionConnectControllerTest and LaunchServiceTest.
  */
 public final class TestPasses {
 

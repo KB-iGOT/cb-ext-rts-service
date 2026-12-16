@@ -8,7 +8,7 @@ import reactor.core.publisher.Mono;
 
 /** In-memory rts_session_link for tests: one row per (program, session, batch, group). */
 public final class FakeLaunches implements LaunchRepository {
-    public final Map<String, Launch> rows = new ConcurrentHashMap<>();
+    public final Map<String, LaunchRecord> rows = new ConcurrentHashMap<>();
     public Runnable beforeInsert = () -> { };
 
     public static String key(String p, String s, String b, String g) {
@@ -16,13 +16,13 @@ public final class FakeLaunches implements LaunchRepository {
     }
 
     @Override
-    public Mono<Launch> findLaunch(String p, String s, String b, String g) {
+    public Mono<LaunchRecord> findLaunch(String p, String s, String b, String g) {
         return Mono.justOrEmpty(rows.get(key(p, s, b, g)));
     }
 
     /** Plain INSERT (overwrites, like Cassandra). */
     @Override
-    public Mono<Void> insertLaunch(Launch l) {
+    public Mono<Void> insertLaunch(LaunchRecord l) {
         return Mono.fromRunnable(() -> {
             beforeInsert.run();
             rows.put(key(l.programId(), l.sessionId(), l.batchId(), l.groupId()), l);
@@ -35,10 +35,10 @@ public final class FakeLaunches implements LaunchRepository {
         Instant endedOn = end.endedOn();
         String endReason = end.endReason();
         return Mono.fromRunnable(() -> {
-            Launch l = rows.get(key(p, s, b, g));
+            LaunchRecord l = rows.get(key(p, s, b, g));
             rows.put(key(p, s, b, g), l == null
-                    ? new Launch(p, s, b, g, null, null, null, "ENDED", null, null, endedOn, endReason)
-                    : new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(), l.rtsCode(), "ENDED",
+                    ? new LaunchRecord(p, s, b, g, null, null, null, "ENDED", null, null, endedOn, endReason)
+                    : new LaunchRecord(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(), l.rtsCode(), "ENDED",
                             l.launchedBy(), l.launchedOn(), endedOn, endReason));
         });
     }

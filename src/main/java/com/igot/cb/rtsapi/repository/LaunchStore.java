@@ -1,6 +1,6 @@
 package com.igot.cb.rtsapi.repository;
 
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import java.time.Duration;
 import java.time.Instant;
 import reactor.core.publisher.Mono;
@@ -26,10 +26,10 @@ public interface LaunchStore {
      * Writes the launch only if this interaction has none yet in this batch session (SET NX, with ttl). True: this
      * caller launched it. False: it was already launched (read it with {@link #find}). Errors: RTS_TRY_AGAIN.
      */
-    Mono<Boolean> claim(Launch launch, Duration ttl);
+    Mono<Boolean> claim(LaunchRecord launch, Duration ttl);
 
     /** The launch in Redis; empty when there is none (or Redis can't be read: the caller falls back to Cassandra). */
-    Mono<Launch> find(String programId, String sessionId, String batchId, String groupId);
+    Mono<LaunchRecord> find(String programId, String sessionId, String batchId, String groupId);
 
     /**
      * Takes back a claim whose Cassandra write failed, so the next LAUNCH starts again rather than finding a launch

@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.common.Constants;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -33,7 +33,7 @@ class CassandraLaunchRepositoryTest {
         ArgumentCaptor<Map<String, Object>> row = ArgumentCaptor.forClass(Map.class);
         when(cassandra.insertRecord(anyString(), eq(Constants.TABLE_RTS_SESSION_LINK), row.capture()))
                 .thenReturn(Mono.empty());
-        repository.insertLaunch(new Launch("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
+        repository.insertLaunch(new LaunchRecord("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
                 "pc1", ON, null, null)).block();
         assertEquals("482913", row.getValue().get(Constants.RTS_CODE));
         assertEquals("LIVE", row.getValue().get(Constants.LIVE_STATUS));

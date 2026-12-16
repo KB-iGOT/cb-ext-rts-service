@@ -1,6 +1,6 @@
 package com.igot.cb.rtsapi;
 
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import com.igot.cb.rtsapi.repository.LaunchStore;
 import java.time.Duration;
 import java.time.Instant;
@@ -10,13 +10,13 @@ import reactor.core.publisher.Mono;
 
 /** In-memory {@link LaunchStore} with the Redis semantics: claim = SET NX, end = LIVE to ENDED once. */
 public final class FakeLaunchStore implements LaunchStore {
-    public final Map<String, Launch> launches = new ConcurrentHashMap<>();
+    public final Map<String, LaunchRecord> launches = new ConcurrentHashMap<>();
     public final Map<String, Duration> ttls = new ConcurrentHashMap<>();
     /** Runs just before a claim (to let "another pod" claim first). */
     public Runnable beforeClaim = () -> { };
 
     @Override
-    public Mono<Boolean> claim(Launch l, Duration ttl) {
+    public Mono<Boolean> claim(LaunchRecord l, Duration ttl) {
         return Mono.fromSupplier(() -> {
             beforeClaim.run();
             String key = FakeLaunches.key(l.programId(), l.sessionId(), l.batchId(), l.groupId());
@@ -29,7 +29,7 @@ public final class FakeLaunchStore implements LaunchStore {
     }
 
     @Override
-    public Mono<Launch> find(String p, String s, String b, String g) {
+    public Mono<LaunchRecord> find(String p, String s, String b, String g) {
         return Mono.justOrEmpty(launches.get(FakeLaunches.key(p, s, b, g)));
     }
 
@@ -43,14 +43,15 @@ public final class FakeLaunchStore implements LaunchStore {
             String endReason) {
         return Mono.fromSupplier(() -> {
             String key = FakeLaunches.key(p, s, b, g);
-            Launch l = launches.get(key);
+            LaunchRecord l = launches.get(key);
             if (l == null) {
                 return EndResult.NOT_FOUND;
             }
             if (!"LIVE".equals(l.liveStatus())) {
                 return EndResult.ALREADY_ENDED;
             }
-            launches.put(key, new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(), l.rtsCode(), "ENDED",
+            launches.put(key, new LaunchRecord(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(), l.rtsCode(),
+                    "ENDED",
                     l.launchedBy(), l.launchedOn(), endedOn, endReason));
             return EndResult.ENDED;
         });

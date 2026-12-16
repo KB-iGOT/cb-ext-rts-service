@@ -50,7 +50,7 @@ class CassandraQuestionGroupRepositoryIT {
                 null, "ACTIVE", "it-user", now), qs).block(Duration.ofSeconds(20));
 
         // read side (#2 Read), through the same repository
-        QuestionGroupRepository.StoredGroup stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+        QuestionGroupRepository.StoredInteraction stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
                 .blockOptional(Duration.ofSeconds(20)).orElseThrow();
         assertEquals("IT group", stored.title());
         assertEquals(now, stored.createdOn());
@@ -65,16 +65,16 @@ class CassandraQuestionGroupRepositoryIT {
         // in one batch: the old ones DELETED, the new one ACTIVE
         Instant later = now.plusMillis(5);
         java.util.UUID replacement = ids.questionId();
-        assertEquals(Boolean.TRUE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.TRUE, repo.update(new QuestionGroupRepository.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group v2", null, "it-user-2", later), now,
                 List.of(new QuestionGroupRepository.QuestionRow(replacement, "TEXT", null, "{\"text\":\"Q4\"}", 50)))
                 .block(Duration.ofSeconds(20)));
         // a second save of the same (now old) version, as from a simultaneous request: refused, nothing written
-        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group lost", null, "it-user-3", later.plusMillis(1)), now,
                 List.of(new QuestionGroupRepository.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q5\"}",
                         50))).block(Duration.ofSeconds(20)));
-        QuestionGroupRepository.StoredGroup v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+        QuestionGroupRepository.StoredInteraction v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
                 .blockOptional(Duration.ofSeconds(20)).orElseThrow();
         assertEquals("IT group v2", v2.title());
         assertEquals(later, v2.updatedOn());
@@ -93,7 +93,7 @@ class CassandraQuestionGroupRepositoryIT {
                 later.plusMillis(1)).block(Duration.ofSeconds(20)));
         assertEquals(Boolean.FALSE, repo.markDeleted("do_rtsit", "do_rtsit_s", groupId, "it-user-3",
                 later.plusMillis(2)).block(Duration.ofSeconds(20)));
-        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group v3", null, "it-user-2", later.plusMillis(3)), later, List.of())
                 .block(Duration.ofSeconds(20)), "a deleted interaction is not updated");
         assertEquals("DELETED", repo.findGroup("do_rtsit", "do_rtsit_s", groupId).blockOptional(Duration.ofSeconds(20))

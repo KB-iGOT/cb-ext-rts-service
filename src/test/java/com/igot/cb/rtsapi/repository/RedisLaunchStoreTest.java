@@ -15,7 +15,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.rtsapi.common.RtsApiException;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import com.igot.cb.rtsapi.repository.LaunchStore.EndResult;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Duration;
@@ -32,7 +32,8 @@ import reactor.core.publisher.Mono;
 class RedisLaunchStoreTest {
 
     static final Instant ON = Instant.parse("2026-12-15T05:00:00Z");
-    static final Launch LAUNCH = new Launch("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
+    static final LaunchRecord LAUNCH = new LaunchRecord("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913",
+            "LIVE",
             "pc1", ON, null, null);
     static final String KEY = RedisKeys.launch(RoomKeys.of("do_100", "b1", "do_300", "g1"));
 
@@ -83,7 +84,7 @@ class RedisLaunchStoreTest {
                 + "\"launchedBy\":\"pc1\",\"launchedOn\":1765774800000,\"endedBy\":\"\","
                 + "\"endedOn\":1765778400000,\"endReason\":\"COORDINATOR_LEFT\"}";
         when(values.get(KEY)).thenReturn(Mono.just(json));
-        Launch l = store.find("do_100", "do_300", "b1", "g1").block();
+        LaunchRecord l = store.find("do_100", "do_300", "b1", "g1").block();
         assertEquals("ENDED", l.liveStatus());
         assertEquals(Instant.ofEpochMilli(1765778400000L), l.endedOn());
         assertEquals("COORDINATOR_LEFT", l.endReason());

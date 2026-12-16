@@ -26,10 +26,10 @@ import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.LaunchRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupChange;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.InteractionChange;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.QuestionRow;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
@@ -190,7 +190,7 @@ public class QuestionGroupService {
                         }));
     }
 
-    private Mono<Map<String, Object>> replace(RequestUser user, StoredGroup group, GroupUpdate change) {
+    private Mono<Map<String, Object>> replace(RequestUser user, StoredInteraction group, GroupUpdate change) {
         Instant now = nextVersion(group.updatedOn());
         List<QuestionRow> rows = new ArrayList<>();
         List<Map<String, Object>> questions = new ArrayList<>();
@@ -199,7 +199,8 @@ public class QuestionGroupService {
             rows.add(new QuestionRow(questionId, q.type().name(), q.mode(), body(q), q.maxChars()));
             questions.add(view(questionId, q));
         }
-        GroupChange row = new GroupChange(group.programId(), group.sessionId(), group.groupId(), change.title(),
+        InteractionChange row = new InteractionChange(group.programId(), group.sessionId(), group.groupId(),
+                change.title(),
                 change.description(), user.userId(), now);
         GroupDocument doc = new GroupDocument(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
                 change.title(), change.description(), Constants.STATUS_ACTIVE, group.createdBy(), group.createdOn(),
@@ -246,7 +247,7 @@ public class QuestionGroupService {
                         }));
     }
 
-    private Mono<Map<String, Object>> applyPatch(RequestUser user, StoredGroup group, GroupPatch change,
+    private Mono<Map<String, Object>> applyPatch(RequestUser user, StoredInteraction group, GroupPatch change,
             List<StoredQuestion> current) {
         java.util.Set<UUID> currentIds = new java.util.HashSet<>();
         current.forEach(q -> currentIds.add(q.questionId()));
@@ -289,7 +290,8 @@ public class QuestionGroupService {
         }
         String title = change.title() != null ? change.title() : group.title();
         String description = change.descriptionGiven() ? change.description() : group.description();
-        GroupChange row = new GroupChange(group.programId(), group.sessionId(), group.groupId(), title, description,
+        InteractionChange row = new InteractionChange(group.programId(), group.sessionId(), group.groupId(), title,
+                description,
                 user.userId(), now);
         GroupDocument doc = new GroupDocument(group.groupId(), group.programId(), group.sessionId(), group.batchId(),
                 title, description, Constants.STATUS_ACTIVE, group.createdBy(), group.createdOn(), now);
@@ -313,9 +315,9 @@ public class QuestionGroupService {
      * Another change of the same interaction got to Cassandra first: 409 RTS_GROUP_DELETED if it was a delete, 409
      * RTS_GROUP_LOCKED if it was a launch, else 409 RTS_CONFLICT (reload and try again).
      */
-    private Mono<Map<String, Object>> lostTo(StoredGroup group) {
+    private Mono<Map<String, Object>> lostTo(StoredInteraction group) {
         return repository.findGroup(group.programId(), group.sessionId(), group.groupId())
-                .map(StoredGroup::status)
+                .map(StoredInteraction::status)
                 .defaultIfEmpty(Constants.STATUS_DELETED)
                 .flatMap(status -> {
                     log.info("Update: another change got there first: group={} read={} status now={}",
@@ -358,7 +360,7 @@ public class QuestionGroupService {
                                 }
                                 // not ACTIVE any more: a simultaneous delete (same result) or a launch (locked)
                                 return repository.findGroup(programId, sessionId, groupId)
-                                        .map(StoredGroup::status)
+                                        .map(StoredInteraction::status)
                                         .defaultIfEmpty(Constants.STATUS_DELETED)
                                         .flatMap(status -> {
                                             log.info("Delete: changed by a simultaneous request: group={} status={}",
@@ -372,7 +374,8 @@ public class QuestionGroupService {
     }
 
     /** #3 / #4: the interaction, if the caller may change it (see findAllowed). */
-    private Mono<StoredGroup> findForChange(RequestUser user, String programId, String sessionId, String groupId) {
+    private Mono<StoredInteraction> findForChange(RequestUser user, String programId, String sessionId,
+            String groupId) {
         return findAllowed(user, programId, sessionId, groupId, true)
                 .doOnNext(g -> log.debug("Change: interaction found: group={} status={} updatedOn={}", groupId,
                         g.status(), g.updatedOn()));
@@ -400,9 +403,9 @@ public class QuestionGroupService {
      * session of the same program (same rules), or from another program, readable by whoever may work on the session
      * that links it (the caller check already done).
      */
-    private Mono<StoredGroup> findReadable(RequestUser user, String programId, String sessionId, String batchId,
+    private Mono<StoredInteraction> findReadable(RequestUser user, String programId, String sessionId, String batchId,
             String groupId) {
-        return Mono.defer(() -> programs.readDraftHierarchy(programId))
+        return Mono.defer(() -> programs.readProgram(programId, sessionId))
                 .flatMap(program -> caller(user, programId, program)
                         .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
                                 .switchIfEmpty(Mono.defer(() -> sources.linked(programId, program, sessionId, batchId,
@@ -413,9 +416,9 @@ public class QuestionGroupService {
                                         : Mono.just(group))));
     }
 
-    private Mono<StoredGroup> findAllowed(RequestUser user, String programId, String sessionId, String groupId,
+    private Mono<StoredInteraction> findAllowed(RequestUser user, String programId, String sessionId, String groupId,
             boolean change) {
-        return Mono.defer(() -> programs.readDraftHierarchy(programId))
+        return Mono.defer(() -> programs.readProgram(programId))
                 .flatMap(program -> caller(user, programId, program)
                         .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
                                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
@@ -460,12 +463,12 @@ public class QuestionGroupService {
      * A Content Creator's program-level interaction: no batchId and created by one of the program's creators. Other
      * program-level interactions were created by a coordinator / trainer (#1 without batchId).
      */
-    private static boolean contentCreatorItem(ProgramView program, StoredGroup group) {
+    private static boolean contentCreatorItem(ProgramView program, StoredInteraction group) {
         return group.batchId() == null && program.isCreator(group.createdBy());
     }
 
     /** The rule for one interaction (see findAllowed). */
-    private Mono<Void> allow(RequestUser user, Caller caller, StoredGroup group, boolean change) {
+    private Mono<Void> allow(RequestUser user, Caller caller, StoredInteraction group, boolean change) {
         Mono<Map<String, String>> members = caller.coordinators() != null ? Mono.just(caller.coordinators())
                 : members(user, caller.programId());
         if (group.batchId() == null) {
@@ -518,7 +521,7 @@ public class QuestionGroupService {
 
     /**
      * #6 Search (library): ACTIVE interactions of the program, newest first, from Elasticsearch. Program access is
-     * checked against the program's draft hierarchy before the index is queried, so another program's interactions
+     * checked against the program (content read) before the index is queried, so another program's interactions
      * can't be listed by changing programId:
      * <ul>
      * <li>without filters.batchId: the program-level interactions ("Use existing" on both sides). Content Creators get
@@ -534,7 +537,7 @@ public class QuestionGroupService {
      */
     public Mono<Map<String, Object>> search(RequestUser user, SearchGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateSearch(request))
-                .flatMap(q -> q.programId() == null ? searchOwn(user, q) : programs.readDraftHierarchy(q.programId())
+                .flatMap(q -> q.programId() == null ? searchOwn(user, q) : programs.readProgram(q.programId())
                         .flatMap(program -> caller(user, q.programId(), program))
                         // a Content Creator asking for a batch's interactions must also be a coordinator of the program
                         .flatMap(caller -> q.batchId() == null || caller.coordinators() != null ? Mono.just(caller)
@@ -593,7 +596,7 @@ public class QuestionGroupService {
         return result;
     }
 
-    private Mono<Void> requireNotLaunched(StoredGroup g) {
+    private Mono<Void> requireNotLaunched(StoredInteraction g) {
         if (Constants.STATUS_LOCKED.equals(g.status())) {
             return Mono.error(locked());
         }
@@ -651,7 +654,7 @@ public class QuestionGroupService {
         return m;
     }
 
-    private Map<String, Object> groupView(StoredGroup g, List<Map<String, Object>> questions, boolean locked) {
+    private Map<String, Object> groupView(StoredInteraction g, List<Map<String, Object>> questions, boolean locked) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put(Constants.KEY_GROUP_ID, g.groupId());
         m.put(Constants.KEY_PROGRAM_ID, g.programId());
@@ -675,7 +678,7 @@ public class QuestionGroupService {
      * stored data: logged with its keys (not its content) and returned as a 500 with a safe message.
      */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> storedView(StoredGroup group, StoredQuestion q) {
+    private Map<String, Object> storedView(StoredInteraction group, StoredQuestion q) {
         Map<String, Object> body = storedBody(group, q);
         List<Map<String, Object>> options = new ArrayList<>();
         Object stored = body.get(Constants.KEY_OPTIONS);
@@ -694,7 +697,7 @@ public class QuestionGroupService {
 
     /** A stored question's body JSON. Bad stored data is logged with its keys (not its content) and becomes a 500. */
     @SuppressWarnings("unchecked")
-    private Map<String, Object> storedBody(StoredGroup group, StoredQuestion q) {
+    private Map<String, Object> storedBody(StoredInteraction group, StoredQuestion q) {
         try {
             return mapper.readValue(q.body(), Map.class);
         } catch (JsonProcessingException | IllegalArgumentException e) {
@@ -726,7 +729,7 @@ public class QuestionGroupService {
                         return copyToBatch(user, copy);
                     }
                     // the target program: the caller must be its Content Creator or a coordinator / trainer of it
-                    return programs.readDraftHierarchy(copy.targetProgramId())
+                    return programs.readProgram(copy.targetProgramId(), copy.targetSessionId())
                             .flatMap(program -> caller(user, copy.targetProgramId(), program))
                             .flatMap(caller -> {
                                 log.debug("Copy: program access passed: program={} user={} creator={} crossProgram={}",
@@ -744,7 +747,7 @@ public class QuestionGroupService {
 
     /** #5 into a batch (see copy): batch access first, then the source in the same program. */
     private Mono<Map<String, Object>> copyToBatch(RequestUser user, GroupCopy copy) {
-        return programs.readDraftHierarchy(copy.targetProgramId())
+        return programs.readProgram(copy.targetProgramId(), copy.targetSessionId())
                 .flatMap(program -> batchAccess(user, program, copy.targetProgramId(), copy.targetBatchId())
                         .then(Mono.defer(() -> repository.findGroup(copy.programId(), copy.sessionId(),
                                 copy.groupId())))
@@ -756,7 +759,7 @@ public class QuestionGroupService {
      * Without a target batch only program-level interactions are copied; a Content Creator only those of the program's
      * Content Creators (they can't view the others). Anything else is reported as not found.
      */
-    private static boolean programLevel(Caller caller, StoredGroup source) {
+    private static boolean programLevel(Caller caller, StoredInteraction source) {
         if (source.batchId() != null || (caller.contentCreator() && !contentCreatorItem(caller.program(), source))) {
             log.debug("Copy: not a program-level source for this caller: group={} creator={}", source.groupId(),
                     caller.contentCreator());
@@ -769,7 +772,7 @@ public class QuestionGroupService {
      * From another program only the caller's own program-level interactions can be copied (as #6 lists them without
      * programId). Anything else is reported as not found, so other creators' interactions are not revealed.
      */
-    private static boolean ownProgramLevel(RequestUser user, StoredGroup source) {
+    private static boolean ownProgramLevel(RequestUser user, StoredInteraction source) {
         boolean own = user.userId().equals(source.createdBy()) && source.batchId() == null;
         if (!own) {
             log.debug("Copy: source in another program is not the caller's own: group={} user={}", source.groupId(),
@@ -779,7 +782,7 @@ public class QuestionGroupService {
     }
 
     /** caller: the caller in the target program for a copy without a target batch; null for a copy to a batch. */
-    private Mono<Map<String, Object>> copyFrom(RequestUser user, GroupCopy copy, StoredGroup source,
+    private Mono<Map<String, Object>> copyFrom(RequestUser user, GroupCopy copy, StoredInteraction source,
             ProgramView program, Caller caller) {
         log.debug("Copy: source found: group={} status={}", source.groupId(), source.status());
         if (Constants.STATUS_DELETED.equals(source.status())) {
@@ -798,7 +801,7 @@ public class QuestionGroupService {
     }
 
     /** The given title, else "source title (Copy)", shortening the source title so the whole fits the title limit. */
-    private String copyTitle(GroupCopy copy, StoredGroup source) {
+    private String copyTitle(GroupCopy copy, StoredInteraction source) {
         if (copy.title() != null) {
             return copy.title();
         }
@@ -811,7 +814,7 @@ public class QuestionGroupService {
     }
 
     /** A stored question as a create-request question, so the copy goes through the same rules as #1 Create. */
-    private CreateGroupBody.Question copiedQuestion(StoredGroup source, StoredQuestion q) {
+    private CreateGroupBody.Question copiedQuestion(StoredInteraction source, StoredQuestion q) {
         Map<String, Object> body = storedBody(source, q);
         List<CreateGroupBody.Option> options = null;
         if (body.get(Constants.KEY_OPTIONS) instanceof List<?> list) {
@@ -844,7 +847,7 @@ public class QuestionGroupService {
      */
     public Mono<Map<String, Object>> create(RequestUser user, CreateGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateCreate(request))
-                .flatMap(group -> programs.readDraftHierarchy(group.programId())
+                .flatMap(group -> programs.readProgram(group.programId(), group.sessionId())
                         .flatMap(program -> group.batchId() == null
                                 ? caller(user, group.programId(), program).flatMap(c -> save(user, group, c, null))
                                 : saveForBatch(user, group, program)));

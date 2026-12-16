@@ -468,8 +468,35 @@ public final class Constants {
     public static final String HEADER_USER_TOKEN = "x-authenticated-user-token";
     public static final String HEADER_REQUEST_ID = "X-Request-ID";
     public static final String BEARER_PREFIX = "Bearer ";
+    public static final String HEADER_AUTHORIZATION = "Authorization";
 
-    // ── content-service program hierarchy (JSON keys / values) ──────────
+    // ── connect API (POST /rts/v1/live-interaction/connect) ─────────────
+    public static final String CONNECT_PATH = "/rts/v1/live-interaction/connect";
+    public static final String MSG_CONNECT_INVALID =
+            "action must be LAUNCH or JOIN, view DECK or STAGE; ids and rtsCode well formed";
+    public static final String MSG_CONNECT_TRY_AGAIN = "Temporary problem, please retry";
+    /** Code IdentityVerifier gives a bad token; the connect API answers it as RTS_UNAUTHORIZED. */
+    public static final String ERR_UNAUTHENTICATED = "UNAUTHENTICATED";
+    public static final String KEY_PASS = "pass";
+    public static final String KEY_EXPIRES_IN = "expiresIn";
+    public static final String KEY_WS_URL = "wsUrl";
+    public static final String KEY_ROLE = "role";
+    public static final String KEY_VIEW = "view";
+    public static final String KEY_USER_NAME = "userName";
+    public static final String KEY_ROOM_KEY = "roomKey";
+    public static final String KEY_QR_DATA = "qrData";
+    public static final String KEY_QR_IMAGE = "qrImage";
+    /** Placeholders in rts.auth.join-link. */
+    public static final String JOIN_LINK_PROGRAM_ID = "{programId}";
+    public static final String JOIN_LINK_BATCH_ID = "{batchId}";
+    public static final String JOIN_LINK_SESSION_ID = "{sessionId}";
+    public static final String JOIN_LINK_GROUP_ID = "{" + KEY_GROUP_ID + "}";
+    public static final String JOIN_LINK_CODE = "{code}";
+
+    // ── content-service content read (JSON keys / values) ───────────────
+    /** Names of the in-memory content caches (CachedProgramClient), used in its log lines. */
+    public static final String CACHE_NAME_PROGRAM = "program";
+    public static final String CACHE_NAME_SESSION = "session";
     public static final String CONTENT_RESULT = "result";
     public static final String CONTENT_CONTENT = "content";
     public static final String CONTENT_IDENTIFIER = "identifier";
@@ -483,6 +510,16 @@ public final class Constants {
     public static final String CONTENT_PRIMARY_CATEGORY = "primaryCategory";
     public static final String CONTENT_SESSION_RESOURCES = "sessionResources";
     public static final String CONTENT_CHILDREN = "children";
+    public static final String CONTENT_CHILD_NODES = "childNodes";
+    /** Query parameter of content-service's read: the fields to return. */
+    public static final String CONTENT_PARAM_FIELDS = "fields";
+    /** The program fields the RTS APIs use (ProgramView); childNodes = ids of every node under the program. */
+    public static final String CONTENT_PROGRAM_FIELDS = String.join(",", CONTENT_IDENTIFIER, CONTENT_NAME,
+            CONTENT_STATUS, CONTENT_CHANNEL, CONTENT_CREATED_BY, CONTENT_CREATOR_IDS, CONTENT_CREATOR_CONTACTS,
+            CONTENT_BATCH_SETTINGS, CONTENT_CHILD_NODES);
+    /** The session fields the RTS APIs use: is it an Offline Session, and what it links. */
+    public static final String CONTENT_SESSION_FIELDS = String.join(",", CONTENT_IDENTIFIER, CONTENT_STATUS,
+            CONTENT_PRIMARY_CATEGORY, CONTENT_SESSION_RESOURCES);
     public static final String CONTENT_STATUS_RETIRED = "Retired";
     public static final String PRIMARY_CATEGORY_OFFLINE_SESSION = "Offline Session";
 

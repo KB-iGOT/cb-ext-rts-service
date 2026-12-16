@@ -189,7 +189,7 @@ class CassandraQuestionGroupRepositoryTest {
                 question(old2, "ACTIVE", read)));
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
                 c.store);
-        Boolean applied = repo.update(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1",
+        Boolean applied = repo.update(new QuestionGroupRepository.InteractionChange("do_100", "do_300", "do_g1",
                 "New title", null, "cc1", t), read, List.of(new QuestionGroupRepository.QuestionRow(n1, "TEXT", null,
                         "{\"text\":\"Q\"}", 100))).block(Duration.ofSeconds(5));
         assertEquals(Boolean.TRUE, applied);
@@ -242,7 +242,8 @@ class CassandraQuestionGroupRepositoryTest {
                 question(gone, "DELETED", read), question(removed, "ACTIVE", read)));
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
                 c.store);
-        Boolean applied = repo.patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", "D",
+        Boolean applied = repo.patch(new QuestionGroupRepository.InteractionChange("do_100", "do_300", "do_g1", "T",
+                "D",
                         "cc2", t), read,
                 List.of(new QuestionGroupRepository.QuestionRow(edited, "SINGLE", "GRADED", "{\"text\":\"fixed\"}",
                         null)),
@@ -277,7 +278,7 @@ class CassandraQuestionGroupRepositoryTest {
         c.applied = false;
         Instant read = Instant.parse("2026-12-03T09:00:00Z");
         Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
-                .patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", null, "cc1",
+                .patch(new QuestionGroupRepository.InteractionChange("do_100", "do_300", "do_g1", "T", null, "cc1",
                         read.plusSeconds(1)), read, List.of(), List.of(UUID.randomUUID()), List.of())
                 .block(Duration.ofSeconds(5));
         assertEquals(Boolean.FALSE, applied);
@@ -290,7 +291,7 @@ class CassandraQuestionGroupRepositoryTest {
         c.applied = false;
         Instant read = Instant.parse("2026-12-03T09:00:00Z");
         Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
-                .update(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", null, "cc1",
+                .update(new QuestionGroupRepository.InteractionChange("do_100", "do_300", "do_g1", "T", null, "cc1",
                         read.plusSeconds(1)), read, List.of(new QuestionGroupRepository.QuestionRow(UUID.randomUUID(),
                                 "TEXT", null, "{\"text\":\"Q\"}", 100)))
                 .block(Duration.ofSeconds(5));
@@ -402,7 +403,7 @@ class CassandraQuestionGroupRepositoryTest {
         c.rows.put("rts_question_group", List.of(row));
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
                 c.store);
-        QuestionGroupRepository.StoredGroup g = repo.findGroup("do_100", "do_300", "do_g1")
+        QuestionGroupRepository.StoredInteraction g = repo.findGroup("do_100", "do_300", "do_g1")
                 .blockOptional(Duration.ofSeconds(5)).orElseThrow();
         assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), c.keys.get(0));
         assertEquals("Title", g.title());

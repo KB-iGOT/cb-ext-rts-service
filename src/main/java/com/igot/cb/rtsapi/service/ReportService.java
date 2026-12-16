@@ -23,9 +23,9 @@ import com.igot.cb.rtsapi.report.ReportBuilder.Run;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
 import com.igot.cb.rtsapi.support.Timestamps;
 import com.igot.cb.rtsapi.validation.QuestionGroupValidator;
@@ -95,7 +95,7 @@ public class ReportService {
     }
 
     /** One ended run, loaded: the program, the launch, the interaction, its questions in deck order and the answers. */
-    record Loaded(ProgramView program, Launch launch, StoredGroup group, List<Question> questions,
+    record Loaded(ProgramView program, LaunchRecord launch, StoredInteraction group, List<Question> questions,
             List<Answer> answers) {
     }
 
@@ -192,7 +192,7 @@ public class ReportService {
     Mono<Loaded> load(RequestUser user, RunKey key, UUID questionId) {
         return Mono.fromRunnable(() -> validateKey(key))
                 .then(Mono.defer(() -> members(user, key.programId())))
-                .flatMap(members -> programs.readDraftHierarchy(key.programId())
+                .flatMap(members -> programs.readProgram(key.programId(), key.sessionId())
                         .flatMap(program -> checked(program, () -> {
                             if (program.findOfflineSession(key.sessionId()).isEmpty()) {
                                 throw RtsApiException.notFound(Constants.MSG_SESSION_NOT_FOUND);
@@ -237,7 +237,7 @@ public class ReportService {
     }
 
     /** The launch of the interaction in this batch session, ENDED; never launched or still live: 409. */
-    private Mono<Launch> endedRun(RunKey key) {
+    private Mono<LaunchRecord> endedRun(RunKey key) {
         return launches.findLaunch(key.programId(), key.sessionId(), key.batchId(), key.groupId())
                 .filter(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus()))
                 .switchIfEmpty(Mono.error(() -> new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.SESSION_NOT_ENDED,
@@ -248,8 +248,8 @@ public class ReportService {
      * The interaction's row: where the launch recorded it (its source: another session, or another program for a
      * "Use existing" link), else found as LAUNCH finds it (SourceResolver).
      */
-    private Mono<StoredGroup> group(Launch launch) {
-        Mono<StoredGroup> found = launch.sourceSessionId() == null ? Mono.empty()
+    private Mono<StoredInteraction> group(LaunchRecord launch) {
+        Mono<StoredInteraction> found = launch.sourceSessionId() == null ? Mono.empty()
                 : groups.findGroup(launch.sourceProgramId() == null ? launch.programId() : launch.sourceProgramId(),
                         launch.sourceSessionId(), launch.groupId());
         return found.switchIfEmpty(Mono.defer(() -> sources.resolve(launch.programId(), launch.sessionId(),

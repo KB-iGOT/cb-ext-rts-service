@@ -13,10 +13,10 @@ import com.igot.cb.rtsapi.integration.ProgramView;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchRepository.LaunchRecord;
 import com.igot.cb.rtsapi.repository.LaunchStore;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.support.IdGenerator;
@@ -57,7 +57,8 @@ public class LaunchService {
      * Who is asking and for what. role: COORDINATOR or PARTICIPANT. rtsCode: only for coordinators. title: the
      * interaction's.
      */
-    public record Launched(String role, String liveStatus, Instant launchedOn, String rtsCode, Instant updatedOn,
+    public record Launched(String role, String liveStatus, Instant launchedOn, String rtsCode,
+            Instant updatedOn,
             String title, String message) {
 
         public Launched(String role, String liveStatus, Instant launchedOn, String rtsCode, Instant updatedOn,
@@ -125,7 +126,7 @@ public class LaunchService {
      * then claim the launch in Redis and write its row.
      */
     public Mono<Launched> launch(RequestUser user, Target t) {
-        return Mono.defer(() -> programs.readDraftHierarchy(t.programId()))
+        return Mono.defer(() -> programs.readProgram(t.programId(), t.sessionId()))
                 .flatMap(program -> checked(program, () -> requireSessions(program, t)))
                 .flatMap(program -> members(user, t.programId())
                         .flatMap(members -> batch(t)
@@ -144,7 +145,8 @@ public class LaunchService {
      * Not launched yet: launch on the session's day only. Launched and ended: RTS_RUN_ENDED. Launched and running: that
      * launch.
      */
-    private Mono<Launched> launchOrReport(RequestUser user, Target t, BatchView batch, Launch existing) {
+    private Mono<Launched> launchOrReport(RequestUser user, Target t, BatchView batch,
+            LaunchRecord existing) {
         if (existing == null) {
             return onSessionDay(t, day -> launchNow(user, t, schedule.launchTtl(day, batch.endDate())));
         }
@@ -164,7 +166,8 @@ public class LaunchService {
      * A first launch: on the session's day in the batch (or when no day is known); before it RTS_SESSION_NOT_STARTED,
      * after it RTS_SESSION_EXPIRED (200, no launch row, the group stays unlocked).
      */
-    private Mono<Launched> onSessionDay(Target t, Function<Optional<LocalDate>, Mono<Launched>> launch) {
+    private Mono<Launched> onSessionDay(Target t, Function<Optional<LocalDate>,
+            Mono<Launched>> launch) {
         return schedule.day(t.programId(), t.batchId(), t.sessionId()).flatMap(day -> {
             LocalDate today = schedule.today();
             if (day.isPresent() && today.isBefore(day.get())) {
@@ -177,7 +180,8 @@ public class LaunchService {
             if (day.isPresent() && today.isAfter(day.get())) {
                 log.info("Launch after the session's day {}: program={} batch={} session={} group={}", day.get(),
                         t.programId(), t.batchId(), t.sessionId(), t.groupId());
-                return Mono.just(Launched.closed(Constants.ROLE_COORDINATOR, Constants.LIVE_STATUS_SESSION_EXPIRED,
+                return Mono.just(Launched.closed(Constants.ROLE_COORDINATOR,
+                        Constants.LIVE_STATUS_SESSION_EXPIRED,
                         message(Constants.MSG_SESSION_EXPIRED_ON, day.get())));
             }
             return launch.apply(day);
@@ -188,7 +192,7 @@ public class LaunchService {
      * The run has ended: RTS_RUN_ENDED (200) with the session's day in the batch, else the day it ended, else the
      * message without a day.
      */
-    private Mono<Launched> ended(String role, Target t, Launch l) {
+    private Mono<Launched> ended(String role, Target t, LaunchRecord l) {
         return schedule.day(t.programId(), t.batchId(), t.sessionId())
                 .map(day -> day.or(() -> Optional.ofNullable(l.endedOn())
                         .map(on -> LocalDate.ofInstant(on, Constants.BATCH_ZONE))))
@@ -228,7 +232,8 @@ public class LaunchService {
      * ended it records who, when, why and how many joined in rts_session_link. Already ended (by another pod): false,
      * nothing written. No launch in Redis (expired or lost): the end is recorded in Cassandra anyway.
      */
-    public Mono<Boolean> end(Target t, String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
+    public Mono<Boolean> end(Target t, String endedBy, Instant endedOn, String endReason,
+            Integer joinedCount) {
         return launchStore.end(t.programId(), t.sessionId(), t.batchId(), t.groupId(), endedBy, endedOn, endReason)
                 .flatMap(result -> {
                     log.info("Launch end: program={} batch={} session={} group={} reason={} result={}",
@@ -242,7 +247,7 @@ public class LaunchService {
     }
 
     /** The launch: in Redis first (just written there by LAUNCH), else in Cassandra (after the Redis key expired). */
-    private Mono<Launch> findLaunch(Target t) {
+    private Mono<LaunchRecord> findLaunch(Target t) {
         return launchStore.find(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                 .switchIfEmpty(Mono.defer(() -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(),
                         t.groupId())));
@@ -271,7 +276,7 @@ public class LaunchService {
      * that this batch session links (SourceResolver). A batch interaction runs only in its own batch and session. The
      * launch row then records where the group lives as its source.
      */
-    private Mono<StoredGroup> group(Target t) {
+    private Mono<StoredInteraction> group(Target t) {
         return sources.resolve(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                 .switchIfEmpty(Mono.error(() -> RtsApiException.notFound(Constants.MSG_GROUP_NOT_FOUND)))
                 .flatMap(g -> {
@@ -292,7 +297,7 @@ public class LaunchService {
      * Already LOCKED (another batch launched it, or a retry) is fine. Edited meanwhile (still ACTIVE, newer version):
      * read again and lock that version, once (retry); edited again: 409 RTS_CONFLICT.
      */
-    private Mono<StoredGroup> lockOnce(StoredGroup g, boolean retry) {
+    private Mono<StoredInteraction> lockOnce(StoredInteraction g, boolean retry) {
         if (Constants.STATUS_LOCKED.equals(g.status())) {
             return Mono.just(g);
         }
@@ -325,9 +330,11 @@ public class LaunchService {
      * other caller gets the first launch back from Redis, with its code. No Cassandra read and no lightweight
      * transaction.
      */
-    private Mono<Launched> launchOnce(RequestUser user, Target t, StoredGroup g, Duration launchTtl) {
+    private Mono<Launched> launchOnce(RequestUser user, Target t, StoredInteraction g,
+            Duration launchTtl) {
         Instant now = Instant.now();
-        Launch row = new Launch(t.programId(), t.sessionId(), t.batchId(), t.groupId(), g.programId(), g.sessionId(),
+        LaunchRecord row = new LaunchRecord(t.programId(), t.sessionId(), t.batchId(), t.groupId(), g.programId(),
+                g.sessionId(),
                 ids.rtsCode(), Constants.LIVE_STATUS_LIVE, user.userId(), now, null, null);
         return launchStore.claim(row, launchTtl).flatMap(first -> {
             if (Boolean.TRUE.equals(first)) {
@@ -358,11 +365,12 @@ public class LaunchService {
      * no code (403 on Deck). The launch row, when there is one, gives the group by its full key (one row); before the
      * launch the group is looked up in the program and checked like LAUNCH does.
      */
-    private Mono<Launched> coordinatorJoin(RequestUser user, Target t, Map<String, String> members, BatchView batch,
+    private Mono<Launched> coordinatorJoin(RequestUser user, Target t, Map<String,
+            String> members, BatchView batch,
             boolean stage) {
         // the program (batchSettings) is read only for trainers; a Program Coordinator manages every batch
         Mono<AccessPolicy.BatchAccess> rights = access.needsProgram(user, members)
-                ? programs.readDraftHierarchy(t.programId()).map(p -> access.batchAccess(user, p, members, batch))
+                ? programs.readProgram(t.programId()).map(p -> access.batchAccess(user, p, members, batch))
                 : Mono.fromCallable(() -> access.batchAccess(user, null, members, batch));
         return rights.map(r -> r == AccessPolicy.BatchAccess.MANAGER)
                 .flatMap(manager -> {
@@ -373,12 +381,14 @@ public class LaunchService {
                             .flatMap(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())
                                     ? ended(Constants.ROLE_COORDINATOR, t, l)
                                     : title(l, t).map(title -> coordinator(l, null, title, manager)))
-                            .switchIfEmpty(Mono.defer(() -> group(t).map(g -> new Launched(Constants.ROLE_COORDINATOR,
+                            .switchIfEmpty(Mono.defer(() -> group(t).map(g -> new Launched(
+                                    Constants.ROLE_COORDINATOR,
                                     Constants.LIVE_STATUS_NOT_STARTED, null, null, null, nullToEmpty(g.title())))));
                 });
     }
 
-    private Mono<Launched> learnerJoin(RequestUser user, Target t, String rtsCode, boolean stage) {
+    private Mono<Launched> learnerJoin(RequestUser user, Target t, String rtsCode,
+            boolean stage) {
         if (stage) {
             return Mono.error(RtsApiException.forbidden(Constants.MSG_STAGE_COORDINATORS_ONLY));
         }
@@ -407,28 +417,29 @@ public class LaunchService {
      * every JOIN, not the program partition); rows without it fall back to the program lookup. "" when the row can't
      * be found (the launch row decides access).
      */
-    private Mono<String> title(Launch l, Target t) {
-        Mono<StoredGroup> g = l.sourceProgramId() != null && l.sourceSessionId() != null
+    private Mono<String> title(LaunchRecord l, Target t) {
+        Mono<StoredInteraction> g = l.sourceProgramId() != null && l.sourceSessionId() != null
                 ? groups.findGroup(l.sourceProgramId(), l.sourceSessionId(), t.groupId())
                 : groups.findGroupInProgram(t.programId(), t.groupId());
-        return g.mapNotNull(StoredGroup::title).defaultIfEmpty("");
+        return g.mapNotNull(StoredInteraction::title).defaultIfEmpty("");
     }
 
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;
     }
 
-    private static Launched coordinator(Launch l, Instant updatedOn, String title) {
+    private static Launched coordinator(LaunchRecord l, Instant updatedOn, String title) {
         return coordinator(l, updatedOn, title, true);
     }
 
     /** withCode false: a member without rights on the batch (Stage View only) is not given the join code. */
-    private static Launched coordinator(Launch l, Instant updatedOn, String title, boolean withCode) {
-        return new Launched(Constants.ROLE_COORDINATOR, l.liveStatus(), l.launchedOn(), withCode ? l.rtsCode() : null,
+    private static Launched coordinator(LaunchRecord l, Instant updatedOn, String title, boolean withCode) {
+        return new Launched(Constants.ROLE_COORDINATOR, l.liveStatus(), l.launchedOn(),
+                withCode ? l.rtsCode() : null,
                 updatedOn, title);
     }
 
-    private static GroupDocument document(StoredGroup g, String status) {
+    private static GroupDocument document(StoredInteraction g, String status) {
         return new GroupDocument(g.groupId(), g.programId(), g.sessionId(), g.batchId(), g.title(), g.description(),
                 status, g.createdBy(), g.createdOn(), g.updatedOn());
     }

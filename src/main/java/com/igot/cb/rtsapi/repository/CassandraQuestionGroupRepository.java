@@ -55,7 +55,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<StoredGroup> findGroup(String programId, String sessionId, String groupId) {
+    public Mono<StoredInteraction> findGroup(String programId, String sessionId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                         groupKey(programId, sessionId, groupId), null, 1)
                 .next()
@@ -63,7 +63,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<StoredGroup> findGroupInProgram(String programId, String groupId) {
+    public Mono<StoredInteraction> findGroupInProgram(String programId, String groupId) {
         // the program partition, key columns only (one small row per interaction of the program), then the full row
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                         Map.of(Constants.PROGRAM_ID, programId), GROUP_KEY_FIELDS, null)
@@ -82,7 +82,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<Boolean> update(GroupChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
+    public Mono<Boolean> update(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
         return claimVersion(c, expectedUpdatedOn)
                 .flatMap(applied -> !applied ? Mono.just(false)
                         // 2. only the save that won writes the questions
@@ -95,7 +95,8 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     @Override
-    public Mono<Boolean> patch(GroupChange c, Instant expectedUpdatedOn, List<QuestionRow> edited, List<UUID> kept,
+    public Mono<Boolean> patch(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> edited,
+            List<UUID> kept,
             List<QuestionRow> added) {
         return claimVersion(c, expectedUpdatedOn)
                 .flatMap(applied -> !applied ? Mono.just(false)
@@ -113,7 +114,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
      * expectedUpdatedOn), then writes it on the group row with a plain UPDATE: title, description, updated_by,
      * updated_on. No lightweight transaction.
      */
-    private Mono<Boolean> claimVersion(GroupChange c, Instant expectedUpdatedOn) {
+    private Mono<Boolean> claimVersion(InteractionChange c, Instant expectedUpdatedOn) {
         Map<String, Object> group = new LinkedHashMap<>();
         group.put(Constants.TITLE, c.title());
         group.put(Constants.DESCRIPTION, c.description());
@@ -140,7 +141,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
      * kept rows re-stamped (updated_on only), added rows inserted, every other ACTIVE row DELETED. created_by /
      * created_on of existing rows are not touched.
      */
-    private Mono<Void> patchQuestions(GroupChange c, List<UUID> active, List<QuestionRow> edited, List<UUID> kept,
+    private Mono<Void> patchQuestions(InteractionChange c, List<UUID> active, List<QuestionRow> edited, List<UUID> kept,
             List<QuestionRow> added) {
         List<TableUpdate> updates = new ArrayList<>();
         java.util.Set<UUID> stay = new java.util.HashSet<>(kept);
@@ -193,7 +194,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
      * One logged batch, all in the group's question partition (program_id, group_id): applied completely or not at
      * all, and isolated, so a reader sees either the old set or the new one.
      */
-    private Mono<Void> replaceQuestions(GroupChange c, List<UUID> retiredIds, List<QuestionRow> questions) {
+    private Mono<Void> replaceQuestions(InteractionChange c, List<UUID> retiredIds, List<QuestionRow> questions) {
         List<TableUpdate> updates = new ArrayList<>();
         for (UUID id : retiredIds) {
             Map<String, Object> retired = new LinkedHashMap<>();
@@ -272,8 +273,8 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                 .any(r -> groupId.equals(r.get(Constants.GROUP_ID)));
     }
 
-    static StoredGroup toGroup(Map<String, Object> r) {
-        return new StoredGroup((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
+    static StoredInteraction toGroup(Map<String, Object> r) {
+        return new StoredInteraction((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
                 (String) r.get(Constants.GROUP_ID), (String) r.get(Constants.BATCH_ID), (String) r.get(Constants.TITLE),
                 (String) r.get(Constants.DESCRIPTION), (String) r.get(Constants.SOURCE_GROUP_ID),
                 (String) r.get(Constants.STATUS), (String) r.get(Constants.CREATED_BY),
