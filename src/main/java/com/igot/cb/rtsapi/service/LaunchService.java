@@ -14,16 +14,18 @@ import com.igot.cb.rtsapi.repository.BatchRepository;
 import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
 import com.igot.cb.rtsapi.repository.LaunchRepository;
 import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.LaunchStore;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
 import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.support.IdGenerator;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Supplier;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -34,9 +36,10 @@ import reactor.core.publisher.Mono;
  * #14 validate, the Cassandra checks behind LAUNCH and JOIN (the pass itself is written by the WebSocket module).
  * <ul>
  * <li>LAUNCH (Program Coordinator, or trainer with rights on the batch): the group is LOCKED at its first launch in any
- * batch (no more update or delete), then one rts_session_link row is written for this batch session with a 6-digit
- * code (INSERT … IF NOT EXISTS), on the session's day in the batch only. Launching again returns the same launch;
- * after it has ended: RTS_RUN_ENDED (200, no pass).</li>
+ * batch (no more update or delete), then the launch with a 6-digit code is claimed in Redis (SET NX, see
+ * {@link LaunchStore}) and written to rts_session_link by the one caller that claimed it, on the session's day in the
+ * batch only. Launching again returns the same launch from Redis; after it has ended: RTS_RUN_ENDED (200, no
+ * pass).</li>
  * <li>JOIN: a coordinator / trainer with rights on the batch gets the launch's state and code (Deck or Stage View);
  * other coordinators / trainers of the program may only watch in Stage View (read only, no code); a learner must be
  * enrolled in the batch, the launch LIVE and the code right.</li>
@@ -91,10 +94,13 @@ public class LaunchService {
     private final SourceResolver sources;
     /** The session's day in the batch (launch on that day only) and today. */
     private final SessionSchedule schedule;
+    /** Who launches and who ends, decided in Redis (no lightweight transaction in Cassandra). */
+    private final LaunchStore launchStore;
 
     public LaunchService(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
             QuestionGroupRepository groups, LaunchRepository launches, QuestionGroupIndexer indexer,
-            AccessPolicy access, IdGenerator ids, SourceResolver sources, SessionSchedule schedule) {
+            AccessPolicy access, IdGenerator ids, SourceResolver sources, SessionSchedule schedule,
+            LaunchStore launchStore) {
         this.programs = programs;
         this.coordinators = coordinators;
         this.batches = batches;
@@ -105,16 +111,18 @@ public class LaunchService {
         this.ids = ids;
         this.sources = sources;
         this.schedule = schedule;
+        this.launchStore = launchStore;
     }
 
     /**
      * LAUNCH. Checks, in order: program (404) and the session in it (404) → coordinator / trainer of the program with
      * rights on the batch (403), batch found (404) and running today (409 RTS_BATCH_NOT_STARTED / RTS_BATCH_CLOSED) →
-     * the run: already launched = that launch (ended: RTS_RUN_ENDED, 200); not yet = only on the session's day in the
-     * batch (before it: RTS_SESSION_NOT_STARTED, after it: RTS_SESSION_EXPIRED, both 200; no day known = any day) →
+     * the run in Redis: already launched = that launch (ended: RTS_RUN_ENDED, 200); not yet = only on the session's
+     * day in the batch (before it: RTS_SESSION_NOT_STARTED, after it: RTS_SESSION_EXPIRED, both 200; no day known =
+     * any day) →
      * group found (404), not
-     * deleted (409 RTS_GROUP_DELETED), and, if it is a batch interaction, of this batch and session (404). Then lock, then the
-     * launch row.
+     * deleted (409 RTS_GROUP_DELETED), and, if it is a batch interaction, of this batch and session (404). Then lock,
+     * then claim the launch in Redis and write its row.
      */
     public Mono<Launched> launch(RequestUser user, Target t) {
         return Mono.defer(() -> programs.readDraftHierarchy(t.programId()))
@@ -125,10 +133,10 @@ public class LaunchService {
                                     access.requireBatchManager(user, program, members, batch);
                                     access.requireBatchRunning(batch);
                                 }))))
-                .flatMap(batch -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                .flatMap(batch -> launchStore.find(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                         .map(Optional::of)
-                        .defaultIfEmpty(Optional.empty()))
-                .flatMap(existing -> launchOrReport(user, t, existing.orElse(null)))
+                        .defaultIfEmpty(Optional.empty())
+                        .flatMap(existing -> launchOrReport(user, t, batch, existing.orElse(null))))
                 .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
     }
 
@@ -136,27 +144,27 @@ public class LaunchService {
      * Not launched yet: launch on the session's day only. Launched and ended: RTS_RUN_ENDED. Launched and running: that
      * launch.
      */
-    private Mono<Launched> launchOrReport(RequestUser user, Target t, Launch existing) {
+    private Mono<Launched> launchOrReport(RequestUser user, Target t, BatchView batch, Launch existing) {
         if (existing == null) {
-            return onSessionDay(t, () -> launchNow(user, t));
+            return onSessionDay(t, day -> launchNow(user, t, schedule.launchTtl(day, batch.endDate())));
         }
         if (Constants.LIVE_STATUS_ENDED.equals(existing.liveStatus())) {
             return ended(Constants.ROLE_COORDINATOR, t, existing);
         }
-        return launchNow(user, t);
+        return group(t).map(g -> coordinator(existing, g.updatedOn(), g.title()));
     }
 
-    private Mono<Launched> launchNow(RequestUser user, Target t) {
+    private Mono<Launched> launchNow(RequestUser user, Target t, Duration launchTtl) {
         return group(t)
                 .flatMap(g -> lockOnce(g, true))
-                .flatMap(group -> launchOnce(user, t, group));
+                .flatMap(group -> launchOnce(user, t, group, launchTtl));
     }
 
     /**
      * A first launch: on the session's day in the batch (or when no day is known); before it RTS_SESSION_NOT_STARTED,
      * after it RTS_SESSION_EXPIRED (200, no launch row, the group stays unlocked).
      */
-    private Mono<Launched> onSessionDay(Target t, Supplier<Mono<Launched>> launch) {
+    private Mono<Launched> onSessionDay(Target t, Function<Optional<LocalDate>, Mono<Launched>> launch) {
         return schedule.day(t.programId(), t.batchId(), t.sessionId()).flatMap(day -> {
             LocalDate today = schedule.today();
             if (day.isPresent() && today.isBefore(day.get())) {
@@ -172,7 +180,7 @@ public class LaunchService {
                 return Mono.just(Launched.closed(Constants.ROLE_COORDINATOR, Constants.LIVE_STATUS_SESSION_EXPIRED,
                         message(Constants.MSG_SESSION_EXPIRED_ON, day.get())));
             }
-            return launch.get();
+            return launch.apply(day);
         });
     }
 
@@ -216,14 +224,27 @@ public class LaunchService {
     }
 
     /**
-     * End of a run (from the WebSocket module): ENDED once, with who, when, why and how many joined. Already ended (by
-     * another pod) or never launched: nothing changes.
+     * End of a run (from the WebSocket module): ENDED once, decided in Redis ({@link LaunchStore#end}); the caller that
+     * ended it records who, when, why and how many joined in rts_session_link. Already ended (by another pod): false,
+     * nothing written. No launch in Redis (expired or lost): the end is recorded in Cassandra anyway.
      */
     public Mono<Boolean> end(Target t, String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
-        return launches.endLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId(), endedBy, endedOn, endReason,
-                        joinedCount)
-                .doOnNext(applied -> log.info("Launch end: program={} batch={} session={} group={} reason={} applied={}",
-                        t.programId(), t.batchId(), t.sessionId(), t.groupId(), endReason, applied));
+        return launchStore.end(t.programId(), t.sessionId(), t.batchId(), t.groupId(), endedBy, endedOn, endReason)
+                .flatMap(result -> {
+                    log.info("Launch end: program={} batch={} session={} group={} reason={} result={}",
+                            t.programId(), t.batchId(), t.sessionId(), t.groupId(), endReason, result);
+                    return result == LaunchStore.EndResult.ALREADY_ENDED
+                            ? Mono.just(false)
+                            : launches.endLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId(), endedBy,
+                                    endedOn, endReason, joinedCount).thenReturn(true);
+                });
+    }
+
+    /** The launch: in Redis first (just written there by LAUNCH), else in Cassandra (after the Redis key expired). */
+    private Mono<Launch> findLaunch(Target t) {
+        return launchStore.find(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                .switchIfEmpty(Mono.defer(() -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(),
+                        t.groupId())));
     }
 
     private static void requireSessions(ProgramView program, Target t) {
@@ -265,10 +286,10 @@ public class LaunchService {
     }
 
     /**
-     * ACTIVE → LOCKED once (lightweight transaction, at the version read), before any launch row exists: a delete that
-     * gets there first makes the launch fail (409), and one that comes later fails on the lock. Already LOCKED (another
-     * batch launched it, or a retry) is fine. Edited meanwhile (still ACTIVE, newer version): read again and lock that
-     * version, once (retry); edited again: 409 RTS_CONFLICT.
+     * ACTIVE → LOCKED once (decided in Redis at the version read, InteractionStatusStore), before any launch row
+     * exists: a delete that gets there first makes the launch fail (409), and one that comes later fails on the lock.
+     * Already LOCKED (another batch launched it, or a retry) is fine. Edited meanwhile (still ACTIVE, newer version):
+     * read again and lock that version, once (retry); edited again: 409 RTS_CONFLICT.
      */
     private Mono<StoredGroup> lockOnce(StoredGroup g, boolean retry) {
         if (Constants.STATUS_LOCKED.equals(g.status())) {
@@ -297,18 +318,29 @@ public class LaunchService {
         });
     }
 
-    /** One launch row per group per batch session; a second LAUNCH gets the first one back. */
-    private Mono<Launched> launchOnce(RequestUser user, Target t, StoredGroup g) {
+    /**
+     * One launch per group per batch session, decided in Redis (SET NX): the caller that gets true writes
+     * rts_session_link (plain INSERT; if that fails the claim is taken back and the caller is asked to retry); any
+     * other caller gets the first launch back from Redis, with its code. No Cassandra read and no lightweight
+     * transaction.
+     */
+    private Mono<Launched> launchOnce(RequestUser user, Target t, StoredGroup g, Duration launchTtl) {
         Instant now = Instant.now();
         Launch row = new Launch(t.programId(), t.sessionId(), t.batchId(), t.groupId(), g.programId(), g.sessionId(),
                 ids.rtsCode(), Constants.LIVE_STATUS_LIVE, user.userId(), now, null, null);
-        return launches.insertLaunch(row).flatMap(written -> {
-            if (written) {
-                log.info("Launched: program={} batch={} session={} group={} source session={} by={}", t.programId(),
-                        t.batchId(), t.sessionId(), t.groupId(), g.sessionId(), user.userId());
-                return Mono.just(coordinator(row, g.updatedOn(), g.title()));
+        return launchStore.claim(row, launchTtl).flatMap(first -> {
+            if (Boolean.TRUE.equals(first)) {
+                return launches.insertLaunch(row)
+                        .onErrorResume(e -> launchStore.remove(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                                .then(Mono.error(e)))
+                        .then(Mono.fromSupplier(() -> {
+                            log.info("Launched: program={} batch={} session={} group={} source session={} by={} "
+                                    + "redis ttl={}", t.programId(), t.batchId(), t.sessionId(), t.groupId(),
+                                    g.sessionId(), user.userId(), launchTtl);
+                            return coordinator(row, g.updatedOn(), g.title());
+                        }));
             }
-            return launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+            return launchStore.find(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                     .switchIfEmpty(Mono.error(RtsApiException::tryAgain))
                     .flatMap(existing -> {
                         if (Constants.LIVE_STATUS_ENDED.equals(existing.liveStatus())) {
@@ -336,7 +368,7 @@ public class LaunchService {
                     if (!manager && !stage) {
                         return Mono.error(RtsApiException.forbidden(Constants.MSG_STAGE_ONLY_WITHOUT_BATCH_RIGHTS));
                     }
-                    return launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                    return findLaunch(t)
                             .flatMap(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())
                                     ? ended(Constants.ROLE_COORDINATOR, t, l)
                                     : title(l, t).map(title -> coordinator(l, null, title, manager)))
@@ -351,7 +383,7 @@ public class LaunchService {
         }
         return batches.isEnrolled(user.userId(), t.programId(), t.batchId())
                 .flatMap(enrolled -> enrolled
-                        ? launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                        ? findLaunch(t)
                                 .switchIfEmpty(Mono.error(() -> new RtsApiException(HttpStatus.CONFLICT,
                                         ErrorCodes.SESSION_NOT_LIVE, Constants.MSG_NOT_LIVE)))
                         : Mono.error(new RtsApiException(HttpStatus.FORBIDDEN, ErrorCodes.NOT_ENROLLED,

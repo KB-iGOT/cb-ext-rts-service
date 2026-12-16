@@ -37,7 +37,7 @@ public class CassandraLaunchRepository implements LaunchRepository {
     }
 
     @Override
-    public Mono<Boolean> insertLaunch(Launch l) {
+    public Mono<Void> insertLaunch(Launch l) {
         Map<String, Object> row = key(l.programId(), l.sessionId(), l.batchId(), l.groupId());
         row.put(Constants.SOURCE_PROGRAM_ID, l.sourceProgramId());
         row.put(Constants.SOURCE_SESSION_ID, l.sourceSessionId());
@@ -50,11 +50,11 @@ public class CassandraLaunchRepository implements LaunchRepository {
         row.put(Constants.LAUNCHED_ON, l.launchedOn());
         row.put(Constants.UPDATED_BY, l.launchedBy());
         row.put(Constants.UPDATED_ON, l.launchedOn());
-        return cassandra.insertRecordIfNotExists(keyspace, Constants.TABLE_RTS_SESSION_LINK, row);
+        return cassandra.insertRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, row);
     }
 
     @Override
-    public Mono<Boolean> endLaunch(String programId, String sessionId, String batchId, String groupId,
+    public Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId,
             String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put(Constants.LIVE_STATUS, Constants.LIVE_STATUS_ENDED);
@@ -63,9 +63,8 @@ public class CassandraLaunchRepository implements LaunchRepository {
         set.put(Constants.END_REASON, endReason);
         set.put(Constants.JOINED_COUNT, joinedCount);
         set.put(Constants.UPDATED_ON, endedOn);
-        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_SESSION_LINK, set,
-                key(programId, sessionId, batchId, groupId),
-                Map.of(Constants.LIVE_STATUS, Constants.LIVE_STATUS_LIVE));
+        return cassandra.updateRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, set,
+                key(programId, sessionId, batchId, groupId)).then();
     }
 
     private static Map<String, Object> key(String programId, String sessionId, String batchId, String groupId) {

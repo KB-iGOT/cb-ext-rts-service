@@ -70,19 +70,6 @@ public class InMemoryCassandra implements CassandraOperation {
         }));
     }
 
-    /** The consumer never makes conditional writes. */
-    @Override
-    public Mono<Boolean> updateRecordIf(String keyspace, String table, Map<String, Object> updateAttributes,
-            Map<String, Object> compositeKey, Map<String, Object> conditions) {
-        return Mono.error(new UnsupportedOperationException(table));
-    }
-
-    /** The consumer never makes conditional writes. */
-    @Override
-    public Mono<Boolean> insertRecordIfNotExists(String keyspace, String table, Map<String, Object> request) {
-        return Mono.error(new UnsupportedOperationException(table));
-    }
-
     @Override
     public Flux<Map<String, Object>> getRecordsByProperties(String keyspace, String table,
             Map<String, Object> propertyMap, List<String> fields, Integer limit) {

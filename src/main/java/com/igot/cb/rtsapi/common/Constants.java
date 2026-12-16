@@ -1,5 +1,6 @@
 package com.igot.cb.rtsapi.common;
 
+import java.time.Duration;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -98,8 +99,6 @@ public final class Constants {
     public static final String DELETE_FROM = "DELETE FROM ";
     public static final String WHERE = " WHERE ";
     public static final String AND = " AND ";
-    public static final String IF = " IF ";
-    public static final String IF_NOT_EXISTS = " IF NOT EXISTS";
     public static final String LIMIT = " LIMIT ";
     public static final String ALL_COLUMNS = "*";
     public static final String DOT = ".";
@@ -426,6 +425,14 @@ public final class Constants {
     public static final String KEY_LAUNCHED_ON = "launchedOn";
     public static final String KEY_ENDED_ON = "endedOn";
     public static final String KEY_END_REASON = "endReason";
+    /** Fields of a launch in Redis (LaunchStore); redis/launch-end.lua writes liveStatus and the ended ones. */
+    public static final String KEY_RTS_CODE = "rtsCode";
+    public static final String KEY_LAUNCHED_BY = "launchedBy";
+    public static final String KEY_ENDED_BY = "endedBy";
+    /** A launch's Redis key lives until this long after the end of its session's day (or of the batch's last day). */
+    public static final Duration LAUNCH_KEY_GRACE = Duration.ofHours(1);
+    /** How long an interaction's status stays in Redis after its last change (it is seeded again from Cassandra). */
+    public static final Duration INTERACTION_STATUS_TTL = Duration.ofDays(30);
     public static final String KEY_RESPONDER_COUNT = "responderCount";
     public static final String KEY_OPTION_ID = "optionId";
     public static final String KEY_WORD = "word";

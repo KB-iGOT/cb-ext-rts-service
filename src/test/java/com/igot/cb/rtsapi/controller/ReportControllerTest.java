@@ -115,12 +115,12 @@ class ReportControllerTest {
             }
 
             @Override
-            public Mono<Boolean> insertLaunch(Launch launch) {
+            public Mono<Void> insertLaunch(Launch launch) {
                 return Mono.error(new UnsupportedOperationException());
             }
 
             @Override
-            public Mono<Boolean> endLaunch(String p, String s, String b, String g, String by, Instant on, String why,
+            public Mono<Void> endLaunch(String p, String s, String b, String g, String by, Instant on, String why,
                     Integer joined) {
                 return Mono.error(new UnsupportedOperationException());
             }

@@ -25,9 +25,6 @@ class CassandraQuestionGroupRepositoryTest {
     void createWritesQuestionsAndGroupInOneBatch() {
         List<List<TableRecord>> calls = new ArrayList<>();
         CassandraOperation cassandra = new CassandraOperation() {
-            public Mono<Boolean> insertRecordIfNotExists(String k, String t, Map<String, Object> r) {
-                throw new AssertionError("not used");
-            }
 
             public Mono<Void> insertRecord(String k, String t, Map<String, Object> r) {
                 throw new AssertionError("not used");
@@ -52,17 +49,13 @@ class CassandraQuestionGroupRepositoryTest {
                 throw new AssertionError("not used");
             }
 
-            public Mono<Boolean> updateRecordIf(String k, String t, Map<String, Object> u, Map<String, Object> c,
-                    Map<String, Object> i) {
-                throw new AssertionError("not used");
-            }
 
             public Mono<Void> deleteRecord(String k, String t, Map<String, Object> c) {
                 throw new AssertionError("not used");
             }
         };
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(cassandra,
-                TestSettings.settings());
+                TestSettings.settings(), new ReadingCassandra().store);
         Instant now = Instant.parse("2026-12-02T10:00:00Z");
         UUID q1 = UUID.randomUUID();
         UUID q2 = UUID.randomUUID();
@@ -109,12 +102,40 @@ class CassandraQuestionGroupRepositoryTest {
         final List<CassandraOperation.TableUpdate> singleUpdates = new ArrayList<>();
         final List<CassandraOperation.TableUpdate> conditionalUpdates = new ArrayList<>();
         final List<Map<String, Object>> conditions = new ArrayList<>();
-        /** What each conditional update answers (true = applied). */
+        /** What each status change in Redis answers (true = applied). */
         boolean applied = true;
+        /** The status change in Redis was made: the next plain update is the one that follows it. */
+        private boolean claimed;
+        /** Records each status change as the condition it stands for (status, and the version if one was seen). */
+        final InteractionStatusStore store = new InteractionStatusStore() {
+            public Mono<Boolean> claimVersion(String groupId, Instant seen, Instant next) {
+                return change(Map.of("updated_on", seen, "status", "ACTIVE"));
+            }
 
-        public Mono<Boolean> insertRecordIfNotExists(String k, String t, Map<String, Object> r) {
-            throw new AssertionError("not used");
+            public Mono<Boolean> markDeleted(String groupId) {
+                return change(Map.of("status", "ACTIVE"));
+            }
+
+            public Mono<Boolean> lock(String groupId, Instant seen) {
+                return change(seen == null ? Map.of("status", "ACTIVE")
+                        : Map.of("status", "ACTIVE", "updated_on", seen));
+            }
+
+            public Mono<Void> forget(String groupId) {
+                forgotten.add(groupId);
+                return Mono.empty();
+            }
+        };
+        final List<String> forgotten = new ArrayList<>();
+        /** Fails the plain updates when set. */
+        RuntimeException failUpdates;
+
+        private Mono<Boolean> change(Map<String, Object> condition) {
+            conditions.add(condition);
+            claimed = applied;
+            return Mono.just(applied);
         }
+
 
         public Mono<Void> insertRecord(String k, String t, Map<String, Object> r) {
             throw new AssertionError("not used");
@@ -141,16 +162,14 @@ class CassandraQuestionGroupRepositoryTest {
 
         public Mono<Map<String, Object>> updateRecord(String k, String t, Map<String, Object> u,
                 Map<String, Object> c) {
-            singleUpdates.add(new CassandraOperation.TableUpdate(k, t, u, c));
+            if (failUpdates != null) {
+                return Mono.error(failUpdates);
+            }
+            (claimed ? conditionalUpdates : singleUpdates).add(new CassandraOperation.TableUpdate(k, t, u, c));
+            claimed = false;
             return Mono.just(u);
         }
 
-        public Mono<Boolean> updateRecordIf(String k, String t, Map<String, Object> u, Map<String, Object> c,
-                Map<String, Object> i) {
-            conditionalUpdates.add(new CassandraOperation.TableUpdate(k, t, u, c));
-            conditions.add(i);
-            return Mono.just(applied);
-        }
 
         public Mono<Void> deleteRecord(String k, String t, Map<String, Object> c) {
             throw new AssertionError("not used");
@@ -168,7 +187,8 @@ class CassandraQuestionGroupRepositoryTest {
         UUID n1 = UUID.randomUUID();
         c.rows.put("rts_question", List.of(question(old1, "ACTIVE", read), question(gone, "DELETED", read),
                 question(old2, "ACTIVE", read)));
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         Boolean applied = repo.update(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1",
                 "New title", null, "cc1", t), read, List.of(new QuestionGroupRepository.QuestionRow(n1, "TEXT", null,
                         "{\"text\":\"Q\"}", 100))).block(Duration.ofSeconds(5));
@@ -220,7 +240,8 @@ class CassandraQuestionGroupRepositoryTest {
         UUID added = UUID.randomUUID();
         c.rows.put("rts_question", List.of(question(edited, "ACTIVE", read), question(kept, "ACTIVE", read),
                 question(gone, "DELETED", read), question(removed, "ACTIVE", read)));
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         Boolean applied = repo.patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", "D",
                         "cc2", t), read,
                 List.of(new QuestionGroupRepository.QuestionRow(edited, "SINGLE", "GRADED", "{\"text\":\"fixed\"}",
@@ -255,7 +276,7 @@ class CassandraQuestionGroupRepositoryTest {
         ReadingCassandra c = new ReadingCassandra();
         c.applied = false;
         Instant read = Instant.parse("2026-12-03T09:00:00Z");
-        Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings())
+        Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
                 .patch(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", null, "cc1",
                         read.plusSeconds(1)), read, List.of(), List.of(UUID.randomUUID()), List.of())
                 .block(Duration.ofSeconds(5));
@@ -268,7 +289,7 @@ class CassandraQuestionGroupRepositoryTest {
         ReadingCassandra c = new ReadingCassandra();
         c.applied = false;
         Instant read = Instant.parse("2026-12-03T09:00:00Z");
-        Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings())
+        Boolean applied = new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
                 .update(new QuestionGroupRepository.GroupChange("do_100", "do_300", "do_g1", "T", null, "cc1",
                         read.plusSeconds(1)), read, List.of(new QuestionGroupRepository.QuestionRow(UUID.randomUUID(),
                                 "TEXT", null, "{\"text\":\"Q\"}", 100)))
@@ -282,7 +303,7 @@ class CassandraQuestionGroupRepositoryTest {
     void markDeletedSetsTheStatusOnlyWhileActive() {
         ReadingCassandra c = new ReadingCassandra();
         Instant t = Instant.parse("2026-12-03T10:00:00.001Z");
-        assertEquals(Boolean.TRUE, new CassandraQuestionGroupRepository(c, TestSettings.settings())
+        assertEquals(Boolean.TRUE, new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
                 .markDeleted("do_100", "do_300", "do_g1", "cc1", t).block(Duration.ofSeconds(5)));
         assertTrue(c.singleUpdates.isEmpty());
         assertEquals(1, c.conditionalUpdates.size());
@@ -294,16 +315,29 @@ class CassandraQuestionGroupRepositoryTest {
         assertEquals(Map.of("status", "ACTIVE"), c.conditions.get(0));
 
         c.applied = false;
-        assertEquals(Boolean.FALSE, new CassandraQuestionGroupRepository(c, TestSettings.settings())
+        assertEquals(Boolean.FALSE, new CassandraQuestionGroupRepository(c, TestSettings.settings(), c.store)
                 .markDeleted("do_100", "do_300", "do_g1", "cc1", t).block(Duration.ofSeconds(5)),
                 "already deleted");
+    }
+
+    @Test
+    void failedWriteAfterTheStatusChangeForgetsTheRedisStatus() {
+        ReadingCassandra c = new ReadingCassandra();
+        c.failUpdates = new IllegalStateException("down");
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
+        Mono<Boolean> delete = repo.markDeleted("do_100", "do_300", "do_g1", "cc1", Instant.now());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> delete.block(Duration.ofSeconds(5)));
+        assertEquals(List.of("do_g1"), c.forgotten);
     }
 
     @Test
     void lockNeedsActiveAndTheVersionTheLaunchRead() {
         ReadingCassandra c = new ReadingCassandra();
         Instant v1 = Instant.parse("2026-12-03T09:00:00Z");
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         assertEquals(Boolean.TRUE, repo.lock("do_100", "do_300", "do_g1", v1).block(Duration.ofSeconds(5)));
         CassandraOperation.TableUpdate u = c.conditionalUpdates.get(0);
         assertEquals(Map.of("status", "LOCKED"), u.updateAttributes(), "updated_on is not touched");
@@ -367,7 +401,8 @@ class CassandraQuestionGroupRepositoryTest {
         row.put("created_on", t);
         row.put("updated_on", t);
         c.rows.put("rts_question_group", List.of(row));
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         QuestionGroupRepository.StoredGroup g = repo.findGroup("do_100", "do_300", "do_g1")
                 .blockOptional(Duration.ofSeconds(5)).orElseThrow();
         assertEquals(Map.of("program_id", "do_100", "session_id", "do_300", "group_id", "do_g1"), c.keys.get(0));
@@ -376,7 +411,7 @@ class CassandraQuestionGroupRepositoryTest {
         assertNull(g.batchId());
 
         ReadingCassandra empty = new ReadingCassandra();
-        assertTrue(new CassandraQuestionGroupRepository(empty, TestSettings.settings())
+        assertTrue(new CassandraQuestionGroupRepository(empty, TestSettings.settings(), empty.store)
                 .findGroup("do_100", "do_300", "do_x").blockOptional(Duration.ofSeconds(5)).isEmpty());
     }
 
@@ -388,7 +423,8 @@ class CassandraQuestionGroupRepositoryTest {
         c.rows.put("rts_question", List.of(Map.of("question_id", id, "type", "TEXT", "body", "{\"text\":\"Q\"}",
                 "max_chars", 100, "status", "ACTIVE", "updated_on", v)));
         List<QuestionGroupRepository.StoredQuestion> qs = new CassandraQuestionGroupRepository(c,
-                TestSettings.settings()).findQuestions("do_100", "do_g1").collectList().block(Duration.ofSeconds(5));
+                TestSettings.settings(), c.store).findQuestions("do_100", "do_g1").collectList()
+                .block(Duration.ofSeconds(5));
         assertEquals(Map.of("program_id", "do_100", "group_id", "do_g1"), c.keys.get(0));
         assertEquals(List.of("question_id", "type", "mode", "body", "max_chars", "status", "updated_on"),
                 c.fields.get(0));
@@ -401,7 +437,8 @@ class CassandraQuestionGroupRepositoryTest {
     void isLaunchedLooksForTheGroupInTheSessionPartition() {
         ReadingCassandra c = new ReadingCassandra();
         c.rows.put("rts_session_link", List.of(Map.of("group_id", "do_other"), Map.of("group_id", "do_g1")));
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         assertTrue(repo.isLaunched("do_100", "do_300", "do_g1").block(Duration.ofSeconds(5)));
         assertEquals(Map.of("program_id", "do_100", "session_id", "do_300"), c.keys.get(0));
         assertEquals(List.of("group_id"), c.fields.get(0));
@@ -417,7 +454,8 @@ class CassandraQuestionGroupRepositoryTest {
         c.rows.put("rts_question_group", List.of(ccRow,
                 Map.of("batch_id", "b1", "status", "ACTIVE"), Map.of("batch_id", "b1", "status", "ACTIVE"),
                 Map.of("batch_id", "b1", "status", "DELETED"), Map.of("batch_id", "b2", "status", "ACTIVE")));
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings());
+        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
+                c.store);
         assertEquals(2L, repo.countActiveBatchGroups("do_100", "do_300", "b1").block(Duration.ofSeconds(5)));
         assertEquals("rts_question_group", c.tables.get(0));
         assertEquals(Map.of("program_id", "do_100", "session_id", "do_300"), c.keys.get(0));

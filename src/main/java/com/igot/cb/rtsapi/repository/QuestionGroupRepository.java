@@ -92,7 +92,7 @@ public interface QuestionGroupRepository {
 
     /**
      * #3 Update, safe when several saves of one interaction arrive at once (on any pods). First the group row, only if
-     * it is still ACTIVE and its updated_on is still expectedUpdatedOn (one Cassandra lightweight transaction): of
+     * it is still ACTIVE and its updated_on is still expectedUpdatedOn (decided in Redis, InteractionStatusStore): of
      * simultaneous saves of the same version exactly one gets through. Only that one then writes the questions, in one
      * logged batch of the group's question partition: the ACTIVE ones marked DELETED, the new ones ACTIVE with the new
      * updated_on. False (nothing written) when the row had changed or was deleted. Errors: RTS_TRY_AGAIN.
@@ -101,7 +101,7 @@ public interface QuestionGroupRepository {
 
     /**
      * #3a Partial update, with the same guard as {@link #update}: the group row first (still ACTIVE and still
-     * expectedUpdatedOn, lightweight transaction), then only the save that won writes the questions in one logged batch
+     * expectedUpdatedOn, decided in Redis), then only the save that won writes the questions in one logged batch
      * of the group's question partition: edited rows changed in place (same question_id), kept rows re-stamped with the
      * new updated_on (so they stay current), added rows inserted, and every other ACTIVE row marked DELETED. False
      * (nothing written) when the row had changed or was deleted. Errors: RTS_TRY_AGAIN.
@@ -114,17 +114,17 @@ public interface QuestionGroupRepository {
             List<QuestionRow> added);
 
     /**
-     * #4 Delete (soft): status DELETED on the group row, only if it is still ACTIVE (lightweight transaction);
+     * #4 Delete (soft): status DELETED on the group row, only if it is still ACTIVE (decided in Redis);
      * questions and past results stay. False when it was already deleted. Errors: RTS_TRY_AGAIN.
      */
     Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy, Instant deletedOn);
 
     /**
      * First launch: status LOCKED on the group row, only if it is still ACTIVE and still at the version the launch read
-     * (updated_on = expectedUpdatedOn; lightweight transaction), so an update that claimed a newer version first
+     * (updated_on = expectedUpdatedOn; decided in Redis), so an update that claimed a newer version first
      * makes the lock fail instead of changing questions after it. updated_on is not touched (it versions the
-     * questions; see currentQuestions). False when it was not ACTIVE (already LOCKED by another launch, or DELETED) or
-     * was edited meanwhile: the caller reads the row again. expectedUpdatedOn null: status only. Errors: RTS_TRY_AGAIN.
+     * questions; see currentQuestions). Already LOCKED by another launch: true. False when DELETED or edited
+     * meanwhile: the caller reads the row again. expectedUpdatedOn null: status only. Errors: RTS_TRY_AGAIN.
      */
     Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn);
 

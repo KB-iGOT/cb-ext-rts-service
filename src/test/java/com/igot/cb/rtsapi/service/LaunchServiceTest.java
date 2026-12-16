@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.FakeBatchRepository;
+import com.igot.cb.rtsapi.FakeLaunchStore;
 import com.igot.cb.rtsapi.FakeLaunches;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestBatches;
@@ -57,6 +58,7 @@ class LaunchServiceTest {
     /** The library index's answer by group id (QuestionGroupLocator). */
     final Map<String, QuestionGroupLocator.Location> locations = new HashMap<>();
     final FakeLaunches launches = new FakeLaunches();
+    final FakeLaunchStore launchStore = new FakeLaunchStore();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final FakeBatchRepository batches = new FakeBatchRepository(
             (p, b) -> Mono.justOrEmpty("do_100".equals(p) ? batchRows.get(b) : null));
@@ -75,7 +77,7 @@ class LaunchServiceTest {
                     return Mono.empty();
                 }, new AccessPolicy(TestSettings.settings()), new IdGenerator(),
                 new SourceResolver(programClient, batches, groups, id -> Mono.justOrEmpty(locations.get(id)), MAPPER),
-                new SessionSchedule(batches, MAPPER));
+                new SessionSchedule(batches, MAPPER, java.time.Clock.system(Constants.BATCH_ZONE)), launchStore);
         batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of()));
         batchRows.put("b2", TestBatches.running("do_100", "b2", "someone", List.of()));
         batchRows.put("bEnded", TestBatches.ended("do_100", "bEnded", "nlt1", List.of()));
@@ -140,19 +142,61 @@ class LaunchServiceTest {
         Launched second = service.launch(nlt(), target("b1", "do_300", "g1")).block();
         assertEquals(first.rtsCode(), second.rtsCode());
         assertEquals(first.launchedOn(), second.launchedOn());
-        assertEquals(1, launches.rows.size());
+        assertEquals(1, launches.rows.size(), "written to Cassandra once, by the first launch");
         assertEquals(1, indexed.size(), "locked once");
     }
 
     @Test
-    void simultaneousLaunchesOfOneBatchSessionShareOneRow() {
-        // another pod's launch is written between this one's lock and its insert
-        launches.beforeInsert = () -> launches.rows.putIfAbsent("do_100|do_300|b1|g1",
+    void simultaneousLaunchesOfOneBatchSessionShareOneLaunch() {
+        // another pod claims the launch in Redis between this one's lock and its claim
+        launchStore.beforeClaim = () -> launchStore.launches.putIfAbsent("do_100|do_300|b1|g1",
                 new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", "do_100", "do_300", "111111", "LIVE",
                         "nlt1", V1, null, null));
         Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
-        assertEquals("111111", l.rtsCode(), "the winner's code");
-        assertEquals("nlt1", launches.rows.get("do_100|do_300|b1|g1").launchedBy());
+        assertEquals("111111", l.rtsCode(), "the winner's code, from Redis");
+        assertTrue(launches.rows.isEmpty(), "the caller that lost the claim writes nothing to Cassandra");
+    }
+
+    @Test
+    void theFirstLaunchIsClaimedInRedisUntilTheEndOfTheSessionsDay() {
+        LocalDate today = TestBatches.today();
+        sessionDay(today.toString());
+        java.time.Duration max = java.time.Duration.between(Instant.now(), today.plusDays(1)
+                .atStartOfDay(Constants.BATCH_ZONE).toInstant().plus(Constants.LAUNCH_KEY_GRACE));
+        service.launch(pc(), target("b1", "do_300", "g1")).block();
+        java.time.Duration ttl = launchStore.ttls.get("do_100|do_300|b1|g1");
+        assertTrue(ttl.compareTo(max) <= 0 && ttl.compareTo(max.minusMinutes(1)) > 0, "ttl " + ttl + " max " + max);
+        assertEquals("pc1", launchStore.launches.get("do_100|do_300|b1|g1").launchedBy());
+    }
+
+    @Test
+    void aFailedCassandraWriteTakesTheClaimBack() {
+        launches.beforeInsert = () -> {
+            throw new RtsApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "RTS_TRY_AGAIN", "x");
+        };
+        assertEquals("RTS_TRY_AGAIN", code(service.launch(pc(), target("b1", "do_300", "g1"))));
+        assertTrue(launchStore.launches.isEmpty(), "the next launch starts again");
+        launches.beforeInsert = () -> { };
+        assertEquals("LIVE", service.launch(pc(), target("b1", "do_300", "g1")).block().liveStatus());
+    }
+
+    @Test
+    void joinsReadTheLaunchFromCassandraWhenRedisNoLongerHasIt() {
+        Target t = target("b1", "do_300", "g1");
+        batches.enrolments.add("u1|do_100|b1");
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        launchStore.launches.clear();
+        Launched l = service.join(learner("u1"), t, rtsCode, false).block();
+        assertEquals("LIVE", l.liveStatus());
+    }
+
+    @Test
+    void anEndWithoutALaunchInRedisIsStillRecorded() {
+        Target t = target("b1", "do_300", "g1");
+        service.launch(pc(), t).block();
+        launchStore.launches.clear();
+        assertTrue(service.end(t, "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 2).block());
+        assertEquals("ENDED", launches.rows.get("do_100|do_300|b1|g1").liveStatus());
     }
 
     @Test
@@ -566,6 +610,7 @@ class LaunchServiceTest {
             assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
                     "blank or unreadable day: not restricted");
             launches.rows.clear();
+            launchStore.launches.clear();
         }
         batches.attributes.remove("do_100|b2");
         assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
@@ -605,8 +650,8 @@ class LaunchServiceTest {
     @Test
     void anEndedRunWithoutAnyDayHasThePlainMessage() {
         Target t = target("b1", "do_300", "g1");
-        launches.rows.put(FakeLaunches.key("do_100", "do_300", "b1", "g1"), new LaunchRepository.Launch("do_100",
-                "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc1", Instant.now(), null, null));
+        launchStore.launches.put(FakeLaunches.key("do_100", "do_300", "b1", "g1"), new LaunchRepository.Launch(
+                "do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc1", Instant.now(), null, null));
         Launched l = service.launch(pc(), t).block();
         assertEquals("RTS_RUN_ENDED", l.liveStatus());
         assertEquals("This live interaction has ended", l.message());
@@ -614,8 +659,9 @@ class LaunchServiceTest {
 
 
     @Test
-    void aRunThatEndedJustBeforeOurInsertIsReportedEnded() {
-        launches.beforeInsert = () -> launches.rows.putIfAbsent(FakeLaunches.key("do_100", "do_300", "b1", "g1"),
+    void aRunThatEndedJustBeforeOurClaimIsReportedEnded() {
+        launchStore.beforeClaim = () -> launchStore.launches.putIfAbsent(
+                FakeLaunches.key("do_100", "do_300", "b1", "g1"),
                 new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc9",
                         Instant.now(), Instant.parse("2026-12-15T10:00:00Z"), "COORDINATOR_LEFT"));
         Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();

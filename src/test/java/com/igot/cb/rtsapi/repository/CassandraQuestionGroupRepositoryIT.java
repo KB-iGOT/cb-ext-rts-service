@@ -38,7 +38,7 @@ class CassandraQuestionGroupRepositoryIT {
                 new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048), null, null);
         CassandraSessionProvider sessions = new CassandraSessionProvider(s);
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(
-                new CassandraOperationImpl(sessions), s);
+                new CassandraOperationImpl(sessions), s, new FakeInteractionStatusStore());
         IdGenerator ids = new IdGenerator();
         String groupId = ids.groupId();
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);

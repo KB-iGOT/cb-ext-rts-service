@@ -80,6 +80,23 @@ public final class RedisKeys {
         return "rts:room:{" + rk + "}";
     }
 
+    /**
+     * string: the launch of one interaction in one batch session, as JSON (LaunchStore). Written once by SET NX at
+     * the first LAUNCH (the caller that gets true writes rts_session_link), ended once; lives until the session's day
+     * is over.
+     */
+    public static String launch(String rk) {
+        return survey(rk) + "launch";
+    }
+
+    /**
+     * hash: status (ACTIVE, LOCKED, DELETED) and version (updated_on, epoch ms) of one live interaction (question
+     * group), changed only by redis/interaction-status.lua, before the matching plain write to rts_question_group.
+     */
+    public static String interactionStatus(String groupId) {
+        return "rts:interaction:" + groupId;
+    }
+
     // ---------------------------------------------------------------- service-wide
 
     /** zset: roomKey -> oldest unsent Kafka event (every pod's retry loop). */

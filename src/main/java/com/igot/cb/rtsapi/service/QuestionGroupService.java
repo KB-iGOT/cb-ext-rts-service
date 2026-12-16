@@ -332,7 +332,7 @@ public class QuestionGroupService {
     /**
      * #4 Delete (soft): status DELETED; questions and past results stay. Deleting an already deleted interaction
      * returns the same result (safe to retry), also when two deletes arrive at once (the row changes only while still
-     * ACTIVE, a Cassandra lightweight transaction). Checks: ids → Content Creator of the program → exists (404) → not
+     * ACTIVE, decided in Redis). Checks: ids → Content Creator of the program → exists (404) → not
      * launched (409 RTS_GROUP_LOCKED). The portal removes it from the session's sessionResources itself.
      */
     public Mono<Map<String, Object>> delete(RequestUser user, String programId, String sessionId, String groupId) {

@@ -31,11 +31,15 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     static final List<String> GROUP_KEY_FIELDS = List.of(Constants.SESSION_ID, Constants.GROUP_ID);
 
     private final CassandraOperation cassandra;
+    /** Status and version of each interaction, decided in Redis (no lightweight transaction in Cassandra). */
+    private final InteractionStatusStore statuses;
     private final String keyspace;
 
-    public CassandraQuestionGroupRepository(CassandraOperation cassandra, RtsApiSettings settings) {
+    public CassandraQuestionGroupRepository(CassandraOperation cassandra, RtsApiSettings settings,
+            InteractionStatusStore statuses) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
+        this.statuses = statuses;
     }
 
     @Override
@@ -105,9 +109,9 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     /**
-     * Claims the new version on the group row (lightweight transaction): title, description, updated_by, updated_on,
-     * only if the row is still ACTIVE and still at expectedUpdatedOn. A logged batch can't carry the condition here: a
-     * conditional batch must stay in one partition, and the questions are in another table.
+     * Claims the new version in Redis ({@link InteractionStatusStore#claimVersion}: still ACTIVE and at
+     * expectedUpdatedOn), then writes it on the group row with a plain UPDATE: title, description, updated_by,
+     * updated_on. No lightweight transaction.
      */
     private Mono<Boolean> claimVersion(GroupChange c, Instant expectedUpdatedOn) {
         Map<String, Object> group = new LinkedHashMap<>();
@@ -115,11 +119,19 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         group.put(Constants.DESCRIPTION, c.description());
         group.put(Constants.UPDATED_BY, c.updatedBy());
         group.put(Constants.UPDATED_ON, c.updatedOn());
-        Map<String, Object> expected = new LinkedHashMap<>();
-        expected.put(Constants.UPDATED_ON, expectedUpdatedOn);
-        expected.put(Constants.STATUS, Constants.STATUS_ACTIVE);
-        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, group,
-                groupKey(c.programId(), c.sessionId(), c.groupId()), expected);
+        return statuses.claimVersion(c.groupId(), expectedUpdatedOn, c.updatedOn())
+                .flatMap(claimed -> !claimed ? Mono.just(false)
+                        : written(c.groupId(), cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                                group, groupKey(c.programId(), c.sessionId(), c.groupId()))));
+    }
+
+    /**
+     * The plain write that follows a change decided in Redis: true when written; when it fails the status is dropped
+     * from Redis (seeded again from Cassandra next time) and the error is passed on.
+     */
+    private Mono<Boolean> written(String groupId, Mono<?> write) {
+        return write.then(Mono.just(true))
+                .onErrorResume(e -> statuses.forget(groupId).then(Mono.error(e)));
     }
 
     /**
@@ -209,19 +221,19 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         set.put(Constants.STATUS, Constants.STATUS_DELETED);
         set.put(Constants.UPDATED_BY, deletedBy);
         set.put(Constants.UPDATED_ON, deletedOn);
-        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
-                groupKey(programId, sessionId, groupId), Map.of(Constants.STATUS, Constants.STATUS_ACTIVE));
+        return statuses.markDeleted(groupId)
+                .flatMap(changed -> !changed ? Mono.just(false)
+                        : written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
+                                groupKey(programId, sessionId, groupId))));
     }
 
     @Override
     public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
-        Map<String, Object> expected = new LinkedHashMap<>();
-        expected.put(Constants.STATUS, Constants.STATUS_ACTIVE);
-        if (expectedUpdatedOn != null) {
-            expected.put(Constants.UPDATED_ON, expectedUpdatedOn);
-        }
-        return cassandra.updateRecordIf(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
-                Map.of(Constants.STATUS, Constants.STATUS_LOCKED), groupKey(programId, sessionId, groupId), expected);
+        return statuses.lock(groupId, expectedUpdatedOn)
+                .flatMap(locked -> !locked ? Mono.just(false)
+                        : written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                                Map.of(Constants.STATUS, Constants.STATUS_LOCKED),
+                                groupKey(programId, sessionId, groupId))));
     }
 
     private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {
