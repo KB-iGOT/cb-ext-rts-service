@@ -429,7 +429,12 @@ public final class Constants {
     public static final String KEY_RTS_CODE = "rtsCode";
     public static final String KEY_LAUNCHED_BY = "launchedBy";
     public static final String KEY_ENDED_BY = "endedBy";
-    /** A launch's Redis key lives until this long after the end of its session's day (or of the batch's last day). */
+    /**
+     * A launch's Redis key lives this long when the session's day is known: launch is allowed only on that day, so 24h
+     * from any launch time outlives every LAUNCH that could follow.
+     */
+    public static final Duration LAUNCH_KEY_TTL = Duration.ofDays(1);
+    /** Without a session day, a launch's Redis key lives until this long after the end of the batch's last day. */
     public static final Duration LAUNCH_KEY_GRACE = Duration.ofHours(1);
     /** How long an interaction's status stays in Redis after its last change (it is seeded again from Cassandra). */
     public static final Duration INTERACTION_STATUS_TTL = Duration.ofDays(30);

@@ -158,14 +158,10 @@ class LaunchServiceTest {
     }
 
     @Test
-    void theFirstLaunchIsClaimedInRedisUntilTheEndOfTheSessionsDay() {
-        LocalDate today = TestBatches.today();
-        sessionDay(today.toString());
-        java.time.Duration max = java.time.Duration.between(Instant.now(), today.plusDays(1)
-                .atStartOfDay(Constants.BATCH_ZONE).toInstant().plus(Constants.LAUNCH_KEY_GRACE));
+    void theFirstLaunchIsClaimedInRedisForADayWhenTheSessionsDayIsKnown() {
+        sessionDay(TestBatches.today().toString());
         service.launch(pc(), target("b1", "do_300", "g1")).block();
-        java.time.Duration ttl = launchStore.ttls.get("do_100|do_300|b1|g1");
-        assertTrue(ttl.compareTo(max) <= 0 && ttl.compareTo(max.minusMinutes(1)) > 0, "ttl " + ttl + " max " + max);
+        assertEquals(Constants.LAUNCH_KEY_TTL, launchStore.ttls.get("do_100|do_300|b1|g1"));
         assertEquals("pc1", launchStore.launches.get("do_100|do_300|b1|g1").launchedBy());
     }
 

@@ -73,17 +73,18 @@ class SessionScheduleTest {
     }
 
     @Test
-    void aLaunchKeyLivesUntilAnHourAfterTheSessionsDayElseTheBatchsLastDay() {
+    void aLaunchKeyLivesADayWhenTheSessionsDayIsKnownElseUntilAnHourAfterTheBatchsLastDay() {
         // now = 2026-12-16 01:30 IST
-        assertEquals(java.time.Duration.parse("PT23H30M"),
+        assertEquals(java.time.Duration.ofDays(1),
                 schedule.launchTtl(Optional.of(LocalDate.parse("2026-12-16")), LocalDate.parse("2026-12-31")),
-                "until 2026-12-17 01:00 IST");
+                "session day known: 24h");
         assertEquals(java.time.Duration.parse("PT47H30M"),
                 schedule.launchTtl(Optional.empty(), LocalDate.parse("2026-12-17")),
                 "no session day: the batch's last day");
         assertEquals(java.time.Duration.ofDays(7), schedule.launchTtl(Optional.empty(), null), "neither: the maximum");
         assertEquals(Constants.LAUNCH_KEY_GRACE,
-                schedule.launchTtl(Optional.of(LocalDate.parse("2026-12-10")), null), "never less than the grace");
+                schedule.launchTtl(Optional.empty(), LocalDate.parse("2026-12-10")),
+                "batch ended: never less than the grace");
     }
 
 }

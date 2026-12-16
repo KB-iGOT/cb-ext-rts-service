@@ -53,16 +53,19 @@ public class SessionSchedule {
     }
 
     /**
-     * How long a launch's Redis key lives: until {@link Constants#LAUNCH_KEY_GRACE} after the end of the session's day,
-     * else of the batch's last day (launch is refused after either, so the key outlives every LAUNCH that could
-     * follow), else rtsapi.launch.redis-ttl-max. Never less than the grace.
+     * How long a launch's Redis key lives: {@link Constants#LAUNCH_KEY_TTL} (24h) when the session's day is known
+     * (launch is refused after that day, so the key outlives every LAUNCH that could follow); else until
+     * {@link Constants#LAUNCH_KEY_GRACE} after the end of the batch's last day (never less than the grace); else
+     * rtsapi.launch.redis-ttl-max.
      */
     public Duration launchTtl(Optional<LocalDate> sessionDay, LocalDate batchEnd) {
-        Optional<LocalDate> lastDay = sessionDay.or(() -> Optional.ofNullable(batchEnd));
-        if (lastDay.isEmpty()) {
+        if (sessionDay.isPresent()) {
+            return Constants.LAUNCH_KEY_TTL;
+        }
+        if (batchEnd == null) {
             return launchTtlMax;
         }
-        Instant until = lastDay.get().plusDays(1).atStartOfDay(Constants.BATCH_ZONE).toInstant()
+        Instant until = batchEnd.plusDays(1).atStartOfDay(Constants.BATCH_ZONE).toInstant()
                 .plus(Constants.LAUNCH_KEY_GRACE);
         Duration ttl = Duration.between(clock.instant(), until);
         return ttl.compareTo(Constants.LAUNCH_KEY_GRACE) < 0 ? Constants.LAUNCH_KEY_GRACE : ttl;
