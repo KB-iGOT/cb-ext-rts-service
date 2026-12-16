@@ -18,7 +18,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import com.igot.cb.redis.RtsSessionRedis;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.publisher.Mono;
 
@@ -46,8 +45,6 @@ class RtsApiContextTest {
                 .withBean(RtsSettings.class, () -> new RtsSettings(null, null, null, null,
                         new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws"), null))
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
-                // the RTS session Redis lives outside com.igot.cb.rtsapi; mocked so nothing connects
-                .withBean(RtsSessionRedis.class, () -> mock(RtsSessionRedis.class))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(QuestionGroupController.class);

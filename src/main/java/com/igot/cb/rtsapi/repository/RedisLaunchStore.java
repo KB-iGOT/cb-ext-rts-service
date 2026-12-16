@@ -6,7 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.igot.cb.redis.LuaScripts;
 import com.igot.cb.redis.RedisKeys;
-import com.igot.cb.redis.RtsSessionRedis;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
@@ -17,14 +16,13 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * {@link LaunchStore} in the RTS session Redis ({@link RtsSessionRedis}): key {@link RedisKeys#launch} (by the run's room key), value the launch as JSON with
+ * {@link LaunchStore} in the service's Redis ({@link com.igot.cb.redis.RtsSessionRedisConfig}): key {@link RedisKeys#launch} (by the run's room key), value the launch as JSON with
  * times in epoch ms. claim = SET NX PX; end = resources/redis/launch-end.lua (one atomic step).
  */
 @Component
@@ -36,12 +34,7 @@ public class RedisLaunchStore implements LaunchStore {
     private final ReactiveStringRedisTemplate redis;
     private final ObjectMapper mapper;
 
-    @Autowired
-    public RedisLaunchStore(RtsSessionRedis redis, ObjectMapper mapper) {
-        this(redis.template(), mapper);
-    }
-
-    RedisLaunchStore(ReactiveStringRedisTemplate redis, ObjectMapper mapper) {
+    public RedisLaunchStore(ReactiveStringRedisTemplate redis, ObjectMapper mapper) {
         this.redis = redis;
         this.mapper = mapper;
     }

@@ -145,6 +145,6 @@ class RedisTwoPodsTest {
         // command-line args win over application.properties
         return new SpringApplicationBuilder(WebSocketPocApplication.class).run(
                 "--server.port=0", "--pod.name=" + name, "--rts.room.max-participants=3",
-                "--spring.data.redis.host=localhost", "--spring.data.redis.port=6379");
+                "--rts.session.redis.host=localhost", "--rts.session.redis.port=6379");
     }
 }

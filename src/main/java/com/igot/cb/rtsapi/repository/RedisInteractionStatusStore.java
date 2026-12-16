@@ -2,14 +2,12 @@ package com.igot.cb.rtsapi.repository;
 
 import com.igot.cb.redis.LuaScripts;
 import com.igot.cb.redis.RedisKeys;
-import com.igot.cb.redis.RtsSessionRedis;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import java.time.Instant;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -27,12 +25,7 @@ public class RedisInteractionStatusStore implements InteractionStatusStore {
 
     private final ReactiveStringRedisTemplate redis;
 
-    @Autowired
-    public RedisInteractionStatusStore(RtsSessionRedis redis) {
-        this(redis.template());
-    }
-
-    RedisInteractionStatusStore(ReactiveStringRedisTemplate redis) {
+    public RedisInteractionStatusStore(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 
