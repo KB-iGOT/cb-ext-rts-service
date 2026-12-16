@@ -224,4 +224,26 @@ class ValidateControllerTest {
         return new com.google.zxing.qrcode.QRCodeReader()
                 .decode(new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(src))).getText();
     }
+
+    @Test
+    void aClosedRunIs200WithItsStatusAndMessageOnlyAndNoPass() throws Exception {
+        access = (who, ids, ask) -> Mono.just(SessionAccess.Access.closed("RTS_RUN_ENDED",
+                "This live interaction ended on 14 Dec 2026"));
+        JsonNode r = post("/rts/v1/live-interaction/connect", BODY_JOIN, 200);
+        assertEquals("SUCCESSFUL", r.at("/params/status").asText());
+        assertEquals("OK", r.at("/responseCode").asText());
+        assertEquals("RTS_RUN_ENDED", r.at("/result/liveStatus").asText());
+        assertEquals("This live interaction ended on 14 Dec 2026", r.at("/result/message").asText());
+        assertEquals(2, r.at("/result").size(), "liveStatus and message only");
+        assertTrue(passes.isEmpty(), "no pass");
+    }
+
+    @Test
+    void theAuthorizationHeaderIsUsedWithoutTheUserToken() {
+        client.post().uri("/rts/v1/live-interaction/connect").header("Authorization", "Bearer good")
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(BODY_LAUNCH)
+                .exchange().expectStatus().isOk();
+        assertEquals("Bearer good", asks.get(0).token());
+    }
+
 }

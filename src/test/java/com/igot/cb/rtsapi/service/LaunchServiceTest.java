@@ -601,5 +601,27 @@ class LaunchServiceTest {
         }
     }
 
+
+    @Test
+    void anEndedRunWithoutAnyDayHasThePlainMessage() {
+        Target t = target("b1", "do_300", "g1");
+        launches.rows.put(FakeLaunches.key("do_100", "do_300", "b1", "g1"), new LaunchRepository.Launch("do_100",
+                "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc1", Instant.now(), null, null));
+        Launched l = service.launch(pc(), t).block();
+        assertEquals("RTS_RUN_ENDED", l.liveStatus());
+        assertEquals("This live interaction has ended", l.message());
+    }
+
+
+    @Test
+    void aRunThatEndedJustBeforeOurInsertIsReportedEnded() {
+        launches.beforeInsert = () -> launches.rows.putIfAbsent(FakeLaunches.key("do_100", "do_300", "b1", "g1"),
+                new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc9",
+                        Instant.now(), Instant.parse("2026-12-15T10:00:00Z"), "COORDINATOR_LEFT"));
+        Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
+        assertEquals("RTS_RUN_ENDED", l.liveStatus());
+        assertEquals("This live interaction ended on 15 Dec 2026", l.message());
+    }
+
     /** rts_session_link with the Cassandra semantics: insert if absent, end only while LIVE. */
 }

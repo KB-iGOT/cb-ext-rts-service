@@ -128,12 +128,22 @@ public class LaunchService {
                 .flatMap(batch -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                         .map(Optional::of)
                         .defaultIfEmpty(Optional.empty()))
-                .flatMap(existing -> existing.isEmpty()
-                        ? onSessionDay(t, () -> launchNow(user, t))
-                        : Constants.LIVE_STATUS_ENDED.equals(existing.get().liveStatus())
-                                ? ended(Constants.ROLE_COORDINATOR, t, existing.get())
-                                : launchNow(user, t))
+                .flatMap(existing -> launchOrReport(user, t, existing.orElse(null)))
                 .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
+    }
+
+    /**
+     * Not launched yet: launch on the session's day only. Launched and ended: RTS_RUN_ENDED. Launched and running: that
+     * launch.
+     */
+    private Mono<Launched> launchOrReport(RequestUser user, Target t, Launch existing) {
+        if (existing == null) {
+            return onSessionDay(t, () -> launchNow(user, t));
+        }
+        if (Constants.LIVE_STATUS_ENDED.equals(existing.liveStatus())) {
+            return ended(Constants.ROLE_COORDINATOR, t, existing);
+        }
+        return launchNow(user, t);
     }
 
     private Mono<Launched> launchNow(RequestUser user, Target t) {
