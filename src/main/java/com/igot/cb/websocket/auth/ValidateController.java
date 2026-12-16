@@ -158,7 +158,7 @@ public class ValidateController {
     /** Nothing to join or launch (ended, or outside the session's day): 200, liveStatus and message only, no pass. */
     private static ResponseEntity<Map<String, Object>> closed(IdentityVerifier.Identity who, RoomKeys.Ids ids,
             String action, SessionAccess.Access a, String msgId) {
-        log.info("No pass for {} in room {} ({}): {}", who.userId(), ids.roomKey(), action, a.liveStatus());
+        log.info("No pass for {} in {} ({}): {}", who.userId(), ids, action, a.liveStatus());
         return ResponseEntity.ok(envelope(msgId, "OK", null, null,
                 map(Constants.KEY_LIVE_STATUS, a.liveStatus(), Constants.KEY_MESSAGE, a.message())));
     }
