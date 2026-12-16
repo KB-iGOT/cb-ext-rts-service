@@ -1,6 +1,8 @@
 package com.igot.cb.rtsapi.common;
 
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import java.util.List;
 
 /**
@@ -151,6 +153,13 @@ public final class Constants {
     public static final String LIVE_STATUS_NOT_STARTED = "NOT_STARTED";
     public static final String LIVE_STATUS_LIVE = "LIVE";
     public static final String LIVE_STATUS_ENDED = "ENDED";
+    /**
+     * #14 connect: the run can't be joined or launched, answered 200 with only liveStatus and message (no pass): it has
+     * ended, its session's day hasn't come yet, or its session's day has passed without a launch.
+     */
+    public static final String LIVE_STATUS_RUN_ENDED = "RTS_RUN_ENDED";
+    public static final String LIVE_STATUS_SESSION_NOT_STARTED = "RTS_SESSION_NOT_STARTED";
+    public static final String LIVE_STATUS_SESSION_EXPIRED = "RTS_SESSION_EXPIRED";
 
     // ── Elasticsearch ──────────
     public static final String ES_DOC_PATH = "/{index}/_doc/{id}";
@@ -205,6 +214,11 @@ public final class Constants {
     public static final String MSG_GROUP_NOT_IN_BATCH = "This interaction belongs to another batch";
     public static final String MSG_RUN_ENDED = "This live interaction has ended";
     public static final String MSG_NOT_LIVE = "This live interaction hasn't started yet";
+    /** #14 connect messages; %s = the session's day (SESSION_DAY_FORMAT). */
+    public static final String MSG_RUN_ENDED_ON = "This live interaction ended on %s";
+    public static final String MSG_SESSION_STARTS_ON = "This live interaction will start on %s";
+    public static final String MSG_SESSION_EXPIRED_ON =
+            "This live interaction was scheduled on %s and can no longer be started";
     public static final String MSG_INVALID_CODE = "The join code is not correct";
     public static final String MSG_NOT_ENROLLED = "You are not enrolled in this batch";
     public static final String MSG_STAGE_COORDINATORS_ONLY = "Stage View is for coordinators";
@@ -408,6 +422,7 @@ public final class Constants {
     public static final int MAX_REPORT_WORD_LENGTH = 100;
     public static final String MEDIA_TYPE_CSV = "text/csv;charset=UTF-8";
     public static final String KEY_LIVE_STATUS = "liveStatus";
+    public static final String KEY_MESSAGE = "message";
     public static final String KEY_LAUNCHED_ON = "launchedOn";
     public static final String KEY_ENDED_ON = "endedOn";
     public static final String KEY_END_REASON = "endReason";
@@ -464,6 +479,11 @@ public final class Constants {
     public static final String BATCH_ATTRIBUTES = "batch_attributes";
     public static final String BATCH_SESSION_DETAILS_V2 = "sessionDetails_v2";
     public static final String BATCH_SESSION_RESOURCES = "resources";
+    /** Day of a sessionDetails_v2 entry ("yyyy-MM-dd", a day in BATCH_ZONE); a live interaction launches on it only. */
+    public static final String BATCH_SESSION_START_DATE = "startDate";
+    /** The session's day as shown in #14 connect messages, e.g. "15 Dec 2026". */
+    public static final DateTimeFormatter SESSION_DAY_FORMAT =
+            DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH);
     /** Keys of a resource entry, as the portal writes them when an interaction is linked from elsewhere. */
     public static final String RESOURCE_SOURCE_PROGRAM_ID = "sourceProgramId";
     public static final String RESOURCE_SOURCE_SESSION_ID = "sourceSessionId";

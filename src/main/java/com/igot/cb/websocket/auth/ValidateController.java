@@ -36,9 +36,10 @@ import reactor.core.scheduler.Schedulers;
 /**
  * #14 validate (Tech Design 4.4, 7.5), in the REST module of this service: called before every WebSocket connection
  * and reconnection. Checks the caller's token, then {@link SessionAccess} (batch, session, link row, role or
- * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. The WebSocket module accepts only
- * that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body (portal:
- * /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
+ * enrolment; LAUNCH sets LIVE once), writes a one-time pass to Redis and returns it. When there is nothing to join or
+ * launch (ended, or outside the session's day) it answers 200 with liveStatus and message only, and no pass. The
+ * WebSocket module accepts only that pass. Path: {@code POST /rts/v1/live-interaction/connect}, ids in the body
+ * (portal: /apis/proxies/v8/rts/v1/… through uiproxy; app: /api/rts/v1/… through Kong).
  */
 @RestController
 public class ValidateController {
@@ -106,51 +107,85 @@ public class ValidateController {
 
     private Mono<ResponseEntity<Map<String, Object>>> validate(String programId, String batchId, String sessionId,
             String groupId, String userToken, String authorization, ValidateRequest.Body req, String msgId) {
-        String action = req.action() == null ? AuthStore.JOIN : req.action().toUpperCase();
-        String view = req.view() == null ? AuthStore.DECK : req.view().toUpperCase();
+        String action = upperOr(req.action(), AuthStore.JOIN);
+        String view = upperOr(req.view(), AuthStore.DECK);
         RoomKeys.Ids ids = new RoomKeys.Ids(programId, batchId, sessionId, groupId);
-        if (!validId(programId) || !validId(batchId) || !validId(sessionId) || !validId(groupId)
-                || !ACTIONS.contains(action)
-                || (req.rtsCode() != null && !CODE.matcher(req.rtsCode()).matches())
-                || !(AuthStore.DECK.equals(view) || AuthStore.STAGE.equals(view))) {
+        if (!wellFormed(ids, action, view, req.rtsCode())) {
             return Mono.just(error(new RtsError("RTS_INVALID_REQUEST",
                     "action must be LAUNCH or JOIN, view DECK or STAGE; ids and rtsCode well formed"), msgId));
         }
-        String token = userToken != null && !userToken.isBlank() ? "Bearer " + userToken.trim() : authorization;
+        String token = bearer(userToken, authorization);
         return identity.verify(token)
-                .flatMap(who -> limits(who, ids, action, req.rtsCode())
-                        .then(Mono.defer(() -> access.check(who, ids, new SessionAccess.Ask(action, view,
-                                req.rtsCode(), token))))
-                        .onErrorResume(RtsError.class, e -> ErrorCodes.INVALID_CODE.equals(e.code)
-                                ? limiter.recordWrongCode(who.userId(), ids.roomKey()).then(Mono.error(e))
-                                : Mono.error(e))
-                        .flatMap(a -> {
-                    String roomKey = ids.roomKey();
-                    String passView = AuthStore.COORDINATOR.equals(a.role()) ? view : AuthStore.DECK;
-                    Pass p = new Pass(who.userId(), who.name(), a.role(), passView, programId, batchId, sessionId,
-                            groupId, roomKey);
-                    String qrData = qrData(ids, a.rtsCode());
-                    return Mono.zip(passes.issue(p), qrImage(qrData)).map(t -> {
-                        String pass = t.getT1();
-                        String qrImage = t.getT2().isEmpty() ? null : t.getT2();
-                        log.info("Pass for {} as {} {} in room {} ({})", who.userId(), a.role(), passView, roomKey,
-                                action);
-                        return ResponseEntity.ok(envelope(msgId, "OK", null, null, map("pass", pass,
-                                "expiresIn", passes.passTtl().toSeconds(), "wsUrl", settings.auth().wsUrl(),
-                                "role", a.role(), "view", passView, "liveStatus", a.liveStatus(),
-                                "launchedOn", a.launchedOn() == null ? null : Instant.ofEpochMilli(a.launchedOn())
-                                        .toString(),
-                                "userName", who.name(), "roomKey", roomKey, "title", a.title(),
-                                "qrData", qrData, "qrImage", qrImage, "rtsCode", a.rtsCode(),
-                                "updatedOn", a.updatedOn() == null ? null : Instant.ofEpochMilli(a.updatedOn())
-                                        .toString())));
-                    });
-                }))
+                .flatMap(who -> checkAccess(who, ids, action, view, req.rtsCode(), token)
+                        .flatMap(a -> a.isClosed()
+                                ? Mono.just(closed(who, ids, action, a, msgId))
+                                : withPass(who, ids, action, view, a, msgId)))
                 .onErrorResume(RtsError.class, e -> Mono.just(error(e, msgId)))
                 .onErrorResume(e -> {
                     log.warn("Validate for {} failed: {}", ids.roomKey(), e.toString());
                     return Mono.just(error(new RtsError("RTS_TRY_AGAIN", "Temporary problem, please retry"), msgId));
                 });
+    }
+
+    private static String upperOr(String value, String fallback) {
+        return value == null ? fallback : value.toUpperCase();
+    }
+
+    /** All four ids, the action, the view and (when sent) the 6-digit code are well formed. */
+    private static boolean wellFormed(RoomKeys.Ids ids, String action, String view, String rtsCode) {
+        boolean idsOk = validId(ids.programId()) && validId(ids.batchId()) && validId(ids.sessionId())
+                && validId(ids.groupId());
+        boolean codeOk = rtsCode == null || CODE.matcher(rtsCode).matches();
+        boolean viewOk = AuthStore.DECK.equals(view) || AuthStore.STAGE.equals(view);
+        return idsOk && ACTIONS.contains(action) && codeOk && viewOk;
+    }
+
+    /** The portal's x-authenticated-user-token as a bearer token, else the Authorization header. */
+    private static String bearer(String userToken, String authorization) {
+        return userToken != null && !userToken.isBlank() ? "Bearer " + userToken.trim() : authorization;
+    }
+
+    /** Limits, then the session checks; a wrong join code is counted towards the lockout. */
+    private Mono<SessionAccess.Access> checkAccess(IdentityVerifier.Identity who, RoomKeys.Ids ids, String action,
+            String view, String rtsCode, String token) {
+        return limits(who, ids, action, rtsCode)
+                .then(Mono.defer(() -> access.check(who, ids, new SessionAccess.Ask(action, view, rtsCode, token))))
+                .onErrorResume(RtsError.class, e -> ErrorCodes.INVALID_CODE.equals(e.code)
+                        ? limiter.recordWrongCode(who.userId(), ids.roomKey()).then(Mono.error(e))
+                        : Mono.error(e));
+    }
+
+    /** Nothing to join or launch (ended, or outside the session's day): 200, liveStatus and message only, no pass. */
+    private static ResponseEntity<Map<String, Object>> closed(IdentityVerifier.Identity who, RoomKeys.Ids ids,
+            String action, SessionAccess.Access a, String msgId) {
+        log.info("No pass for {} in {} ({}): {}", who.userId(), ids, action, a.liveStatus());
+        return ResponseEntity.ok(envelope(msgId, "OK", null, null,
+                map(Constants.KEY_LIVE_STATUS, a.liveStatus(), Constants.KEY_MESSAGE, a.message())));
+    }
+
+    /** The one-time pass, with the launch's state, code and QR (coordinators). */
+    private Mono<ResponseEntity<Map<String, Object>>> withPass(IdentityVerifier.Identity who, RoomKeys.Ids ids,
+            String action, String view, SessionAccess.Access a, String msgId) {
+        String roomKey = ids.roomKey();
+        String passView = AuthStore.COORDINATOR.equals(a.role()) ? view : AuthStore.DECK;
+        Pass p = new Pass(who.userId(), who.name(), a.role(), passView, ids.programId(), ids.batchId(),
+                ids.sessionId(), ids.groupId(), roomKey);
+        String qrData = qrData(ids, a.rtsCode());
+        return Mono.zip(passes.issue(p), qrImage(qrData)).map(t -> {
+            String qrImage = t.getT2().isEmpty() ? null : t.getT2();
+            log.info("Pass for {} as {} {} in room {} ({})", who.userId(), a.role(), passView, roomKey, action);
+            return ResponseEntity.ok(envelope(msgId, "OK", null, null, map("pass", t.getT1(),
+                    "expiresIn", passes.passTtl().toSeconds(), "wsUrl", settings.auth().wsUrl(),
+                    "role", a.role(), "view", passView, "liveStatus", a.liveStatus(),
+                    "launchedOn", iso(a.launchedOn()), "userName", who.name(), "roomKey", roomKey,
+                    "title", a.title(), "qrData", qrData, "qrImage", qrImage, "rtsCode", a.rtsCode(),
+                    "updatedOn", iso(a.updatedOn()))));
+        });
+    }
+
+    /** Epoch ms as an ISO-8601 instant; null stays null. */
+    private static String iso(Long epochMillis) {
+        return epochMillis == null ? null : Instant.ofEpochMilli(epochMillis).toString();
     }
 
     /**
@@ -214,7 +249,7 @@ public class ValidateController {
             case ErrorCodes.UNAUTHORIZED -> HttpStatus.UNAUTHORIZED;
             case ErrorCodes.FORBIDDEN, ErrorCodes.NOT_ENROLLED -> HttpStatus.FORBIDDEN;
             case ErrorCodes.NOT_FOUND -> HttpStatus.NOT_FOUND;
-            case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.RUN_ENDED, ErrorCodes.BATCH_CLOSED,
+            case ErrorCodes.SESSION_NOT_LIVE, ErrorCodes.BATCH_CLOSED,
                     ErrorCodes.BATCH_NOT_STARTED, ErrorCodes.GROUP_DELETED, ErrorCodes.CONFLICT -> HttpStatus.CONFLICT;
             case ErrorCodes.TRY_AGAIN -> HttpStatus.SERVICE_UNAVAILABLE;
             case ErrorCodes.TOO_MANY_REQUESTS -> HttpStatus.TOO_MANY_REQUESTS;

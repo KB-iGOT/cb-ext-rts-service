@@ -45,6 +45,9 @@ public class CassandraSessionAccess implements SessionAccess {
     }
 
     private static Access toAccess(Launched l) {
+        if (l.isClosed()) {
+            return Access.closed(l.liveStatus(), l.message());
+        }
         return new Access(l.role(), l.liveStatus(), millis(l.launchedOn()), l.rtsCode(), millis(l.updatedOn()),
                 l.title() == null || l.title().isEmpty() ? null : l.title());
     }

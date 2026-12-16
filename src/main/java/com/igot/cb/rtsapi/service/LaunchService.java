@@ -20,7 +20,10 @@ import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -32,7 +35,8 @@ import reactor.core.publisher.Mono;
  * <ul>
  * <li>LAUNCH (Program Coordinator, or trainer with rights on the batch): the group is LOCKED at its first launch in any
  * batch (no more update or delete), then one rts_session_link row is written for this batch session with a 6-digit
- * code (INSERT … IF NOT EXISTS). Launching again returns the same launch; after it has ended: 409.</li>
+ * code (INSERT … IF NOT EXISTS), on the session's day in the batch only. Launching again returns the same launch;
+ * after it has ended: RTS_RUN_ENDED (200, no pass).</li>
  * <li>JOIN: a coordinator / trainer with rights on the batch gets the launch's state and code (Deck or Stage View);
  * other coordinators / trainers of the program may only watch in Stage View (read only, no code); a learner must be
  * enrolled in the batch, the launch LIVE and the code right.</li>
@@ -51,7 +55,24 @@ public class LaunchService {
      * interaction's.
      */
     public record Launched(String role, String liveStatus, Instant launchedOn, String rtsCode, Instant updatedOn,
-            String title) {
+            String title, String message) {
+
+        public Launched(String role, String liveStatus, Instant launchedOn, String rtsCode, Instant updatedOn,
+                String title) {
+            this(role, liveStatus, launchedOn, rtsCode, updatedOn, title, null);
+        }
+
+        /**
+         * Nothing to join or launch (RTS_RUN_ENDED, RTS_SESSION_NOT_STARTED, RTS_SESSION_EXPIRED): #14 answers 200 with
+         * only liveStatus and message, and no pass.
+         */
+        static Launched closed(String role, String liveStatus, String message) {
+            return new Launched(role, liveStatus, null, null, null, null, message);
+        }
+
+        public boolean isClosed() {
+            return message != null;
+        }
     }
 
     /** The batch session (where it runs) and the group of a LAUNCH / JOIN. */
@@ -68,10 +89,12 @@ public class LaunchService {
     private final IdGenerator ids;
     /** The interaction of a run, also one linked from another program ("Use existing"). */
     private final SourceResolver sources;
+    /** The session's day in the batch (launch on that day only) and today. */
+    private final SessionSchedule schedule;
 
     public LaunchService(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, CoordinatorClient coordinators, BatchRepository batches,
             QuestionGroupRepository groups, LaunchRepository launches, QuestionGroupIndexer indexer,
-            AccessPolicy access, IdGenerator ids, SourceResolver sources) {
+            AccessPolicy access, IdGenerator ids, SourceResolver sources, SessionSchedule schedule) {
         this.programs = programs;
         this.coordinators = coordinators;
         this.batches = batches;
@@ -81,11 +104,14 @@ public class LaunchService {
         this.access = access;
         this.ids = ids;
         this.sources = sources;
+        this.schedule = schedule;
     }
 
     /**
      * LAUNCH. Checks, in order: program (404) and the session in it (404) → coordinator / trainer of the program with
      * rights on the batch (403), batch found (404) and running today (409 RTS_BATCH_NOT_STARTED / RTS_BATCH_CLOSED) →
+     * the run: already launched = that launch (ended: RTS_RUN_ENDED, 200); not yet = only on the session's day in the
+     * batch (before it: RTS_SESSION_NOT_STARTED, after it: RTS_SESSION_EXPIRED, both 200; no day known = any day) →
      * group found (404), not
      * deleted (409 RTS_GROUP_DELETED), and, if it is a batch interaction, of this batch and session (404). Then lock, then the
      * launch row.
@@ -99,19 +125,82 @@ public class LaunchService {
                                     access.requireBatchManager(user, program, members, batch);
                                     access.requireBatchRunning(batch);
                                 }))))
-                .flatMap(batch -> group(t))
-                .flatMap(g -> lockOnce(g, true))
-                .flatMap(group -> launchOnce(user, t, group))
+                .flatMap(batch -> launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
+                        .map(Optional::of)
+                        .defaultIfEmpty(Optional.empty()))
+                .flatMap(existing -> launchOrReport(user, t, existing.orElse(null)))
                 .switchIfEmpty(Mono.error(RtsApiException::tryAgain));
+    }
+
+    /**
+     * Not launched yet: launch on the session's day only. Launched and ended: RTS_RUN_ENDED. Launched and running: that
+     * launch.
+     */
+    private Mono<Launched> launchOrReport(RequestUser user, Target t, Launch existing) {
+        if (existing == null) {
+            return onSessionDay(t, () -> launchNow(user, t));
+        }
+        if (Constants.LIVE_STATUS_ENDED.equals(existing.liveStatus())) {
+            return ended(Constants.ROLE_COORDINATOR, t, existing);
+        }
+        return launchNow(user, t);
+    }
+
+    private Mono<Launched> launchNow(RequestUser user, Target t) {
+        return group(t)
+                .flatMap(g -> lockOnce(g, true))
+                .flatMap(group -> launchOnce(user, t, group));
+    }
+
+    /**
+     * A first launch: on the session's day in the batch (or when no day is known); before it RTS_SESSION_NOT_STARTED,
+     * after it RTS_SESSION_EXPIRED (200, no launch row, the group stays unlocked).
+     */
+    private Mono<Launched> onSessionDay(Target t, Supplier<Mono<Launched>> launch) {
+        return schedule.day(t.programId(), t.batchId(), t.sessionId()).flatMap(day -> {
+            LocalDate today = schedule.today();
+            if (day.isPresent() && today.isBefore(day.get())) {
+                log.info("Launch before the session's day {}: program={} batch={} session={} group={}", day.get(),
+                        t.programId(), t.batchId(), t.sessionId(), t.groupId());
+                return Mono.just(Launched.closed(Constants.ROLE_COORDINATOR,
+                        Constants.LIVE_STATUS_SESSION_NOT_STARTED,
+                        message(Constants.MSG_SESSION_STARTS_ON, day.get())));
+            }
+            if (day.isPresent() && today.isAfter(day.get())) {
+                log.info("Launch after the session's day {}: program={} batch={} session={} group={}", day.get(),
+                        t.programId(), t.batchId(), t.sessionId(), t.groupId());
+                return Mono.just(Launched.closed(Constants.ROLE_COORDINATOR, Constants.LIVE_STATUS_SESSION_EXPIRED,
+                        message(Constants.MSG_SESSION_EXPIRED_ON, day.get())));
+            }
+            return launch.get();
+        });
+    }
+
+    /**
+     * The run has ended: RTS_RUN_ENDED (200) with the session's day in the batch, else the day it ended, else the
+     * message without a day.
+     */
+    private Mono<Launched> ended(String role, Target t, Launch l) {
+        return schedule.day(t.programId(), t.batchId(), t.sessionId())
+                .map(day -> day.or(() -> Optional.ofNullable(l.endedOn())
+                        .map(on -> LocalDate.ofInstant(on, Constants.BATCH_ZONE))))
+                .map(day -> Launched.closed(role, Constants.LIVE_STATUS_RUN_ENDED, day
+                        .map(d -> message(Constants.MSG_RUN_ENDED_ON, d))
+                        .orElse(Constants.MSG_RUN_ENDED)));
+    }
+
+    private static String message(String template, LocalDate day) {
+        return template.formatted(day.format(Constants.SESSION_DAY_FORMAT));
     }
 
     /**
      * JOIN. First, for everyone: batch found (404) and running today (409 RTS_BATCH_NOT_STARTED / RTS_BATCH_CLOSED).
      * A coordinator / trainer of the program: the group must be found, not deleted, and of this batch session if it is
      * a batch interaction (404 / 409); with rights on the batch (AccessPolicy.batchAccess MANAGER) the launch's state and code,
-     * also before it is launched (Lobby); without them, Stage View only (403 on Deck) and no code. 409 RTS_RUN_ENDED
-     * after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch LIVE (409
-     * RTS_SESSION_NOT_LIVE / RTS_RUN_ENDED), and the code right when one is sent (400 RTS_INVALID_CODE): the app sends it
+     * also before it is launched (Lobby); without them, Stage View only (403 on Deck) and no code. RTS_RUN_ENDED
+     * (200, no pass) after it ended. Anyone else is a learner: enrolled in the batch (403 RTS_NOT_ENROLLED), launch
+     * LIVE (409 RTS_SESSION_NOT_LIVE; ended: RTS_RUN_ENDED, 200), and the code right when one is sent (400
+     * RTS_INVALID_CODE): the app sends it
      * from the QR, the web Join sends none; Stage View is for coordinators.
      */
     public Mono<Launched> join(RequestUser user, Target t, String rtsCode, boolean stage) {
@@ -223,7 +312,7 @@ public class LaunchService {
                     .switchIfEmpty(Mono.error(RtsApiException::tryAgain))
                     .flatMap(existing -> {
                         if (Constants.LIVE_STATUS_ENDED.equals(existing.liveStatus())) {
-                            return Mono.error(runEnded());
+                            return ended(Constants.ROLE_COORDINATOR, t, existing);
                         }
                         log.debug("Launch: already launched: group={} batch={}", t.groupId(), t.batchId());
                         return Mono.just(coordinator(existing, g.updatedOn(), g.title()));
@@ -249,7 +338,7 @@ public class LaunchService {
                     }
                     return launches.findLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId())
                             .flatMap(l -> Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())
-                                    ? Mono.<Launched>error(runEnded())
+                                    ? ended(Constants.ROLE_COORDINATOR, t, l)
                                     : title(l, t).map(title -> coordinator(l, null, title, manager)))
                             .switchIfEmpty(Mono.defer(() -> group(t).map(g -> new Launched(Constants.ROLE_COORDINATOR,
                                     Constants.LIVE_STATUS_NOT_STARTED, null, null, null, nullToEmpty(g.title())))));
@@ -269,7 +358,7 @@ public class LaunchService {
                                 Constants.MSG_NOT_ENROLLED)))
                 .flatMap(l -> {
                     if (Constants.LIVE_STATUS_ENDED.equals(l.liveStatus())) {
-                        return Mono.error(runEnded());
+                        return ended(Constants.ROLE_PARTICIPANT, t, l);
                     }
                     if (rtsCode != null && !rtsCode.equals(l.rtsCode())) {
                         return Mono.error(new RtsApiException(HttpStatus.BAD_REQUEST, ErrorCodes.INVALID_CODE,
@@ -317,10 +406,6 @@ public class LaunchService {
 
     private static RtsApiException editedMeanwhile() {
         return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.CONFLICT, Constants.MSG_EDITED_WHILE_LAUNCHING);
-    }
-
-    private static RtsApiException runEnded() {
-        return new RtsApiException(HttpStatus.CONFLICT, ErrorCodes.RUN_ENDED, Constants.MSG_RUN_ENDED);
     }
 
     private static <T> Mono<T> checked(T value, Runnable check) {
