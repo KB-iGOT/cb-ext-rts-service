@@ -327,8 +327,7 @@ class CassandraQuestionGroupRepositoryTest {
         CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(c, TestSettings.settings(),
                 c.store);
         Mono<Boolean> delete = repo.markDeleted("do_100", "do_300", "do_g1", "cc1", Instant.now());
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                () -> delete.block(Duration.ofSeconds(5)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, delete::block);
         assertEquals(List.of("do_g1"), c.forgotten);
     }
 

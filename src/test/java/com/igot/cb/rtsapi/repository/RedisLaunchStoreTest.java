@@ -65,8 +65,8 @@ class RedisLaunchStoreTest {
     void aClaimThatRedisCannotAnswerIsTryAgain() {
         when(values.setIfAbsent(anyString(), anyString(), any(Duration.class)))
                 .thenReturn(Mono.error(new IllegalStateException("down")));
-        RtsApiException e = org.junit.jupiter.api.Assertions.assertThrows(RtsApiException.class,
-                () -> store.claim(LAUNCH, Duration.ofHours(1)).block());
+        Mono<Boolean> claim = store.claim(LAUNCH, Duration.ofHours(1));
+        RtsApiException e = org.junit.jupiter.api.Assertions.assertThrows(RtsApiException.class, claim::block);
         assertEquals("RTS_TRY_AGAIN", e.code());
     }
 
@@ -119,8 +119,8 @@ class RedisLaunchStoreTest {
     void anEndThatRedisCannotAnswerIsTryAgain() {
         when(redis.execute(eq(RedisLaunchStore.END), anyList(), anyList()))
                 .thenReturn(Flux.error(new IllegalStateException("down")));
-        RtsApiException e = org.junit.jupiter.api.Assertions.assertThrows(RtsApiException.class,
-                () -> store.end("do_100", "do_300", "b1", "g1", "pc1", ON, "ENDED_BY_COORDINATOR").block());
+        Mono<LaunchStore.EndResult> end = store.end("do_100", "do_300", "b1", "g1", "pc1", ON, "ENDED_BY_COORDINATOR");
+        RtsApiException e = org.junit.jupiter.api.Assertions.assertThrows(RtsApiException.class, end::block);
         assertEquals("RTS_TRY_AGAIN", e.code());
     }
 

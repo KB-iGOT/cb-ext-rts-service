@@ -30,6 +30,9 @@ public interface LaunchRepository {
      * Records the end: live_status ENDED with who, when, why and how many joined (plain UPDATE), by the caller whose
      * {@link LaunchStore#end} ended it. Errors: RTS_TRY_AGAIN.
      */
-    Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId, String endedBy,
-            Instant endedOn, String endReason, Integer joinedCount);
+    Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId, RunEnd end);
+
+    /** How a run ended: who ended it (null when not a person), when, why, and how many had joined. */
+    record RunEnd(String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
+    }
 }

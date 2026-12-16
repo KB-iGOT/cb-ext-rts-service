@@ -70,7 +70,7 @@ class RedisInteractionStatusStoreTest {
     void redisDownIsTryAgain() {
         answer(Flux.error(new IllegalStateException("down")));
         Mono<Boolean> change = store.claimVersion("g1", SEEN, NEXT);
-        assertThrows(RtsApiException.class, () -> change.block(Duration.ofSeconds(5)));
+        assertThrows(RtsApiException.class, change::block);
     }
 
     @Test

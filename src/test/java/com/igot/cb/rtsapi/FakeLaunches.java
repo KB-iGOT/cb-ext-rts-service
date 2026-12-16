@@ -31,8 +31,9 @@ public final class FakeLaunches implements LaunchRepository {
 
     /** Plain UPDATE (an update of a missing row writes one, like Cassandra). */
     @Override
-    public Mono<Void> endLaunch(String p, String s, String b, String g, String endedBy, Instant endedOn,
-            String endReason, Integer joinedCount) {
+    public Mono<Void> endLaunch(String p, String s, String b, String g, LaunchRepository.RunEnd end) {
+        Instant endedOn = end.endedOn();
+        String endReason = end.endReason();
         return Mono.fromRunnable(() -> {
             Launch l = rows.get(key(p, s, b, g));
             rows.put(key(p, s, b, g), l == null

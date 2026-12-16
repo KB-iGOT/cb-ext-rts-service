@@ -120,9 +120,10 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         group.put(Constants.UPDATED_BY, c.updatedBy());
         group.put(Constants.UPDATED_ON, c.updatedOn());
         return statuses.claimVersion(c.groupId(), expectedUpdatedOn, c.updatedOn())
-                .flatMap(claimed -> !claimed ? Mono.just(false)
-                        : written(c.groupId(), cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
-                                group, groupKey(c.programId(), c.sessionId(), c.groupId()))));
+                .flatMap(claimed -> Boolean.TRUE.equals(claimed)
+                        ? written(c.groupId(), cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                                group, groupKey(c.programId(), c.sessionId(), c.groupId())))
+                        : Mono.just(false));
     }
 
     /**
@@ -222,18 +223,20 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         set.put(Constants.UPDATED_BY, deletedBy);
         set.put(Constants.UPDATED_ON, deletedOn);
         return statuses.markDeleted(groupId)
-                .flatMap(changed -> !changed ? Mono.just(false)
-                        : written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
-                                groupKey(programId, sessionId, groupId))));
+                .flatMap(changed -> Boolean.TRUE.equals(changed)
+                        ? written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
+                                groupKey(programId, sessionId, groupId)))
+                        : Mono.just(false));
     }
 
     @Override
     public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
         return statuses.lock(groupId, expectedUpdatedOn)
-                .flatMap(locked -> !locked ? Mono.just(false)
-                        : written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
+                .flatMap(locked -> Boolean.TRUE.equals(locked)
+                        ? written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                                 Map.of(Constants.STATUS, Constants.STATUS_LOCKED),
-                                groupKey(programId, sessionId, groupId))));
+                                groupKey(programId, sessionId, groupId)))
+                        : Mono.just(false));
     }
 
     private static Map<String, Object> groupKey(String programId, String sessionId, String groupId) {

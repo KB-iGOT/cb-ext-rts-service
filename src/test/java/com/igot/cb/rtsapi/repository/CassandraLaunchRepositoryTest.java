@@ -50,7 +50,8 @@ class CassandraLaunchRepositoryTest {
         ArgumentCaptor<Map<String, Object>> key = ArgumentCaptor.forClass(Map.class);
         when(cassandra.updateRecord(anyString(), eq(Constants.TABLE_RTS_SESSION_LINK), set.capture(), key.capture()))
                 .thenReturn(Mono.just(Map.of()));
-        repository.endLaunch("do_100", "do_300", "b1", "g1", null, ON, "COORDINATOR_LEFT", 4).block();
+        repository.endLaunch("do_100", "do_300", "b1", "g1",
+                new LaunchRepository.RunEnd(null, ON, "COORDINATOR_LEFT", 4)).block();
         assertEquals("ENDED", set.getValue().get(Constants.LIVE_STATUS));
         assertNull(set.getValue().get(Constants.ENDED_BY));
         assertEquals(4, set.getValue().get(Constants.JOINED_COUNT));

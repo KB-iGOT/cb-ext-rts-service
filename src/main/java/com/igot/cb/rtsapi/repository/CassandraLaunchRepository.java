@@ -54,15 +54,14 @@ public class CassandraLaunchRepository implements LaunchRepository {
     }
 
     @Override
-    public Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId,
-            String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
+    public Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId, RunEnd end) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put(Constants.LIVE_STATUS, Constants.LIVE_STATUS_ENDED);
-        set.put(Constants.ENDED_BY, endedBy);
-        set.put(Constants.ENDED_ON, endedOn);
-        set.put(Constants.END_REASON, endReason);
-        set.put(Constants.JOINED_COUNT, joinedCount);
-        set.put(Constants.UPDATED_ON, endedOn);
+        set.put(Constants.ENDED_BY, end.endedBy());
+        set.put(Constants.ENDED_ON, end.endedOn());
+        set.put(Constants.END_REASON, end.endReason());
+        set.put(Constants.JOINED_COUNT, end.joinedCount());
+        set.put(Constants.UPDATED_ON, end.endedOn());
         return cassandra.updateRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, set,
                 key(programId, sessionId, batchId, groupId)).then();
     }

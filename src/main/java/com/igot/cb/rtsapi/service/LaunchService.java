@@ -235,8 +235,9 @@ public class LaunchService {
                             t.programId(), t.batchId(), t.sessionId(), t.groupId(), endReason, result);
                     return result == LaunchStore.EndResult.ALREADY_ENDED
                             ? Mono.just(false)
-                            : launches.endLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId(), endedBy,
-                                    endedOn, endReason, joinedCount).thenReturn(true);
+                            : launches.endLaunch(t.programId(), t.sessionId(), t.batchId(), t.groupId(),
+                                    new LaunchRepository.RunEnd(endedBy, endedOn, endReason, joinedCount))
+                                    .thenReturn(true);
                 });
     }
 
