@@ -471,7 +471,7 @@ public final class Constants {
     public static final String HEADER_AUTHORIZATION = "Authorization";
 
     // ── connect API (POST /rts/v1/live-interaction/connect) ─────────────
-    public static final String CONNECT_PATH = "/rts/v1/live-interaction/connect";
+    public static final String CONNECT_PATH = PATH_LIVE_INTERACTION + "/connect";
     public static final String MSG_CONNECT_INVALID =
             "action must be LAUNCH or JOIN, view DECK or STAGE; ids and rtsCode well formed";
     public static final String MSG_CONNECT_TRY_AGAIN = "Temporary problem, please retry";

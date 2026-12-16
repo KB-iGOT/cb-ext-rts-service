@@ -34,7 +34,7 @@ public class LiveInteractionConnectService {
 
     private static final Logger log = LoggerFactory.getLogger(LiveInteractionConnectService.class);
     private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
-    private static final Pattern RTS_CODE_PATTERN = Pattern.compile("[0-9]{6}");
+    private static final Pattern RTS_CODE_PATTERN = Pattern.compile("\\d{6}");
     private static final List<String> ALLOWED_ACTIONS = List.of(AuthStore.LAUNCH, AuthStore.JOIN);
 
     private final JoinPasses joinPasses;
@@ -128,7 +128,7 @@ public class LiveInteractionConnectService {
             return perUserLimit;
         }
         return perUserLimit.then(rateLimiter.wrongCodeLocked(user.userId(), roomIds.roomKey())
-                .flatMap(lockedOut -> lockedOut
+                .flatMap(lockedOut -> Boolean.TRUE.equals(lockedOut)
                         ? Mono.<Void>error(new RtsError(ErrorCodes.TOO_MANY_REQUESTS,
                                 Constants.MSG_TOO_MANY_WRONG_CODES))
                         : Mono.<Void>empty()));
