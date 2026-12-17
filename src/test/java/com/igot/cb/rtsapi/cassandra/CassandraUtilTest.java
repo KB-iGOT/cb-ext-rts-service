@@ -45,18 +45,6 @@ class CassandraUtilTest {
                 CassandraUtil.getDeleteStatement("ks", "t", map("program_id", "do_1", "group_id", "do_2")));
     }
 
-    @Test
-    void conditionalUpdateAddsTheIfClauseAfterTheKey() {
-        assertEquals("UPDATE ks.t SET title = ?, updated_on = ? WHERE program_id = ? AND group_id = ? "
-                + "IF updated_on = ? AND status = ?",
-                CassandraUtil.getConditionalUpdateStatement("ks", "t", map("title", "T", "updated_on", 2),
-                        map("program_id", "do_1", "group_id", "do_2"), map("updated_on", 1, "status", "ACTIVE")));
-        assertThrows(IllegalArgumentException.class, () -> CassandraUtil.getConditionalUpdateStatement("ks", "t",
-                map("a", 1), map("k", 1), Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> CassandraUtil.getConditionalUpdateStatement("ks", "t",
-                map("a", 1), map("k", 1), map("status = 'x' OR 1", 1)));
-    }
-
     @ParameterizedTest
     @ValueSource(strings = { "title; DROP TABLE x", "a b", "a,b", "\"q\"", "", "1col", "a.b", "t)--" })
     void namesThatAreNotPlainIdentifiersAreRefused(String bad) {
@@ -77,14 +65,5 @@ class CassandraUtilTest {
                 () -> CassandraUtil.getSelectStatement("ks", "t", map("a", 1), null, 0));
         assertThrows(IllegalArgumentException.class,
                 () -> CassandraUtil.getPreparedStatement("ks", "t", Map.of()));
-    }
-
-    @Test
-    void insertIfNotExistsIsAConditionalInsert() {
-        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
-        row.put("program_id", "p");
-        row.put("rts_code", "123456");
-        assertEquals("INSERT INTO ks.rts_session_link (program_id,rts_code) VALUES (?,?) IF NOT EXISTS",
-                CassandraUtil.getInsertIfNotExistsStatement("ks", "rts_session_link", row));
     }
 }

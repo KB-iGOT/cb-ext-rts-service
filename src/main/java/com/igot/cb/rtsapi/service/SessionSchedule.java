@@ -6,12 +6,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.repository.BatchRepository;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -28,16 +32,43 @@ public class SessionSchedule {
     private final BatchRepository batches;
     private final ObjectMapper mapper;
     private final Clock clock;
+    /** Longest a launch's Redis key lives when neither the session's day nor the batch's last day is known. */
+    private final Duration launchTtlMax;
 
     @Autowired
-    public SessionSchedule(BatchRepository batches, ObjectMapper mapper) {
-        this(batches, mapper, Clock.system(Constants.BATCH_ZONE));
+    public SessionSchedule(BatchRepository batches, ObjectMapper mapper,
+            @Value("${rtsapi.launch.redis-ttl-max:7d}") String launchTtlMax) {
+        this(batches, mapper, Clock.system(Constants.BATCH_ZONE), DurationStyle.detectAndParse(launchTtlMax));
     }
 
     public SessionSchedule(BatchRepository batches, ObjectMapper mapper, Clock clock) {
+        this(batches, mapper, clock, Duration.ofDays(7));
+    }
+
+    public SessionSchedule(BatchRepository batches, ObjectMapper mapper, Clock clock, Duration launchTtlMax) {
         this.batches = batches;
         this.mapper = mapper;
         this.clock = clock;
+        this.launchTtlMax = launchTtlMax;
+    }
+
+    /**
+     * How long a launch's Redis key lives: {@link Constants#LAUNCH_KEY_TTL} (24h) when the session's day is known
+     * (launch is refused after that day, so the key outlives every LAUNCH that could follow); else until
+     * {@link Constants#LAUNCH_KEY_GRACE} after the end of the batch's last day (never less than the grace); else
+     * rtsapi.launch.redis-ttl-max.
+     */
+    public Duration launchTtl(Optional<LocalDate> sessionDay, LocalDate batchEnd) {
+        if (sessionDay.isPresent()) {
+            return Constants.LAUNCH_KEY_TTL;
+        }
+        if (batchEnd == null) {
+            return launchTtlMax;
+        }
+        Instant until = batchEnd.plusDays(1).atStartOfDay(Constants.BATCH_ZONE).toInstant()
+                .plus(Constants.LAUNCH_KEY_GRACE);
+        Duration ttl = Duration.between(clock.instant(), until);
+        return ttl.compareTo(Constants.LAUNCH_KEY_GRACE) < 0 ? Constants.LAUNCH_KEY_GRACE : ttl;
     }
 
     /** Today in {@link Constants#BATCH_ZONE}. */

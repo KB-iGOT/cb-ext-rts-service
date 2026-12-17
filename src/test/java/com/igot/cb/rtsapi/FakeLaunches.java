@@ -20,25 +20,26 @@ public final class FakeLaunches implements LaunchRepository {
         return Mono.justOrEmpty(rows.get(key(p, s, b, g)));
     }
 
+    /** Plain INSERT (overwrites, like Cassandra). */
     @Override
-    public Mono<Boolean> insertLaunch(Launch l) {
-        return Mono.fromSupplier(() -> {
+    public Mono<Void> insertLaunch(Launch l) {
+        return Mono.fromRunnable(() -> {
             beforeInsert.run();
-            return rows.putIfAbsent(key(l.programId(), l.sessionId(), l.batchId(), l.groupId()), l) == null;
+            rows.put(key(l.programId(), l.sessionId(), l.batchId(), l.groupId()), l);
         });
     }
 
+    /** Plain UPDATE (an update of a missing row writes one, like Cassandra). */
     @Override
-    public Mono<Boolean> endLaunch(String p, String s, String b, String g, String endedBy, Instant endedOn,
-            String endReason, Integer joinedCount) {
-        return Mono.fromSupplier(() -> {
+    public Mono<Void> endLaunch(String p, String s, String b, String g, LaunchRepository.RunEnd end) {
+        Instant endedOn = end.endedOn();
+        String endReason = end.endReason();
+        return Mono.fromRunnable(() -> {
             Launch l = rows.get(key(p, s, b, g));
-            if (l == null || !"LIVE".equals(l.liveStatus())) {
-                return false;
-            }
-            rows.put(key(p, s, b, g), new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(),
-                    l.rtsCode(), "ENDED", l.launchedBy(), l.launchedOn(), endedOn, endReason));
-            return true;
+            rows.put(key(p, s, b, g), l == null
+                    ? new Launch(p, s, b, g, null, null, null, "ENDED", null, null, endedOn, endReason)
+                    : new Launch(p, s, b, g, l.sourceProgramId(), l.sourceSessionId(), l.rtsCode(), "ENDED",
+                            l.launchedBy(), l.launchedOn(), endedOn, endReason));
         });
     }
 }

@@ -1,6 +1,5 @@
 package com.igot.cb.rtsapi.cassandra;
 
-import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.DriverException;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchStatementBuilder;
@@ -48,16 +47,6 @@ public class CassandraOperationImpl implements CassandraOperation {
             return bind(CassandraUtil.getPreparedStatement(keyspace, table, values), values.values())
                     .flatMap(this::execute);
         }).then().onErrorMap(e -> failure(Constants.OP_INSERT + table, e));
-    }
-
-    @Override
-    public Mono<Boolean> insertRecordIfNotExists(String keyspace, String table, Map<String, Object> request) {
-        return Mono.defer(() -> {
-            Map<String, Object> values = withoutNulls(request);
-            return bind(CassandraUtil.getInsertIfNotExistsStatement(keyspace, table, values), values.values())
-                    .map(st -> st.setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL))
-                    .flatMap(this::execute); // the [applied] column of the conditional insert
-        }).onErrorMap(e -> failure(Constants.OP_CONDITIONAL_INSERT + table, e));
     }
 
     @Override
@@ -119,20 +108,6 @@ public class CassandraOperationImpl implements CassandraOperation {
             return bind(CassandraUtil.getUpdateStatement(keyspace, table, updateAttributes, compositeKey), values)
                     .flatMap(this::execute);
         }).thenReturn(updateAttributes).onErrorMap(e -> failure(Constants.OP_UPDATE + table, e));
-    }
-
-    @Override
-    public Mono<Boolean> updateRecordIf(String keyspace, String table, Map<String, Object> updateAttributes,
-            Map<String, Object> compositeKey, Map<String, Object> conditions) {
-        return Mono.defer(() -> {
-            List<Object> values = new ArrayList<>(updateAttributes.values());
-            values.addAll(compositeKey.values());
-            values.addAll(conditions.values());
-            return bind(CassandraUtil.getConditionalUpdateStatement(keyspace, table, updateAttributes, compositeKey,
-                    conditions), values)
-                    .map(st -> st.setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL))
-                    .flatMap(this::execute); // execute answers the [applied] column of a conditional statement
-        }).onErrorMap(e -> failure(Constants.OP_CONDITIONAL_UPDATE + table, e));
     }
 
     @Override

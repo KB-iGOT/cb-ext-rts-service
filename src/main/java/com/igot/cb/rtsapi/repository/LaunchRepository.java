@@ -5,7 +5,8 @@ import reactor.core.publisher.Mono;
 
 /**
  * Launches of interactions in batch sessions (rts_session_link, key ((program_id, session_id), batch_id, group_id)):
- * one row per group per batch session, written once at the first LAUNCH and ended once.
+ * one row per group per batch session, kept for good. Who launches and who ends is decided in Redis
+ * ({@link LaunchStore}): these writes are plain (no lightweight transaction) and only made by that caller.
  */
 public interface LaunchRepository {
 
@@ -22,17 +23,16 @@ public interface LaunchRepository {
     /** The launch of this group in this batch session; empty when it was never launched. Errors: RTS_TRY_AGAIN. */
     Mono<Launch> findLaunch(String programId, String sessionId, String batchId, String groupId);
 
-    /**
-     * Writes the launch only if this group has no row yet in this batch session (INSERT … IF NOT EXISTS): of
-     * simultaneous launches, on any pods, exactly one writes. False when a row already existed (the caller reads it).
-     * Errors: RTS_TRY_AGAIN.
-     */
-    Mono<Boolean> insertLaunch(Launch launch);
+    /** Writes the launch (plain INSERT), by the caller whose {@link LaunchStore#claim} got true. Errors: TRY_AGAIN. */
+    Mono<Void> insertLaunch(Launch launch);
 
     /**
-     * Ends the launch once: live_status ENDED with who, when, why and how many joined, only while it is still LIVE
-     * (lightweight transaction). False when it was already ended. Errors: RTS_TRY_AGAIN.
+     * Records the end: live_status ENDED with who, when, why and how many joined (plain UPDATE), by the caller whose
+     * {@link LaunchStore#end} ended it. Errors: RTS_TRY_AGAIN.
      */
-    Mono<Boolean> endLaunch(String programId, String sessionId, String batchId, String groupId, String endedBy,
-            Instant endedOn, String endReason, Integer joinedCount);
+    Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId, RunEnd end);
+
+    /** How a run ended: who ended it (null when not a person), when, why, and how many had joined. */
+    record RunEnd(String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
+    }
 }
