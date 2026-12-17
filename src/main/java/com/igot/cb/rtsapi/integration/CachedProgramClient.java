@@ -2,7 +2,7 @@ package com.igot.cb.rtsapi.integration;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.igot.cb.redis.ContentCacheRedis;
+import com.igot.cb.redis.ContentCache;
 import com.igot.cb.redis.RedisKeys;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -14,7 +14,7 @@ import reactor.core.publisher.Mono;
 
 /**
  * Program and session content for Read, Search, LAUNCH / JOIN (#14 validate), reports and linked interactions, read
- * from the common content cache Redis ({@link ContentCacheRedis}) first: key = the content id, value = the content as
+ * from the common content cache Redis ({@link ContentCache}) first: key = the content id, value = the content as
  * JSON, the same key content-service fills on its content read (Live / Unlisted content, content.cache.ttl) and the
  * publish job clears on publish; cb-ext reads it the same way. When the key is absent (draft, never read, expired) the
  * content is read from content-service, which stores it there itself when it is Live. RTS never writes this key, so
@@ -33,8 +33,8 @@ public class CachedProgramClient implements ProgramClient, ContentReader {
 
     @Autowired
     public CachedProgramClient(ContentServiceProgramClient contentService, ObjectMapper objectMapper,
-            ContentCacheRedis contentCacheRedis) {
-        this(contentService, objectMapper, contentCacheRedis.template());
+            ContentCache contentCache) {
+        this(contentService, objectMapper, contentCache.template());
     }
 
     /** With any source and Redis, for tests. */

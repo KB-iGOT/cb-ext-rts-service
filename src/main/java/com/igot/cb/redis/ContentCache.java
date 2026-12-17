@@ -19,14 +19,14 @@ import org.springframework.stereotype.Component;
  * even when this Redis is down, and reads then go to content-service.
  */
 @Component
-public class ContentCacheRedis implements DisposableBean {
+public class ContentCache implements DisposableBean {
 
-    private static final Logger log = LoggerFactory.getLogger(ContentCacheRedis.class);
+    private static final Logger log = LoggerFactory.getLogger(ContentCache.class);
 
     private final LettuceConnectionFactory factory;
     private final ReactiveStringRedisTemplate template;
 
-    public ContentCacheRedis(@Value("${redis.host}") String host, @Value("${redis.port:6379}") int port,
+    public ContentCache(@Value("${redis.host}") String host, @Value("${redis.port:6379}") int port,
             @Value("${redis.password:}") String password, @Value("${redis.timeout:2s}") Duration timeout) {
         RedisStandaloneConfiguration server = new RedisStandaloneConfiguration(host, port);
         if (password != null && !password.isBlank()) {

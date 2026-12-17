@@ -17,7 +17,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
-import com.igot.cb.redis.ContentCacheRedis;
+import com.igot.cb.redis.ContentCache;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.publisher.Mono;
 
@@ -46,7 +46,7 @@ class RtsApiContextTest {
                         new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws"), null))
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
                 // the content cache Redis lives outside com.igot.cb.rtsapi; mocked so nothing connects
-                .withBean(ContentCacheRedis.class, () -> mock(ContentCacheRedis.class))
+                .withBean(ContentCache.class, () -> mock(ContentCache.class))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(QuestionGroupController.class);
