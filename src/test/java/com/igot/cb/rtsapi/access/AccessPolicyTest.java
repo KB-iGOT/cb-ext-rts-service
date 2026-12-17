@@ -11,7 +11,7 @@ import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;

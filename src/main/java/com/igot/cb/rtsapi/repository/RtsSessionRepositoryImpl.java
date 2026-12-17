@@ -12,7 +12,21 @@ import reactor.core.publisher.Mono;
 
 /** rts_session_link through {@link CassandraOperation}; every read and write is one row by its full key. */
 @Component
-public class CassandraLaunchRepository implements LaunchRepository {
+public class RtsSessionRepositoryImpl {
+
+    /**
+     * One launch. programId / sessionId / batchId: where it runs. sourceProgramId / sourceSessionId: where the group's
+     * row is (rts_question_group); differ from programId / sessionId when the group is reused from another session.
+     * liveStatus: LIVE or ENDED.
+     */
+    public record RtsSessionRecord(String programId, String sessionId, String batchId, String groupId, String sourceProgramId,
+            String sourceSessionId, String rtsCode, String liveStatus, String launchedBy, Instant launchedOn,
+            Instant endedOn, String endReason) {
+    }
+
+    /** How a run ended: who ended it (null when not a person), when, why, and how many had joined. */
+    public record RunEnd(String endedBy, Instant endedOn, String endReason, Integer joinedCount) {
+    }
 
     /** Columns read for a launch. */
     static final List<String> LAUNCH_FIELDS = List.of(Constants.PROGRAM_ID, Constants.SESSION_ID, Constants.BATCH_ID,
@@ -23,38 +37,32 @@ public class CassandraLaunchRepository implements LaunchRepository {
     private final CassandraOperation cassandra;
     private final String keyspace;
 
-    public CassandraLaunchRepository(CassandraOperation cassandra, RtsApiSettings settings) {
+    public RtsSessionRepositoryImpl(CassandraOperation cassandra, RtsApiSettings settings) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
     }
-
-    @Override
-    public Mono<LaunchRecord> findLaunch(String programId, String sessionId, String batchId, String groupId) {
+    public Mono<RtsSessionRecord> findRtsSession(String programId, String sessionId, String batchId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_SESSION_LINK,
                         key(programId, sessionId, batchId, groupId), LAUNCH_FIELDS, 1)
                 .next()
-                .map(CassandraLaunchRepository::toLaunch);
+                .map(RtsSessionRepositoryImpl::toLaunch);
     }
-
-    @Override
-    public Mono<Void> insertLaunch(LaunchRecord l) {
-        Map<String, Object> row = key(l.programId(), l.sessionId(), l.batchId(), l.groupId());
-        row.put(Constants.SOURCE_PROGRAM_ID, l.sourceProgramId());
-        row.put(Constants.SOURCE_SESSION_ID, l.sourceSessionId());
+    public Mono<Void> insertRtsSession(RtsSessionRecord rtsSession) {
+        Map<String, Object> row = key(rtsSession.programId(), rtsSession.sessionId(), rtsSession.batchId(), rtsSession.groupId());
+        row.put(Constants.SOURCE_PROGRAM_ID, rtsSession.sourceProgramId());
+        row.put(Constants.SOURCE_SESSION_ID, rtsSession.sourceSessionId());
         row.put(Constants.STATUS, Constants.STATUS_ACTIVE);
-        row.put(Constants.RTS_CODE, l.rtsCode());
-        row.put(Constants.LIVE_STATUS, l.liveStatus());
-        row.put(Constants.ADDED_BY, l.launchedBy());
-        row.put(Constants.ADDED_ON, l.launchedOn());
-        row.put(Constants.LAUNCHED_BY, l.launchedBy());
-        row.put(Constants.LAUNCHED_ON, l.launchedOn());
-        row.put(Constants.UPDATED_BY, l.launchedBy());
-        row.put(Constants.UPDATED_ON, l.launchedOn());
+        row.put(Constants.RTS_CODE, rtsSession.rtsCode());
+        row.put(Constants.LIVE_STATUS, rtsSession.liveStatus());
+        row.put(Constants.ADDED_BY, rtsSession.launchedBy());
+        row.put(Constants.ADDED_ON, rtsSession.launchedOn());
+        row.put(Constants.LAUNCHED_BY, rtsSession.launchedBy());
+        row.put(Constants.LAUNCHED_ON, rtsSession.launchedOn());
+        row.put(Constants.UPDATED_BY, rtsSession.launchedBy());
+        row.put(Constants.UPDATED_ON, rtsSession.launchedOn());
         return cassandra.insertRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, row);
     }
-
-    @Override
-    public Mono<Void> endLaunch(String programId, String sessionId, String batchId, String groupId, RunEnd end) {
+    public Mono<Void> endRtsSession(String programId, String sessionId, String batchId, String groupId, RunEnd end) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put(Constants.LIVE_STATUS, Constants.LIVE_STATUS_ENDED);
         set.put(Constants.ENDED_BY, end.endedBy());
@@ -75,8 +83,8 @@ public class CassandraLaunchRepository implements LaunchRepository {
         return key;
     }
 
-    static LaunchRecord toLaunch(Map<String, Object> r) {
-        return new LaunchRecord((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
+    static RtsSessionRecord toLaunch(Map<String, Object> r) {
+        return new RtsSessionRecord((String) r.get(Constants.PROGRAM_ID), (String) r.get(Constants.SESSION_ID),
                 (String) r.get(Constants.BATCH_ID), (String) r.get(Constants.GROUP_ID),
                 (String) r.get(Constants.SOURCE_PROGRAM_ID), (String) r.get(Constants.SOURCE_SESSION_ID),
                 (String) r.get(Constants.RTS_CODE), (String) r.get(Constants.LIVE_STATUS),

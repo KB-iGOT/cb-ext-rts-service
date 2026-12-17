@@ -27,9 +27,9 @@ import reactor.util.retry.Retry;
  * detail stays in the log.
  */
 @Component
-public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch, QuestionGroupLocator {
+public class QuestionGroupSearchImpl implements QuestionGroupSearch, QuestionGroupLocator {
 
-    private static final Logger log = LoggerFactory.getLogger(ElasticsearchQuestionGroupSearch.class);
+    private static final Logger log = LoggerFactory.getLogger(QuestionGroupSearchImpl.class);
     private static final int ERROR_BODY_LOG_CHARS = 300;
     /** Listed in the library: ACTIVE, and LOCKED (launched; read-only, still copyable). */
     static final List<String> LISTED_STATUSES = List.of(Constants.STATUS_ACTIVE, Constants.STATUS_LOCKED);
@@ -40,7 +40,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch, Qu
     private final WebClient client;
     private final RtsApiSettings.Elasticsearch cfg;
 
-    public ElasticsearchQuestionGroupSearch(RtsApiSettings settings) {
+    public QuestionGroupSearchImpl(RtsApiSettings settings) {
         this.cfg = settings.elasticsearch();
         this.client = ElasticsearchClients.webClient(cfg);
     }
@@ -55,7 +55,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch, Qu
                 .retryWhen(Retry.backoff(cfg.retries(), Duration.ofMillis(Constants.ES_RETRY_BACKOFF_MILLIS))
                         .filter(e -> !(e instanceof WebClientResponseException w && w.getStatusCode().is4xxClientError()))
                         .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
-                .map(ElasticsearchQuestionGroupSearch::page)
+                .map(QuestionGroupSearchImpl::page)
                 .onErrorMap(e -> !(e instanceof RtsApiException), e -> {
                     if (e instanceof WebClientResponseException w) {
                         String body = w.getResponseBodyAsString();
@@ -83,7 +83,7 @@ public class ElasticsearchQuestionGroupSearch implements QuestionGroupSearch, Qu
                 .retryWhen(Retry.backoff(cfg.retries(), Duration.ofMillis(Constants.ES_RETRY_BACKOFF_MILLIS))
                         .filter(e -> !(e instanceof WebClientResponseException w && w.getStatusCode().is4xxClientError()))
                         .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
-                .mapNotNull(ElasticsearchQuestionGroupSearch::location)
+                .mapNotNull(QuestionGroupSearchImpl::location)
                 .onErrorMap(e -> !(e instanceof RtsApiException), e -> {
                     log.error("Library lookup failed: group={} error={}", groupId, e.toString());
                     return RtsApiException.tryAgain();

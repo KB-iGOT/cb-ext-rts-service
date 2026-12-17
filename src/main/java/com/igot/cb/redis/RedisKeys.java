@@ -81,7 +81,7 @@ public final class RedisKeys {
     }
 
     /**
-     * string: the launch of one interaction in one batch session, as JSON (LaunchStore). Written once by SET NX at
+     * string: the launch of one interaction in one batch session, as JSON (RtsSessionStoreImpl). Written once by SET NX at
      * the first LAUNCH (the caller that gets true writes rts_session_link), ended once; lives until the session's day
      * is over.
      */
@@ -123,6 +123,14 @@ public final class RedisKeys {
     /** string: a coordinator's resume token. */
     public static String resume(String token) {
         return "rts:resume:" + token;
+    }
+
+    /**
+     * string: content JSON in the common content cache Redis, keyed by the content id alone. Written by content-service
+     * (and cleared by the publish job); RTS only reads it.
+     */
+    public static String content(String contentId) {
+        return contentId;
     }
 
     /** string: a program's coordinators from cb-ext (cache). */

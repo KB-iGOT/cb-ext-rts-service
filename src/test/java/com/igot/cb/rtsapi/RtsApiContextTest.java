@@ -9,7 +9,6 @@ import com.igot.cb.rtsapi.config.ResponseConsumerSettings;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.controller.QuestionGroupController;
 import java.time.Duration;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
@@ -18,6 +17,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
+import com.igot.cb.redis.ContentCacheRedis;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.publisher.Mono;
 
@@ -45,6 +45,8 @@ class RtsApiContextTest {
                 .withBean(RtsSettings.class, () -> new RtsSettings(null, null, null, null,
                         new RtsSettings.Auth(null, Duration.ofSeconds(60), "/rts/ws"), null))
                 .withBean(ReactiveStringRedisTemplate.class, () -> mock(ReactiveStringRedisTemplate.class))
+                // the content cache Redis lives outside com.igot.cb.rtsapi; mocked so nothing connects
+                .withBean(ContentCacheRedis.class, () -> mock(ContentCacheRedis.class))
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(ctx).hasSingleBean(QuestionGroupController.class);

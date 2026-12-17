@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
 /** course_batch read by (courseid, batchid), only the columns the access checks need. */
-class CassandraBatchRepositoryTest {
+class BatchRepositoryImplTest {
 
     @Test
     @SuppressWarnings("unchecked")
@@ -49,7 +49,7 @@ class CassandraBatchRepositoryTest {
                     fields.set(i.getArgument(3));
                     return Flux.just(row);
                 });
-        BatchView b = new CassandraBatchRepository(cassandra, TestSettings.settings()).findBatch("do_100", "b1")
+        BatchView b = new BatchRepositoryImpl(cassandra, TestSettings.settings()).findBatch("do_100", "b1")
                 .block(Duration.ofSeconds(5));
         assertEquals(new BatchView("do_100", "b1", "nlt1", List.of("co1", "co2"), LocalDate.of(2026, 12, 1),
                 LocalDate.of(2026, 12, 10)), b);
@@ -65,7 +65,7 @@ class CassandraBatchRepositoryTest {
         CassandraOperation cassandra = mock(CassandraOperation.class);
         when(cassandra.getRecordsByProperties(anyString(), anyString(), any(Map.class), any(List.class), eq(1)))
                 .thenReturn(Flux.empty());
-        assertNull(new CassandraBatchRepository(cassandra, TestSettings.settings()).findBatch("do_100", "b9")
+        assertNull(new BatchRepositoryImpl(cassandra, TestSettings.settings()).findBatch("do_100", "b9")
                 .block(Duration.ofSeconds(5)));
     }
 
@@ -86,7 +86,7 @@ class CassandraBatchRepositoryTest {
     }
 
     private static Boolean enrolled(CassandraOperation cassandra) {
-        return new CassandraBatchRepository(cassandra, TestSettings.settings()).isEnrolled("u1", "do_100", "b1")
+        return new BatchRepositoryImpl(cassandra, TestSettings.settings()).isEnrolled("u1", "do_100", "b1")
                 .block(Duration.ofSeconds(5));
     }
 
@@ -156,7 +156,7 @@ class CassandraBatchRepositoryTest {
                     fields.set(i.getArgument(3));
                     return Flux.just(row);
                 });
-        CassandraBatchRepository repo = new CassandraBatchRepository(cassandra, TestSettings.settings());
+        BatchRepositoryImpl repo = new BatchRepositoryImpl(cassandra, TestSettings.settings());
         assertEquals("{\"sessionDetails_v2\":[]}", repo.findBatchAttributes("do_100", "b1").block(Duration.ofSeconds(5)));
         assertEquals(List.of("batch_attributes"), fields.get());
         row.put("batch_attributes", " ");
@@ -170,7 +170,7 @@ class CassandraBatchRepositoryTest {
         Map<String, Object> row = new HashMap<>();
         row.put("courseid", "do_100");
         row.put("batchid", "b1");
-        BatchView b = CassandraBatchRepository.toBatch(row);
+        BatchView b = BatchRepositoryImpl.toBatch(row);
         assertTrue(b.coTrainers().isEmpty());
         assertNull(b.startDate());
         assertNull(b.endDate());
@@ -181,10 +181,10 @@ class CassandraBatchRepositoryTest {
     @Test
     void daysAreReadInIst() {
         // a day saved as 00:00 IST (18:30 UTC the day before) is still that day
-        assertEquals(LocalDate.of(2026, 12, 1), CassandraBatchRepository.day(Instant.parse("2026-11-30T18:30:00Z")));
+        assertEquals(LocalDate.of(2026, 12, 1), BatchRepositoryImpl.day(Instant.parse("2026-11-30T18:30:00Z")));
         assertEquals(LocalDate.of(2026, 12, 1),
-                CassandraBatchRepository.day(Date.from(Instant.parse("2026-12-01T05:30:00Z"))));
-        assertNull(CassandraBatchRepository.day("2026-12-01"));
+                BatchRepositoryImpl.day(Date.from(Instant.parse("2026-12-01T05:30:00Z"))));
+        assertNull(BatchRepositoryImpl.day("2026-12-01"));
     }
 
     @Test

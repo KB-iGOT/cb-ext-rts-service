@@ -19,7 +19,31 @@ import reactor.core.publisher.Mono;
  * findBatchAttributes.
  */
 @Component
-public class CassandraBatchRepository implements BatchRepository {
+public class BatchRepositoryImpl {
+
+    /**
+     * A batch as RTS needs it for access checks. programId = course_batch.courseid. startDate / endDate: the batch's
+     * first and last day (course_batch.start_date / end_date as days in {@link Constants#BATCH_ZONE}); null if not set.
+     * Running = between the two, both days included. course_batch.status is not used: course-service updates it from
+     * the dates by a scheduled job, so it can be a day late.
+     */
+    public record BatchView(String programId, String batchId, String createdBy, List<String> coTrainers, LocalDate startDate,
+            LocalDate endDate) {
+
+        public BatchView {
+            coTrainers = coTrainers == null ? List.of() : List.copyOf(coTrainers);
+        }
+
+        /** True before the batch's first day. No start date: false. */
+        public boolean notStarted(LocalDate today) {
+            return startDate != null && today.isBefore(startDate);
+        }
+
+        /** True after the batch's last day. No end date: false. */
+        public boolean ended(LocalDate today) {
+            return endDate != null && today.isAfter(endDate);
+        }
+    }
 
     static final List<String> BATCH_FIELDS = List.of(Constants.COURSE_ID, Constants.COURSE_BATCH_ID,
             Constants.BATCH_CREATED_BY, Constants.BATCH_COTRAINERS, Constants.BATCH_START_DATE, Constants.BATCH_END_DATE);
@@ -32,20 +56,18 @@ public class CassandraBatchRepository implements BatchRepository {
     /** rtsapi.cassandra.enrolment-tables, in order. */
     private final List<String> enrolmentTables;
 
-    public CassandraBatchRepository(CassandraOperation cassandra, RtsApiSettings settings) {
+    public BatchRepositoryImpl(CassandraOperation cassandra, RtsApiSettings settings) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
         this.enrolmentTables = settings.cassandra().enrolmentTables();
     }
-
-    @Override
     public Mono<BatchView> findBatch(String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.COURSE_ID, programId);
         key.put(Constants.COURSE_BATCH_ID, batchId);
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_COURSE_BATCH, key, BATCH_FIELDS, 1)
                 .next()
-                .map(CassandraBatchRepository::toBatch);
+                .map(BatchRepositoryImpl::toBatch);
     }
 
     /**
@@ -53,7 +75,6 @@ public class CassandraBatchRepository implements BatchRepository {
      * decides, so a later table is read only when the earlier ones have none, and an inactive v2 row is not overridden
      * by an older active one.
      */
-    @Override
     public Mono<Boolean> isEnrolled(String userId, String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.ENROLMENT_USER_ID, userId);
@@ -65,8 +86,6 @@ public class CassandraBatchRepository implements BatchRepository {
                 .map(r -> Boolean.TRUE.equals(r.get(Constants.ENROLMENT_ACTIVE)))
                 .defaultIfEmpty(false);
     }
-
-    @Override
     public Mono<String> findBatchAttributes(String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.COURSE_ID, programId);

@@ -14,13 +14,77 @@ import java.util.UUID;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import java.util.Objects;
 
 /**
  * Question groups and their questions in Cassandra, through {@link CassandraOperation} (column → value maps, same
  * style as the other iGOT services; non-blocking). Keyspace from rtsapi.cassandra.keyspace.
  */
 @Component
-public class CassandraQuestionGroupRepository implements QuestionGroupRepository {
+public class QuestionGroupRepositoryImpl {
+
+    /**
+     * A row of rts_question_group to write (key: program_id, then session_id, group_id). batchId: null for a Content
+     * Creator's interaction, the batch id for a Program Coordinator's.
+     */
+    public record GroupRow(String programId, String sessionId, String groupId, String batchId, String title,
+            String description, String sourceGroupId, String status, String createdBy, Instant createdOn) {
+    }
+
+    /** A row of rts_question to write; body is the JSON {text, questionImageUrl, options, correctOptionIds}. */
+    public record QuestionRow(UUID questionId, String type, String mode, String body, Integer maxChars) {
+    }
+
+    /**
+     * A #3 Update of an interaction's row: new title / description (null clears it) and who changed it when (also the
+     * new version).
+     */
+    public record InteractionChange(String programId, String sessionId, String groupId, String title, String description,
+            String updatedBy, Instant updatedOn) {
+    }
+
+    /** A stored rts_question_group row, as read back. */
+    public record StoredInteraction(String programId, String sessionId, String groupId, String batchId, String title,
+            String description, String sourceGroupId, String status, String createdBy, Instant createdOn,
+            String updatedBy, Instant updatedOn) {
+    }
+
+    /**
+     * A stored rts_question row, as read back (in question_id = creation order). updatedOn: the version of the group
+     * save that wrote it (see {@link #currentQuestions}).
+     */
+    public record StoredQuestion(UUID questionId, String type, String mode, String body, Integer maxChars, String status,
+            Instant updatedOn) {
+
+        /** A row whose save version is not known (treated as one set; see currentQuestions). */
+        public StoredQuestion(UUID questionId, String type, String mode, String body, Integer maxChars, String status) {
+            this(questionId, type, mode, body, maxChars, status, null);
+        }
+    }
+
+    /**
+     * The interaction's current questions: the ACTIVE ones written by the save that set the group's updated_on (each
+     * save writes its questions with the group's new updated_on). Questions left ACTIVE by an older save (written
+     * before this guard existed, or by a save that stopped half way) are hidden. If none matches (the group row was
+     * saved but writing its questions failed), the newest set is shown, so an interaction never looks empty.
+     */
+    public static List<StoredQuestion> currentQuestions(Instant groupUpdatedOn, List<StoredQuestion> all) {
+        List<StoredQuestion> active = all.stream().filter(q -> Constants.STATUS_ACTIVE.equals(q.status())).toList();
+        List<StoredQuestion> same = groupUpdatedOn == null ? List.of()
+                : active.stream().filter(q -> groupUpdatedOn.equals(q.updatedOn())).toList();
+        if (!same.isEmpty()) {
+            return same;
+        }
+        Instant newest = active.stream().map(StoredQuestion::updatedOn).filter(Objects::nonNull)
+                .max(Instant::compareTo).orElse(null);
+        return active.stream().filter(q -> Objects.equals(newest, q.updatedOn())).toList();
+    }
+
+    /** The group's current questions ({@link #currentQuestions}), in creation order. Errors: RTS_TRY_AGAIN. */
+    public Mono<List<StoredQuestion>> findCurrentQuestions(StoredInteraction group) {
+        return findQuestions(group.programId(), group.groupId()).collectList()
+                .map(all -> currentQuestions(group.updatedOn(), all));
+    }
 
     /** Columns read for a group's questions; updated_on = the save that wrote them (see currentQuestions). */
     static final List<String> QUESTION_FIELDS = List.of(Constants.QUESTION_ID, Constants.TYPE, Constants.MODE,
@@ -32,17 +96,15 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
 
     private final CassandraOperation cassandra;
     /** Status and version of each interaction, decided in Redis (no lightweight transaction in Cassandra). */
-    private final InteractionStatusStore statuses;
+    private final InteractionStatusStoreImpl statuses;
     private final String keyspace;
 
-    public CassandraQuestionGroupRepository(CassandraOperation cassandra, RtsApiSettings settings,
-            InteractionStatusStore statuses) {
+    public QuestionGroupRepositoryImpl(CassandraOperation cassandra, RtsApiSettings settings,
+            InteractionStatusStoreImpl statuses) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
         this.statuses = statuses;
     }
-
-    @Override
     public Mono<Void> create(GroupRow g, List<QuestionRow> questions) {
         // questions and group in one logged batch: Cassandra applies all of it or none (at most 10 + 1 rows)
         List<TableRecord> rows = new ArrayList<>();
@@ -53,16 +115,12 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, groupRow(g)));
         return cassandra.insertRecords(rows);
     }
-
-    @Override
     public Mono<StoredInteraction> findGroup(String programId, String sessionId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                         groupKey(programId, sessionId, groupId), null, 1)
                 .next()
-                .map(CassandraQuestionGroupRepository::toGroup);
+                .map(QuestionGroupRepositoryImpl::toGroup);
     }
-
-    @Override
     public Mono<StoredInteraction> findGroupInProgram(String programId, String groupId) {
         // the program partition, key columns only (one small row per interaction of the program), then the full row
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
@@ -71,17 +129,13 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                 .next()
                 .flatMap(r -> findGroup(programId, (String) r.get(Constants.SESSION_ID), groupId));
     }
-
-    @Override
     public Flux<StoredQuestion> findQuestions(String programId, String groupId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.PROGRAM_ID, programId);
         key.put(Constants.GROUP_ID, groupId);
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION, key, QUESTION_FIELDS, null)
-                .map(CassandraQuestionGroupRepository::toQuestion);
+                .map(QuestionGroupRepositoryImpl::toQuestion);
     }
-
-    @Override
     public Mono<Boolean> update(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
         return claimVersion(c, expectedUpdatedOn)
                 .flatMap(applied -> !applied ? Mono.just(false)
@@ -93,8 +147,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                                 .flatMap(old -> replaceQuestions(c, old, questions))
                                 .thenReturn(true));
     }
-
-    @Override
     public Mono<Boolean> patch(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> edited,
             List<UUID> kept,
             List<QuestionRow> added) {
@@ -110,7 +162,7 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
     }
 
     /**
-     * Claims the new version in Redis ({@link InteractionStatusStore#claimVersion}: still ACTIVE and at
+     * Claims the new version in Redis ({@link InteractionStatusStoreImpl#claimVersion}: still ACTIVE and at
      * expectedUpdatedOn), then writes it on the group row with a plain UPDATE: title, description, updated_by,
      * updated_on. No lightweight transaction.
      */
@@ -215,8 +267,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         return updates.isEmpty() && inserts.isEmpty() ? Mono.empty()
                 : cassandra.updateAndInsertRecords(updates, inserts);
     }
-
-    @Override
     public Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy,
             Instant deletedOn) {
         Map<String, Object> set = new LinkedHashMap<>();
@@ -229,8 +279,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                                 groupKey(programId, sessionId, groupId)))
                         : Mono.just(false));
     }
-
-    @Override
     public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
         return statuses.lock(groupId, expectedUpdatedOn)
                 .flatMap(locked -> Boolean.TRUE.equals(locked)
@@ -247,8 +295,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
         key.put(Constants.GROUP_ID, groupId);
         return key;
     }
-
-    @Override
     public Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId) {
         // one slice of the program partition (program, session): the session's interactions, CC and batch; small.
         // batch_id is a plain column (no schema change), so it is filtered here, not in the query.
@@ -261,8 +307,6 @@ public class CassandraQuestionGroupRepository implements QuestionGroupRepository
                         && Constants.STATUS_ACTIVE.equals(r.get(Constants.STATUS)))
                 .count();
     }
-
-    @Override
     public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
         // one partition (program, session): every launched group of every batch of the session; small
         Map<String, Object> key = new LinkedHashMap<>();

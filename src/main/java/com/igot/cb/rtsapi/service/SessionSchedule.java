@@ -4,7 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.common.Constants;
-import com.igot.cb.rtsapi.repository.BatchRepository;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,23 +29,23 @@ public class SessionSchedule {
 
     private static final Logger log = LoggerFactory.getLogger(SessionSchedule.class);
 
-    private final BatchRepository batches;
+    private final BatchRepositoryImpl batches;
     private final ObjectMapper mapper;
     private final Clock clock;
     /** Longest a launch's Redis key lives when neither the session's day nor the batch's last day is known. */
     private final Duration launchTtlMax;
 
     @Autowired
-    public SessionSchedule(BatchRepository batches, ObjectMapper mapper,
+    public SessionSchedule(BatchRepositoryImpl batches, ObjectMapper mapper,
             @Value("${rtsapi.launch.redis-ttl-max:7d}") String launchTtlMax) {
         this(batches, mapper, Clock.system(Constants.BATCH_ZONE), DurationStyle.detectAndParse(launchTtlMax));
     }
 
-    public SessionSchedule(BatchRepository batches, ObjectMapper mapper, Clock clock) {
+    public SessionSchedule(BatchRepositoryImpl batches, ObjectMapper mapper, Clock clock) {
         this(batches, mapper, clock, Duration.ofDays(7));
     }
 
-    public SessionSchedule(BatchRepository batches, ObjectMapper mapper, Clock clock, Duration launchTtlMax) {
+    public SessionSchedule(BatchRepositoryImpl batches, ObjectMapper mapper, Clock clock, Duration launchTtlMax) {
         this.batches = batches;
         this.mapper = mapper;
         this.clock = clock;

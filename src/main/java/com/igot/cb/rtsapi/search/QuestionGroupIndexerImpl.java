@@ -18,14 +18,14 @@ import reactor.util.retry.Retry;
  * a client library: Spring's Elasticsearch client speaks the 8.x protocol only.
  */
 @Component
-public class ElasticsearchQuestionGroupIndexer implements QuestionGroupIndexer {
+public class QuestionGroupIndexerImpl implements QuestionGroupIndexer {
 
-    private static final Logger log = LoggerFactory.getLogger(ElasticsearchQuestionGroupIndexer.class);
+    private static final Logger log = LoggerFactory.getLogger(QuestionGroupIndexerImpl.class);
 
     private final WebClient client;
     private final RtsApiSettings.Elasticsearch cfg;
 
-    public ElasticsearchQuestionGroupIndexer(RtsApiSettings settings) {
+    public QuestionGroupIndexerImpl(RtsApiSettings settings) {
         this.cfg = settings.elasticsearch();
         this.client = ElasticsearchClients.webClient(cfg);
     }

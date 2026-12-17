@@ -425,7 +425,7 @@ public final class Constants {
     public static final String KEY_LAUNCHED_ON = "launchedOn";
     public static final String KEY_ENDED_ON = "endedOn";
     public static final String KEY_END_REASON = "endReason";
-    /** Fields of a launch in Redis (LaunchStore); redis/launch-end.lua writes liveStatus and the ended ones. */
+    /** Fields of a launch in Redis (RtsSessionStoreImpl); redis/launch-end.lua writes liveStatus and the ended ones. */
     public static final String KEY_RTS_CODE = "rtsCode";
     public static final String KEY_LAUNCHED_BY = "launchedBy";
     public static final String KEY_ENDED_BY = "endedBy";
@@ -494,9 +494,6 @@ public final class Constants {
     public static final String JOIN_LINK_CODE = "{code}";
 
     // ── content-service content read (JSON keys / values) ───────────────
-    /** Names of the in-memory content caches (CachedProgramClient), used in its log lines. */
-    public static final String CACHE_NAME_PROGRAM = "program";
-    public static final String CACHE_NAME_SESSION = "session";
     public static final String CONTENT_RESULT = "result";
     public static final String CONTENT_CONTENT = "content";
     public static final String CONTENT_IDENTIFIER = "identifier";

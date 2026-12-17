@@ -21,7 +21,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /** The interaction status in Redis: one hash per interaction, changed by interaction-status.lua. */
-class RedisInteractionStatusStoreTest {
+class InteractionStatusStoreImplTest {
 
     static final String KEY = "rts:interaction:g1";
     static final Instant SEEN = Instant.ofEpochMilli(1000);
@@ -29,12 +29,12 @@ class RedisInteractionStatusStoreTest {
     static final String TTL = String.valueOf(Constants.INTERACTION_STATUS_TTL.toMillis());
 
     final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
-    final RedisInteractionStatusStore store = new RedisInteractionStatusStore(redis);
+    final InteractionStatusStoreImpl store = new InteractionStatusStoreImpl(redis);
 
     @SuppressWarnings("unchecked")
     private ArgumentCaptor<List<String>> answer(Flux<Long> result) {
         ArgumentCaptor<List<String>> args = ArgumentCaptor.forClass(List.class);
-        when(redis.execute(eq(RedisInteractionStatusStore.CHANGE), eq(List.of(KEY)), args.capture()))
+        when(redis.execute(eq(InteractionStatusStoreImpl.CHANGE), eq(List.of(KEY)), args.capture()))
                 .thenReturn(result);
         return args;
     }

@@ -13,11 +13,13 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** {@link InteractionStatusStore} in the RTS session Redis: one hash per interaction, changed by one Lua script. */
+/** {@link InteractionStatusStoreImpl} in the RTS session Redis: one hash per interaction, changed by one Lua script. */
 @Component
-public class RedisInteractionStatusStore implements InteractionStatusStore {
+public class InteractionStatusStoreImpl {
 
-    private static final Logger log = LoggerFactory.getLogger(RedisInteractionStatusStore.class);
+
+
+    private static final Logger log = LoggerFactory.getLogger(InteractionStatusStoreImpl.class);
     static final RedisScript<Long> CHANGE = LuaScripts.load("interaction-status", Long.class);
     static final String OP_VERSION = "VERSION";
     static final String OP_DELETE = "DELETE";
@@ -25,26 +27,18 @@ public class RedisInteractionStatusStore implements InteractionStatusStore {
 
     private final ReactiveStringRedisTemplate redis;
 
-    public RedisInteractionStatusStore(ReactiveStringRedisTemplate redis) {
+    public InteractionStatusStoreImpl(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
-
-    @Override
     public Mono<Boolean> claimVersion(String groupId, Instant seenVersion, Instant newVersion) {
         return change(groupId, OP_VERSION, seenVersion, newVersion);
     }
-
-    @Override
     public Mono<Boolean> markDeleted(String groupId) {
         return change(groupId, OP_DELETE, null, null);
     }
-
-    @Override
     public Mono<Boolean> lock(String groupId, Instant seenVersion) {
         return change(groupId, OP_LOCK, seenVersion, null);
     }
-
-    @Override
     public Mono<Void> forget(String groupId) {
         return redis.delete(RedisKeys.interactionStatus(groupId))
                 .onErrorResume(e -> {

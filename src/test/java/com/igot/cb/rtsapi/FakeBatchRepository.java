@@ -1,6 +1,6 @@
 package com.igot.cb.rtsapi;
 
-import com.igot.cb.rtsapi.repository.BatchRepository;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.HashMap;
@@ -8,8 +8,8 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import reactor.core.publisher.Mono;
 
-/** BatchRepository for tests: batches from a function; enrolments are "userId|programId|batchId" entries. */
-public class FakeBatchRepository implements BatchRepository {
+/** BatchRepositoryImpl for tests: batches from a function; enrolments are "userId|programId|batchId" entries. */
+public class FakeBatchRepository extends BatchRepositoryImpl {
 
     private final BiFunction<String, String, Mono<BatchView>> batches;
     public final Set<String> enrolments = new HashSet<>();
@@ -17,6 +17,7 @@ public class FakeBatchRepository implements BatchRepository {
     public final Map<String, String> attributes = new HashMap<>();
 
     public FakeBatchRepository(BiFunction<String, String, Mono<BatchView>> batches) {
+        super(null, TestSettings.settings());
         this.batches = batches;
     }
 

@@ -7,9 +7,9 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.integration.CachedProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredInteraction;
 import com.igot.cb.rtsapi.search.QuestionGroupLocator;
 import com.igot.cb.rtsapi.support.SessionResources;
 import com.igot.cb.rtsapi.support.SessionResources.SessionResourceLink;
@@ -39,13 +39,13 @@ public class SourceResolver {
     private static final Logger log = LoggerFactory.getLogger(SourceResolver.class);
 
     private final ProgramClient programs;
-    private final BatchRepository batches;
-    private final QuestionGroupRepository groups;
+    private final BatchRepositoryImpl batches;
+    private final QuestionGroupRepositoryImpl groups;
     private final QuestionGroupLocator locator;
     private final ObjectMapper mapper;
 
-    public SourceResolver(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, BatchRepository batches,
-            QuestionGroupRepository groups, QuestionGroupLocator locator, ObjectMapper mapper) {
+    public SourceResolver(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, BatchRepositoryImpl batches,
+            QuestionGroupRepositoryImpl groups, QuestionGroupLocator locator, ObjectMapper mapper) {
         this.programs = programs;
         this.batches = batches;
         this.groups = groups;

@@ -8,6 +8,7 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
+import com.igot.cb.rtsapi.integration.CachedProgramClient;
 import com.igot.cb.rtsapi.integration.CoordinatorClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
@@ -22,15 +23,15 @@ import com.igot.cb.rtsapi.model.NewGroup.NewQuestion;
 import com.igot.cb.rtsapi.model.PatchGroupBody;
 import com.igot.cb.rtsapi.model.SearchGroupBody;
 import com.igot.cb.rtsapi.model.UpdateGroupBody;
-import com.igot.cb.rtsapi.repository.BatchRepository;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
-import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.InteractionChange;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.GroupRow;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.QuestionRow;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.InteractionChange;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.GroupRow;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.QuestionRow;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredInteraction;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredQuestion;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
 import com.igot.cb.rtsapi.search.QuestionGroupSearch;
@@ -48,6 +49,8 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
@@ -65,9 +68,15 @@ public class QuestionGroupService {
     private static final Logger log = LoggerFactory.getLogger(QuestionGroupService.class);
 
     private final QuestionGroupValidator validator;
+    /** Program and session read fresh from content-service: create, edit, delete, copy. */
     private final ProgramClient programs;
+    /**
+     * Same reads through the per-pod in-memory cache (program 5m, session 1m): #2 Read and #6 Search, which use the
+     * program only for access checks, so a change reaches them within the cache time.
+     */
+    private final ProgramClient cachedPrograms;
     private final AccessPolicy access;
-    private final QuestionGroupRepository repository;
+    private final QuestionGroupRepositoryImpl repository;
     private final QuestionGroupIndexer indexer;
     private final QuestionGroupSearch library;
     private final IdGenerator ids;
@@ -75,20 +84,32 @@ public class QuestionGroupService {
     private final CoordinatorClient coordinators;
     /** The interaction a session uses, also one linked from another program (#2 Read). */
     private final SourceResolver sources;
-    private final BatchRepository batches;
-    private final LaunchRepository launches;
+    private final BatchRepositoryImpl batches;
+    private final RtsSessionRepositoryImpl rtsSessions;
     private final int maxResourcesPerSession;
     private final int maxResourcesPerBatchSession;
     private final int maxTitleLength;
     private final int maxQuestions;
     private final Timestamps timestamps;
 
+    /** One program client for every call (no separate cache for Read and Search). */
     public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs, AccessPolicy access,
-            QuestionGroupRepository repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
-            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepository batches,
-            SourceResolver sources, LaunchRepository launches) {
+            QuestionGroupRepositoryImpl repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
+            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepositoryImpl batches,
+            SourceResolver sources, RtsSessionRepositoryImpl rtsSessions) {
+        this(validator, programs, programs, access, repository, indexer, library, ids, mapper, settings, coordinators,
+                batches, sources, rtsSessions);
+    }
+
+    @Autowired
+    public QuestionGroupService(QuestionGroupValidator validator, ProgramClient programs,
+            @Qualifier(CachedProgramClient.BEAN) ProgramClient cachedPrograms, AccessPolicy access,
+            QuestionGroupRepositoryImpl repository, QuestionGroupIndexer indexer, QuestionGroupSearch library, IdGenerator ids,
+            ObjectMapper mapper, RtsApiSettings settings, CoordinatorClient coordinators, BatchRepositoryImpl batches,
+            SourceResolver sources, RtsSessionRepositoryImpl rtsSessions) {
         this.validator = validator;
         this.programs = programs;
+        this.cachedPrograms = cachedPrograms;
         this.access = access;
         this.repository = repository;
         this.indexer = indexer;
@@ -98,7 +119,7 @@ public class QuestionGroupService {
         this.coordinators = coordinators;
         this.batches = batches;
         this.sources = sources;
-        this.launches = launches;
+        this.rtsSessions = rtsSessions;
         this.maxResourcesPerSession = settings.limits().maxResourcesPerSession();
         this.maxResourcesPerBatchSession = settings.coordination().maxResourcesPerBatchSession();
         this.maxTitleLength = settings.limits().maxTitleLength();
@@ -146,7 +167,7 @@ public class QuestionGroupService {
     /** The interaction's run in this batch session (see read); no launch row = NOT_STARTED. */
     private Mono<Map<String, Object>> withRun(Map<String, Object> view, String programId, String sessionId,
             String batchId, String groupId) {
-        return launches.findLaunch(programId, sessionId, batchId, groupId)
+        return rtsSessions.findRtsSession(programId, sessionId, batchId, groupId)
                 .map(l -> run(view, l.liveStatus(), l.launchedOn(), l.endedOn(), l.endReason()))
                 .defaultIfEmpty(view)
                 .map(v -> v.containsKey(Constants.KEY_LIVE_STATUS) ? v
@@ -166,7 +187,7 @@ public class QuestionGroupService {
      * #3 Update (full question list): the list sent replaces the questions, which get new questionIds. Checks, in order:
      * ids and body (same question rules as create) → Content Creator of the program → interaction exists (404), is
      * not deleted (409 RTS_GROUP_DELETED), not launched (409 RTS_GROUP_LOCKED), and unchanged since the caller's read
-     * (updatedOn; 409 RTS_CONFLICT). Then the save itself, guarded in Cassandra (see QuestionGroupRepository.update):
+     * (updatedOn; 409 RTS_CONFLICT). Then the save itself, guarded in Cassandra (see QuestionGroupRepositoryImpl.update):
      * of simultaneous saves of the same version, on any pods, exactly one gets through; the others get 409
      * RTS_CONFLICT (or RTS_GROUP_DELETED when a delete got there first) and write nothing.
      */
@@ -405,7 +426,7 @@ public class QuestionGroupService {
      */
     private Mono<StoredInteraction> findReadable(RequestUser user, String programId, String sessionId, String batchId,
             String groupId) {
-        return Mono.defer(() -> programs.readProgram(programId, sessionId))
+        return Mono.defer(() -> cachedPrograms.readProgram(programId, sessionId))
                 .flatMap(program -> caller(user, programId, program)
                         .flatMap(caller -> repository.findGroup(programId, sessionId, groupId)
                                 .switchIfEmpty(Mono.defer(() -> sources.linked(programId, program, sessionId, batchId,
@@ -537,7 +558,7 @@ public class QuestionGroupService {
      */
     public Mono<Map<String, Object>> search(RequestUser user, SearchGroupBody.Request request) {
         return Mono.fromCallable(() -> validator.validateSearch(request))
-                .flatMap(q -> q.programId() == null ? searchOwn(user, q) : programs.readProgram(q.programId())
+                .flatMap(q -> q.programId() == null ? searchOwn(user, q) : cachedPrograms.readProgram(q.programId())
                         .flatMap(program -> caller(user, q.programId(), program))
                         // a Content Creator asking for a batch's interactions must also be a coordinator of the program
                         .flatMap(caller -> q.batchId() == null || caller.coordinators() != null ? Mono.just(caller)

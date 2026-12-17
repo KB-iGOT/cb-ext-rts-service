@@ -1,6 +1,6 @@
 package com.igot.cb.rtsapi;
 
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,8 +12,12 @@ import java.util.UUID;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/** In-memory QuestionGroupRepository for controller / service tests. */
-public class FakeQuestionGroupRepository implements QuestionGroupRepository {
+/** In-memory QuestionGroupRepositoryImpl for controller / service tests. */
+public class FakeQuestionGroupRepository extends QuestionGroupRepositoryImpl {
+
+    public FakeQuestionGroupRepository() {
+        super(null, TestSettings.settings(), null);
+    }
 
     public final List<GroupRow> savedGroups = new ArrayList<>();
     public final List<List<QuestionRow>> savedQuestions = new ArrayList<>();

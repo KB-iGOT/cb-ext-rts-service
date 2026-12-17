@@ -17,10 +17,10 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.events.InMemoryCassandra;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
-import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredInteraction;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredQuestion;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredInteraction;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredQuestion;
 import com.igot.cb.rtsapi.service.ReportService;
 import com.igot.cb.rtsapi.service.SourceResolver;
 import com.igot.cb.rtsapi.support.IdGenerator;
@@ -83,7 +83,7 @@ class ReportControllerTest {
     };
     /** What the report read limiter's Redis counter returns (calls in this window). */
     final java.util.concurrent.atomic.AtomicLong reportCalls = new java.util.concurrent.atomic.AtomicLong();
-    final Map<String, LaunchRepository.LaunchRecord> launchRows = new HashMap<>();
+    final Map<String, RtsSessionRepositoryImpl.RtsSessionRecord> launchRows = new HashMap<>();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final Map<String, String> members = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER",
             "nlt2", "NATIONAL_LEAD_TRAINER");
@@ -108,19 +108,19 @@ class ReportControllerTest {
         RequestUserResolver users = new RequestUserResolver(new JwtIdentityVerifier(rts), settings);
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM_JSON), MAPPER);
         batchRows.put("b1", TestBatches.ended("do_100", "b1", "nlt1", List.of()));
-        LaunchRepository launches = new LaunchRepository() {
+        RtsSessionRepositoryImpl launches = new RtsSessionRepositoryImpl(null, settings) {
             @Override
-            public Mono<LaunchRecord> findLaunch(String programId, String sessionId, String batchId, String groupId) {
+            public Mono<RtsSessionRecord> findRtsSession(String programId, String sessionId, String batchId, String groupId) {
                 return Mono.justOrEmpty(launchRows.get(programId + "|" + sessionId + "|" + batchId + "|" + groupId));
             }
 
             @Override
-            public Mono<Void> insertLaunch(LaunchRecord launch) {
+            public Mono<Void> insertRtsSession(RtsSessionRecord launch) {
                 return Mono.error(new UnsupportedOperationException());
             }
 
             @Override
-            public Mono<Void> endLaunch(String p, String s, String b, String g, LaunchRepository.RunEnd end) {
+            public Mono<Void> endRtsSession(String p, String s, String b, String g, RtsSessionRepositoryImpl.RunEnd end) {
                 return Mono.error(new UnsupportedOperationException());
             }
         };
@@ -174,7 +174,7 @@ class ReportControllerTest {
     }
 
     void launch(String liveStatus) {
-        launchRows.put("do_100|do_300|b1|do_g1", new LaunchRepository.LaunchRecord("do_100", "do_300", "b1", "do_g1",
+        launchRows.put("do_100|do_300|b1|do_g1", new RtsSessionRepositoryImpl.RtsSessionRecord("do_100", "do_300", "b1", "do_g1",
                 "do_100", "do_300", "123456", liveStatus, "pc1", V1, null, null));
     }
 

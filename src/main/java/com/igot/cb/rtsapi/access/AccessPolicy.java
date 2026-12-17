@@ -6,7 +6,7 @@ import com.igot.cb.rtsapi.common.ErrorCodes;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Map;

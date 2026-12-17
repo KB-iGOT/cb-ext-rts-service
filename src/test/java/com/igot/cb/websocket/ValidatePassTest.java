@@ -40,7 +40,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
  * accepts nothing else. Tokens are signed with a test realm key and checked by the real JWT verifier; a small
  * {@link TestAccess} stands in for the Cassandra checks (role from the token's roles, LAUNCH sets the room LIVE once,
  * learners need LIVE, an ended room refuses everyone): this test is about passes, not about batches and enrolment
- * (LaunchServiceTest covers those).
+ * (RtsSessionServiceTest covers those).
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Import(ValidatePassTest.TestAccess.class)

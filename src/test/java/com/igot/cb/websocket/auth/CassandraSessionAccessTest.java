@@ -10,8 +10,8 @@ import static org.mockito.Mockito.when;
 
 import com.igot.cb.IdentityVerifier.Identity;
 import com.igot.cb.rtsapi.TestSettings;
-import com.igot.cb.rtsapi.service.LaunchService;
-import com.igot.cb.rtsapi.service.LaunchService.Launched;
+import com.igot.cb.rtsapi.service.RtsSessionService;
+import com.igot.cb.rtsapi.service.RtsSessionService.Launched;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,7 @@ import reactor.core.publisher.Mono;
 /** #14 checks as the WebSocket module sees them: a closed run keeps only its status and message. */
 class CassandraSessionAccessTest {
 
-    final LaunchService launches = mock(LaunchService.class);
+    final RtsSessionService launches = mock(RtsSessionService.class);
     final CassandraSessionAccess access = new CassandraSessionAccess(launches, TestSettings.settings());
     final Identity who = new Identity("pc1", "PC");
     final RoomKeys.Ids ids = new RoomKeys.Ids("do_100", "b1", "do_300", "g1");
