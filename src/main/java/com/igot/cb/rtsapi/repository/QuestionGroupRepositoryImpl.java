@@ -105,6 +105,7 @@ public class QuestionGroupRepositoryImpl {
         this.keyspace = settings.cassandra().keyspace();
         this.statuses = statuses;
     }
+
     public Mono<Void> create(GroupRow g, List<QuestionRow> questions) {
         // questions and group in one logged batch: Cassandra applies all of it or none (at most 10 + 1 rows)
         List<TableRecord> rows = new ArrayList<>();
@@ -115,12 +116,14 @@ public class QuestionGroupRepositoryImpl {
         rows.add(new TableRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, groupRow(g)));
         return cassandra.insertRecords(rows);
     }
+
     public Mono<StoredInteraction> findGroup(String programId, String sessionId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                         groupKey(programId, sessionId, groupId), null, 1)
                 .next()
                 .map(QuestionGroupRepositoryImpl::toGroup);
     }
+
     public Mono<StoredInteraction> findGroupInProgram(String programId, String groupId) {
         // the program partition, key columns only (one small row per interaction of the program), then the full row
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
@@ -129,6 +132,7 @@ public class QuestionGroupRepositoryImpl {
                 .next()
                 .flatMap(r -> findGroup(programId, (String) r.get(Constants.SESSION_ID), groupId));
     }
+
     public Flux<StoredQuestion> findQuestions(String programId, String groupId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.PROGRAM_ID, programId);
@@ -136,6 +140,7 @@ public class QuestionGroupRepositoryImpl {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_QUESTION, key, QUESTION_FIELDS, null)
                 .map(QuestionGroupRepositoryImpl::toQuestion);
     }
+
     public Mono<Boolean> update(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> questions) {
         return claimVersion(c, expectedUpdatedOn)
                 .flatMap(applied -> !applied ? Mono.just(false)
@@ -147,6 +152,7 @@ public class QuestionGroupRepositoryImpl {
                                 .flatMap(old -> replaceQuestions(c, old, questions))
                                 .thenReturn(true));
     }
+
     public Mono<Boolean> patch(InteractionChange c, Instant expectedUpdatedOn, List<QuestionRow> edited,
             List<UUID> kept,
             List<QuestionRow> added) {
@@ -267,6 +273,7 @@ public class QuestionGroupRepositoryImpl {
         return updates.isEmpty() && inserts.isEmpty() ? Mono.empty()
                 : cassandra.updateAndInsertRecords(updates, inserts);
     }
+
     public Mono<Boolean> markDeleted(String programId, String sessionId, String groupId, String deletedBy,
             Instant deletedOn) {
         Map<String, Object> set = new LinkedHashMap<>();
@@ -279,6 +286,7 @@ public class QuestionGroupRepositoryImpl {
                                 groupKey(programId, sessionId, groupId)))
                         : Mono.just(false));
     }
+
     public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
         return statuses.lock(groupId, expectedUpdatedOn)
                 .flatMap(locked -> Boolean.TRUE.equals(locked)
@@ -295,6 +303,7 @@ public class QuestionGroupRepositoryImpl {
         key.put(Constants.GROUP_ID, groupId);
         return key;
     }
+
     public Mono<Long> countActiveBatchGroups(String programId, String sessionId, String batchId) {
         // one slice of the program partition (program, session): the session's interactions, CC and batch; small.
         // batch_id is a plain column (no schema change), so it is filtered here, not in the query.
@@ -307,6 +316,7 @@ public class QuestionGroupRepositoryImpl {
                         && Constants.STATUS_ACTIVE.equals(r.get(Constants.STATUS)))
                 .count();
     }
+
     public Mono<Boolean> isLaunched(String programId, String sessionId, String groupId) {
         // one partition (program, session): every launched group of every batch of the session; small
         Map<String, Object> key = new LinkedHashMap<>();

@@ -94,7 +94,8 @@ class CachedProgramClientTest {
 
     @Test
     void notFoundIsAnError() {
-        assertThrows(RtsApiException.class, () -> client().readProgram("do_999").block());
+        Mono<ProgramView> unknown = client().readProgram("do_999");
+        assertThrows(RtsApiException.class, unknown::block);
     }
 
     @Test

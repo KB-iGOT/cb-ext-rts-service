@@ -48,6 +48,7 @@ public class RtsSessionStoreImpl {
         this.redis = redis;
         this.mapper = mapper;
     }
+
     public Mono<Boolean> claim(RtsSessionRecord rtsSession, Duration ttl) {
         String key = key(rtsSession.programId(), rtsSession.sessionId(), rtsSession.batchId(), rtsSession.groupId());
         return Mono.fromCallable(() -> toJson(rtsSession))
@@ -58,6 +59,7 @@ public class RtsSessionStoreImpl {
                     return RtsApiException.tryAgain();
                 });
     }
+
     public Mono<RtsSessionRecord> find(String programId, String sessionId, String batchId, String groupId) {
         String key = key(programId, sessionId, batchId, groupId);
         return redis.opsForValue().get(key)
@@ -67,6 +69,7 @@ public class RtsSessionStoreImpl {
                     return Mono.empty();
                 });
     }
+
     public Mono<Void> remove(String programId, String sessionId, String batchId, String groupId) {
         String key = key(programId, sessionId, batchId, groupId);
         return redis.delete(key)
@@ -76,6 +79,7 @@ public class RtsSessionStoreImpl {
                 })
                 .then();
     }
+
     public Mono<EndResult> end(String programId, String sessionId, String batchId, String groupId, String endedBy,
             Instant endedOn, String endReason) {
         String key = key(programId, sessionId, batchId, groupId);

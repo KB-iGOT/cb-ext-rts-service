@@ -30,15 +30,19 @@ public class InteractionStatusStoreImpl {
     public InteractionStatusStoreImpl(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
+
     public Mono<Boolean> claimVersion(String groupId, Instant seenVersion, Instant newVersion) {
         return change(groupId, OP_VERSION, seenVersion, newVersion);
     }
+
     public Mono<Boolean> markDeleted(String groupId) {
         return change(groupId, OP_DELETE, null, null);
     }
+
     public Mono<Boolean> lock(String groupId, Instant seenVersion) {
         return change(groupId, OP_LOCK, seenVersion, null);
     }
+
     public Mono<Void> forget(String groupId) {
         return redis.delete(RedisKeys.interactionStatus(groupId))
                 .onErrorResume(e -> {

@@ -41,12 +41,14 @@ public class RtsSessionRepositoryImpl {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
     }
+
     public Mono<RtsSessionRecord> findRtsSession(String programId, String sessionId, String batchId, String groupId) {
         return cassandra.getRecordsByProperties(keyspace, Constants.TABLE_RTS_SESSION_LINK,
                         key(programId, sessionId, batchId, groupId), LAUNCH_FIELDS, 1)
                 .next()
                 .map(RtsSessionRepositoryImpl::toLaunch);
     }
+
     public Mono<Void> insertRtsSession(RtsSessionRecord rtsSession) {
         Map<String, Object> row = key(rtsSession.programId(), rtsSession.sessionId(), rtsSession.batchId(), rtsSession.groupId());
         row.put(Constants.SOURCE_PROGRAM_ID, rtsSession.sourceProgramId());
@@ -62,6 +64,7 @@ public class RtsSessionRepositoryImpl {
         row.put(Constants.UPDATED_ON, rtsSession.launchedOn());
         return cassandra.insertRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, row);
     }
+
     public Mono<Void> endRtsSession(String programId, String sessionId, String batchId, String groupId, RunEnd end) {
         Map<String, Object> set = new LinkedHashMap<>();
         set.put(Constants.LIVE_STATUS, Constants.LIVE_STATUS_ENDED);

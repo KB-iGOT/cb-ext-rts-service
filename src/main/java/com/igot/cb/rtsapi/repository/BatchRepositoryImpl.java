@@ -61,6 +61,7 @@ public class BatchRepositoryImpl {
         this.keyspace = settings.cassandra().keyspace();
         this.enrolmentTables = settings.cassandra().enrolmentTables();
     }
+
     public Mono<BatchView> findBatch(String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.COURSE_ID, programId);
@@ -86,6 +87,7 @@ public class BatchRepositoryImpl {
                 .map(r -> Boolean.TRUE.equals(r.get(Constants.ENROLMENT_ACTIVE)))
                 .defaultIfEmpty(false);
     }
+
     public Mono<String> findBatchAttributes(String programId, String batchId) {
         Map<String, Object> key = new LinkedHashMap<>();
         key.put(Constants.COURSE_ID, programId);
