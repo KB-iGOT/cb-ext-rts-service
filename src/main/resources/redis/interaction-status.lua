@@ -1,4 +1,4 @@
--- Changes the status of one live interaction in one atomic step (InteractionStatusStoreImpl), instead of a Cassandra
+-- Changes the status of one live interaction in one atomic step (QuestionGroupChangeGuardImpl), instead of a Cassandra
 -- lightweight transaction. KEYS[1] = the interaction's hash {status, version}.
 -- ARGV: op (VERSION | DELETE | LOCK), seen version (epoch ms the caller read; "" = not checked), new version, ttl ms.
 -- A missing hash is first seeded with ACTIVE and the seen version (the caller acts only on an ACTIVE row it read).

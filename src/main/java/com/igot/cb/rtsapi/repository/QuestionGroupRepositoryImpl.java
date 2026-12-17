@@ -96,14 +96,14 @@ public class QuestionGroupRepositoryImpl {
 
     private final CassandraOperation cassandra;
     /** Status and version of each interaction, decided in Redis (no lightweight transaction in Cassandra). */
-    private final InteractionStatusStoreImpl statuses;
+    private final QuestionGroupChangeGuardImpl changeGuard;
     private final String keyspace;
 
     public QuestionGroupRepositoryImpl(CassandraOperation cassandra, RtsApiSettings settings,
-            InteractionStatusStoreImpl statuses) {
+            QuestionGroupChangeGuardImpl changeGuard) {
         this.cassandra = cassandra;
         this.keyspace = settings.cassandra().keyspace();
-        this.statuses = statuses;
+        this.changeGuard = changeGuard;
     }
 
     public Mono<Void> create(GroupRow g, List<QuestionRow> questions) {
@@ -168,7 +168,7 @@ public class QuestionGroupRepositoryImpl {
     }
 
     /**
-     * Claims the new version in Redis ({@link InteractionStatusStoreImpl#claimVersion}: still ACTIVE and at
+     * Claims the new version in Redis ({@link QuestionGroupChangeGuardImpl#claimVersion}: still ACTIVE and at
      * expectedUpdatedOn), then writes it on the group row with a plain UPDATE: title, description, updated_by,
      * updated_on. No lightweight transaction.
      */
@@ -178,7 +178,7 @@ public class QuestionGroupRepositoryImpl {
         group.put(Constants.DESCRIPTION, c.description());
         group.put(Constants.UPDATED_BY, c.updatedBy());
         group.put(Constants.UPDATED_ON, c.updatedOn());
-        return statuses.claimVersion(c.groupId(), expectedUpdatedOn, c.updatedOn())
+        return changeGuard.claimVersion(c.groupId(), expectedUpdatedOn, c.updatedOn())
                 .flatMap(claimed -> Boolean.TRUE.equals(claimed)
                         ? written(c.groupId(), cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                                 group, groupKey(c.programId(), c.sessionId(), c.groupId())))
@@ -191,7 +191,7 @@ public class QuestionGroupRepositoryImpl {
      */
     private Mono<Boolean> written(String groupId, Mono<?> write) {
         return write.then(Mono.just(true))
-                .onErrorResume(e -> statuses.forget(groupId).then(Mono.error(e)));
+                .onErrorResume(e -> changeGuard.forget(groupId).then(Mono.error(e)));
     }
 
     /**
@@ -280,7 +280,7 @@ public class QuestionGroupRepositoryImpl {
         set.put(Constants.STATUS, Constants.STATUS_DELETED);
         set.put(Constants.UPDATED_BY, deletedBy);
         set.put(Constants.UPDATED_ON, deletedOn);
-        return statuses.markDeleted(groupId)
+        return changeGuard.markDeleted(groupId)
                 .flatMap(changed -> Boolean.TRUE.equals(changed)
                         ? written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP, set,
                                 groupKey(programId, sessionId, groupId)))
@@ -288,7 +288,7 @@ public class QuestionGroupRepositoryImpl {
     }
 
     public Mono<Boolean> lock(String programId, String sessionId, String groupId, Instant expectedUpdatedOn) {
-        return statuses.lock(groupId, expectedUpdatedOn)
+        return changeGuard.lock(groupId, expectedUpdatedOn)
                 .flatMap(locked -> Boolean.TRUE.equals(locked)
                         ? written(groupId, cassandra.updateRecord(keyspace, Constants.TABLE_RTS_QUESTION_GROUP,
                                 Map.of(Constants.STATUS, Constants.STATUS_LOCKED),

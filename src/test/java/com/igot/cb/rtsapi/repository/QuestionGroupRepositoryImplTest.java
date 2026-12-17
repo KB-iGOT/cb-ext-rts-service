@@ -107,7 +107,7 @@ class QuestionGroupRepositoryImplTest {
         /** The status change in Redis was made: the next plain update is the one that follows it. */
         private boolean claimed;
         /** Records each status change as the condition it stands for (status, and the version if one was seen). */
-        final InteractionStatusStoreImpl store = new InteractionStatusStoreImpl(null) {
+        final QuestionGroupChangeGuardImpl store = new QuestionGroupChangeGuardImpl(null) {
             public Mono<Boolean> claimVersion(String groupId, Instant seen, Instant next) {
                 return change(Map.of("updated_on", seen, "status", "ACTIVE"));
             }

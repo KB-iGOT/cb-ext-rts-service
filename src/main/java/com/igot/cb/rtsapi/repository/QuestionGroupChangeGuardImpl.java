@@ -13,13 +13,15 @@ import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** {@link InteractionStatusStoreImpl} in the RTS session Redis: one hash per interaction, changed by one Lua script. */
+/**
+ * Lets only one change at a time through for a question group: update / patch (version), delete and the lock at first
+ * launch are each decided atomically by redis/interaction-status.lua on one Redis hash per group (status, version),
+ * before the plain write to Cassandra, instead of a Cassandra lightweight transaction.
+ */
 @Component
-public class InteractionStatusStoreImpl {
+public class QuestionGroupChangeGuardImpl {
 
-
-
-    private static final Logger log = LoggerFactory.getLogger(InteractionStatusStoreImpl.class);
+    private static final Logger log = LoggerFactory.getLogger(QuestionGroupChangeGuardImpl.class);
     static final RedisScript<Long> CHANGE = LuaScripts.load("interaction-status", Long.class);
     static final String OP_VERSION = "VERSION";
     static final String OP_DELETE = "DELETE";
@@ -27,7 +29,7 @@ public class InteractionStatusStoreImpl {
 
     private final ReactiveStringRedisTemplate redis;
 
-    public InteractionStatusStoreImpl(ReactiveStringRedisTemplate redis) {
+    public QuestionGroupChangeGuardImpl(ReactiveStringRedisTemplate redis) {
         this.redis = redis;
     }
 

@@ -6,10 +6,10 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import reactor.core.publisher.Mono;
 
-/** In-memory InteractionStatusStoreImpl with the same rules as interaction-status.lua. */
-public class FakeInteractionStatusStore extends InteractionStatusStoreImpl {
+/** In-memory QuestionGroupChangeGuardImpl with the same rules as interaction-status.lua. */
+public class FakeQuestionGroupChangeGuard extends QuestionGroupChangeGuardImpl {
 
-    public FakeInteractionStatusStore() {
+    public FakeQuestionGroupChangeGuard() {
         super(null);
     }
 

@@ -292,7 +292,7 @@ public class RtsSessionService {
     }
 
     /**
-     * ACTIVE → LOCKED once (decided in Redis at the version read, InteractionStatusStoreImpl), before any launch row
+     * ACTIVE → LOCKED once (decided in Redis at the version read, QuestionGroupChangeGuardImpl), before any launch row
      * exists: a delete that gets there first makes the launch fail (409), and one that comes later fails on the lock.
      * Already LOCKED (another batch launched it, or a retry) is fine. Edited meanwhile (still ACTIVE, newer version):
      * read again and lock that version, once (retry); edited again: 409 RTS_CONFLICT.
