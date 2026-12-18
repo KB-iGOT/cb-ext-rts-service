@@ -7,12 +7,12 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.integration.CachedProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramClient;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredInteraction;
 import com.igot.cb.rtsapi.search.QuestionGroupLocator;
 import com.igot.cb.rtsapi.support.SessionResources;
-import com.igot.cb.rtsapi.support.SessionResources.Link;
+import com.igot.cb.rtsapi.support.SessionResources.SessionResourceLink;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -39,13 +39,13 @@ public class SourceResolver {
     private static final Logger log = LoggerFactory.getLogger(SourceResolver.class);
 
     private final ProgramClient programs;
-    private final BatchRepository batches;
-    private final QuestionGroupRepository groups;
+    private final BatchRepositoryImpl batches;
+    private final QuestionGroupRepositoryImpl groups;
     private final QuestionGroupLocator locator;
     private final ObjectMapper mapper;
 
-    public SourceResolver(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, BatchRepository batches,
-            QuestionGroupRepository groups, QuestionGroupLocator locator, ObjectMapper mapper) {
+    public SourceResolver(@Qualifier(CachedProgramClient.BEAN) ProgramClient programs, BatchRepositoryImpl batches,
+            QuestionGroupRepositoryImpl groups, QuestionGroupLocator locator, ObjectMapper mapper) {
         this.programs = programs;
         this.batches = batches;
         this.groups = groups;
@@ -54,7 +54,7 @@ public class SourceResolver {
     }
 
     /** The interaction for this run; batchId may be null (then only the program's sessionResources is looked at). */
-    public Mono<StoredGroup> resolve(String programId, String sessionId, String batchId, String groupId) {
+    public Mono<StoredInteraction> resolve(String programId, String sessionId, String batchId, String groupId) {
         return groups.findGroupInProgram(programId, groupId)
                 .switchIfEmpty(Mono.defer(() -> linked(programId, sessionId, batchId, groupId)));
     }
@@ -63,20 +63,20 @@ public class SourceResolver {
      * Steps 2-4 only: an interaction this session links in its metadata (from another session of the program or from
      * another program). The program is read here (cached); callers that already hold it use the ProgramView overload.
      */
-    public Mono<StoredGroup> linked(String programId, String sessionId, String batchId, String groupId) {
-        return find(programId, programs.readDraftHierarchy(programId), sessionId, batchId, groupId);
+    public Mono<StoredInteraction> linked(String programId, String sessionId, String batchId, String groupId) {
+        return find(programId, programs.readProgram(programId, sessionId), sessionId, batchId, groupId);
     }
 
     /**
      * As {@link #linked(String, String, String, String)}, with the program the caller has already read, so it is not
      * read again. Used alone by #2 Read, where a session that doesn't link the interaction must not reach it.
      */
-    public Mono<StoredGroup> linked(String programId, ProgramView program, String sessionId, String batchId,
+    public Mono<StoredInteraction> linked(String programId, ProgramView program, String sessionId, String batchId,
             String groupId) {
         return find(programId, Mono.just(program), sessionId, batchId, groupId);
     }
 
-    private Mono<StoredGroup> find(String programId, Mono<ProgramView> program, String sessionId, String batchId,
+    private Mono<StoredInteraction> find(String programId, Mono<ProgramView> program, String sessionId, String batchId,
             String groupId) {
         return link(programId, program, sessionId, batchId, groupId)
                 .flatMap(link -> source(link, groupId))
@@ -94,9 +94,11 @@ public class SourceResolver {
     }
 
     /** The session's entry for the interaction: the program's sessionResources first, then the batch's metadata. */
-    private Mono<Link> link(String programId, Mono<ProgramView> program, String sessionId, String batchId,
+    private Mono<SessionResourceLink> link(String programId, Mono<ProgramView> program, String sessionId,
+            String batchId,
             String groupId) {
-        Mono<Link> inProgram = program.flatMap(p -> Mono.justOrEmpty(p.findSessionResource(sessionId, groupId)));
+        Mono<SessionResourceLink> inProgram = program.flatMap(p -> Mono.justOrEmpty(p.findSessionResource(sessionId,
+                groupId)));
         if (batchId == null) {
             return inProgram;
         }
@@ -106,7 +108,7 @@ public class SourceResolver {
     }
 
     /** Where the interaction lives: from the entry, else from the library index. */
-    private Mono<QuestionGroupLocator.Location> source(Link link, String groupId) {
+    private Mono<QuestionGroupLocator.Location> source(SessionResourceLink link, String groupId) {
         if (link.hasSource()) {
             return Mono.just(new QuestionGroupLocator.Location(link.sourceProgramId(), link.sourceSessionId()));
         }

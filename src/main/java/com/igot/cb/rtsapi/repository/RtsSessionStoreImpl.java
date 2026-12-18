@@ -8,7 +8,7 @@ import com.igot.cb.redis.LuaScripts;
 import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl.RtsSessionRecord;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Duration;
 import java.time.Instant;
@@ -22,27 +22,36 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * {@link LaunchStore} in the service's Redis ({@link com.igot.cb.redis.RtsSessionRedisConfig}): key {@link RedisKeys#launch} (by the run's room key), value the launch as JSON with
+ * {@link RtsSessionStoreImpl} in the service's Redis ({@link com.igot.cb.redis.RtsSessionRedisConfig}): key {@link RedisKeys#launch} (by the run's room key), value the launch as JSON with
  * times in epoch ms. claim = SET NX PX; end = resources/redis/launch-end.lua (one atomic step).
  */
 @Component
-public class RedisLaunchStore implements LaunchStore {
+public class RtsSessionStoreImpl {
 
-    private static final Logger log = LoggerFactory.getLogger(RedisLaunchStore.class);
+    /** What {@link #end} did. */
+    public enum EndResult {
+        /** It was LIVE and is now ENDED (record the end in Cassandra). */
+        ENDED,
+        /** It was already ended (nothing to record). */
+        ALREADY_ENDED,
+        /** No launch in Redis (expired or lost): record the end in Cassandra anyway. */
+        NOT_FOUND
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(RtsSessionStoreImpl.class);
     static final RedisScript<Long> END = LuaScripts.load("launch-end", Long.class);
 
     private final ReactiveStringRedisTemplate redis;
     private final ObjectMapper mapper;
 
-    public RedisLaunchStore(ReactiveStringRedisTemplate redis, ObjectMapper mapper) {
+    public RtsSessionStoreImpl(ReactiveStringRedisTemplate redis, ObjectMapper mapper) {
         this.redis = redis;
         this.mapper = mapper;
     }
 
-    @Override
-    public Mono<Boolean> claim(Launch launch, Duration ttl) {
-        String key = key(launch.programId(), launch.sessionId(), launch.batchId(), launch.groupId());
-        return Mono.fromCallable(() -> toJson(launch))
+    public Mono<Boolean> claim(RtsSessionRecord rtsSession, Duration ttl) {
+        String key = key(rtsSession.programId(), rtsSession.sessionId(), rtsSession.batchId(), rtsSession.groupId());
+        return Mono.fromCallable(() -> toJson(rtsSession))
                 .flatMap(json -> redis.opsForValue().setIfAbsent(key, json, ttl))
                 .map(Boolean.TRUE::equals)
                 .onErrorMap(e -> !(e instanceof RtsApiException), e -> {
@@ -51,8 +60,7 @@ public class RedisLaunchStore implements LaunchStore {
                 });
     }
 
-    @Override
-    public Mono<Launch> find(String programId, String sessionId, String batchId, String groupId) {
+    public Mono<RtsSessionRecord> find(String programId, String sessionId, String batchId, String groupId) {
         String key = key(programId, sessionId, batchId, groupId);
         return redis.opsForValue().get(key)
                 .flatMap(json -> Mono.justOrEmpty(fromJson(json, key)))
@@ -62,7 +70,6 @@ public class RedisLaunchStore implements LaunchStore {
                 });
     }
 
-    @Override
     public Mono<Void> remove(String programId, String sessionId, String batchId, String groupId) {
         String key = key(programId, sessionId, batchId, groupId);
         return redis.delete(key)
@@ -73,14 +80,13 @@ public class RedisLaunchStore implements LaunchStore {
                 .then();
     }
 
-    @Override
     public Mono<EndResult> end(String programId, String sessionId, String batchId, String groupId, String endedBy,
             Instant endedOn, String endReason) {
         String key = key(programId, sessionId, batchId, groupId);
         return redis.execute(END, List.of(key), List.of(nullToEmpty(endedBy),
                         String.valueOf(endedOn.toEpochMilli()), nullToEmpty(endReason)))
                 .next()
-                .map(RedisLaunchStore::endResult)
+                .map(RtsSessionStoreImpl::endResult)
                 .onErrorMap(e -> {
                     log.warn("Launch end in Redis failed for {}: {}", key, e.toString());
                     return RtsApiException.tryAgain();
@@ -98,7 +104,7 @@ public class RedisLaunchStore implements LaunchStore {
         return r == 1 ? EndResult.ENDED : EndResult.ALREADY_ENDED;
     }
 
-    String toJson(Launch l) throws JsonProcessingException {
+    String toJson(RtsSessionRecord l) throws JsonProcessingException {
         ObjectNode n = mapper.createObjectNode();
         n.put(Constants.KEY_PROGRAM_ID, l.programId());
         n.put(Constants.KEY_SESSION_ID, l.sessionId());
@@ -116,10 +122,10 @@ public class RedisLaunchStore implements LaunchStore {
     }
 
     /** The launch in a JSON value; an unreadable value is logged and treated as no launch. */
-    Optional<Launch> fromJson(String json, String key) {
+    Optional<RtsSessionRecord> fromJson(String json, String key) {
         try {
             JsonNode n = mapper.readTree(json);
-            return Optional.of(new Launch(text(n, Constants.KEY_PROGRAM_ID),
+            return Optional.of(new RtsSessionRecord(text(n, Constants.KEY_PROGRAM_ID),
                     text(n, Constants.KEY_SESSION_ID),
                     text(n, Constants.KEY_BATCH_ID), text(n, Constants.KEY_GROUP_ID),
                     text(n, Constants.RESOURCE_SOURCE_PROGRAM_ID), text(n, Constants.RESOURCE_SOURCE_SESSION_ID),

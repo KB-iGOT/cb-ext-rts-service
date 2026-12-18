@@ -1,7 +1,7 @@
 package com.igot.cb.rtsapi;
 
 import com.igot.cb.rtsapi.common.Constants;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
 import java.time.LocalDate;
 import java.util.List;
 

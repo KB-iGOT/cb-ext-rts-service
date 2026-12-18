@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.common.Constants;
-import com.igot.cb.rtsapi.support.SessionResources.Link;
+import com.igot.cb.rtsapi.support.SessionResources.SessionResourceLink;
 import org.junit.jupiter.api.Test;
 
 /** Resource entries of a session (program sessionResources, batch sessionDetails_v2[].resources). */
@@ -27,21 +27,21 @@ class SessionResourcesTest {
                   {"rtsQuestionGroupId":"g1","sourceProgramId":"P1","sourceSessionId":"S1"},
                   {"groupId":"g2","sourceSessionId":"S2"},
                   {"identifier":"g3"} ]""");
-        assertEquals(new Link("P1", "S1"), SessionResources.find(resources, "g1").orElseThrow());
+        assertEquals(new SessionResourceLink("P1", "S1"), SessionResources.find(resources, "g1").orElseThrow());
         assertTrue(SessionResources.find(resources, "g1").orElseThrow().hasSource());
-        Link g2 = SessionResources.find(resources, "g2").orElseThrow();
+        SessionResourceLink g2 = SessionResources.find(resources, "g2").orElseThrow();
         assertNull(g2.sourceProgramId());
         assertEquals("S2", g2.sourceSessionId());
         assertFalse(g2.hasSource());
-        assertEquals(new Link(null, null), SessionResources.find(resources, "g3").orElseThrow());
+        assertEquals(new SessionResourceLink(null, null), SessionResources.find(resources, "g3").orElseThrow());
         assertTrue(SessionResources.find(resources, "g9").isEmpty());
     }
 
     @Test
     void blankOrNonTextSourcesCountAsMissing() throws Exception {
-        Link l = SessionResources.find(json("""
+        SessionResourceLink l = SessionResources.find(json("""
                 [{"rtsQuestionGroupId":"g1","sourceProgramId":"  ","sourceSessionId":42}]"""), "g1").orElseThrow();
-        assertEquals(new Link(null, null), l);
+        assertEquals(new SessionResourceLink(null, null), l);
     }
 
     @Test
@@ -68,7 +68,8 @@ class SessionResourcesTest {
                 {"enableQR":false,"sessionDetails_v2":[
                   {"sessionId":"S1","resources":[{"rtsQuestionGroupId":"g1"}]},
                   {"sessionId":"S2","resources":[{"rtsQuestionGroupId":"g2","sourceProgramId":"P9","sourceSessionId":"S9"}]}]}""");
-        assertEquals(new Link("P9", "S9"), SessionResources.findInBatch(attrs, "S2", "g2").orElseThrow());
+        assertEquals(new SessionResourceLink("P9", "S9"), SessionResources.findInBatch(attrs, "S2",
+                "g2").orElseThrow());
         assertTrue(SessionResources.findInBatch(attrs, "S1", "g2").isEmpty(), "linked in another session only");
         assertTrue(SessionResources.findInBatch(attrs, "S3", "g1").isEmpty());
         assertTrue(SessionResources.findInBatch(json("{}"), "S1", "g1").isEmpty());

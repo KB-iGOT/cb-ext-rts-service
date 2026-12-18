@@ -89,8 +89,8 @@ public record RtsApiSettings(String roleClaim, List<String> contentCreatorRoles,
         }
     }
 
-    /** hierarchyPath: draft hierarchy read, "{id}" is replaced by the program id. maxResponseSize: bytes. */
-    public record ContentService(String baseUrl, String hierarchyPath, Duration timeout, int maxResponseSize) {
+    /** readPath: content read, "{id}" is replaced by the program or session id (published version, no mode=edit). */
+    public record ContentService(String baseUrl, String readPath, Duration timeout, int maxResponseSize) {
     }
 
     /** index: the alias the library reads and writes (rts_question_group -> rts_question_group_v1). */

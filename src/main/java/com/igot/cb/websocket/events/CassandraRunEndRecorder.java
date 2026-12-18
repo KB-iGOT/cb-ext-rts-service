@@ -1,7 +1,7 @@
 package com.igot.cb.websocket.events;
 
-import com.igot.cb.rtsapi.service.LaunchService;
-import com.igot.cb.rtsapi.service.LaunchService.Target;
+import com.igot.cb.rtsapi.service.RtsSessionService;
+import com.igot.cb.rtsapi.service.RtsSessionService.Target;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Instant;
 import org.slf4j.Logger;
@@ -9,15 +9,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** The launch row becomes ENDED once (see LaunchService.end). */
+/** The launch row becomes ENDED once (see RtsSessionService.end). */
 @Component
 public class CassandraRunEndRecorder implements RunEndRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(CassandraRunEndRecorder.class);
 
-    private final LaunchService launches;
+    private final RtsSessionService launches;
 
-    public CassandraRunEndRecorder(LaunchService launches) {
+    public CassandraRunEndRecorder(RtsSessionService launches) {
         this.launches = launches;
     }
 

@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
-class ElasticsearchQuestionGroupIndexerTest {
+class QuestionGroupIndexerImplTest {
 
     static QuestionGroupIndexer.GroupDocument doc() {
         Instant now = Instant.parse("2026-12-01T10:00:00.123Z");
@@ -19,7 +19,7 @@ class ElasticsearchQuestionGroupIndexerTest {
 
     @Test
     void documentHasExactlyTheMappedFields() {
-        Map<String, Object> src = ElasticsearchQuestionGroupIndexer.source(doc());
+        Map<String, Object> src = QuestionGroupIndexerImpl.source(doc());
         // the index is dynamic: strict, so any other field would make the write fail
         assertEquals(Set.of("groupId", "programId", "sessionId", "batchId", "title", "description", "status",
                 "createdBy", "createdOn", "updatedOn"), src.keySet());
@@ -29,6 +29,6 @@ class ElasticsearchQuestionGroupIndexerTest {
     @Test
     void unreachableElasticsearchDoesNotFailTheCall() {
         // base URL http://localhost:1 (nothing listens), 0 retries
-        new ElasticsearchQuestionGroupIndexer(TestSettings.settings()).index(doc()).block(Duration.ofSeconds(10));
+        new QuestionGroupIndexerImpl(TestSettings.settings()).index(doc()).block(Duration.ofSeconds(10));
     }
 }

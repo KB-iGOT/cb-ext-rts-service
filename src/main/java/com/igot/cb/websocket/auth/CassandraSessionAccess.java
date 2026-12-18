@@ -5,9 +5,9 @@ import com.igot.cb.IdentityVerifier.Identity;
 import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.config.RtsApiSettings;
-import com.igot.cb.rtsapi.service.LaunchService;
-import com.igot.cb.rtsapi.service.LaunchService.Launched;
-import com.igot.cb.rtsapi.service.LaunchService.Target;
+import com.igot.cb.rtsapi.service.RtsSessionService;
+import com.igot.cb.rtsapi.service.RtsSessionService.Launched;
+import com.igot.cb.rtsapi.service.RtsSessionService.Target;
 import com.igot.cb.websocket.common.RtsError;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Instant;
@@ -17,16 +17,16 @@ import reactor.core.publisher.Mono;
 
 /**
  * The #14 checks, against the RTS tables, course_batch, user_enrolments(_v2) and cb-ext's
- * program coordinators (see {@link LaunchService}). Roles are read from the token at rtsapi.role-claim, as the REST
+ * program coordinators (see {@link RtsSessionService}). Roles are read from the token at rtsapi.role-claim, as the REST
  * APIs do. REST errors become {@link RtsError} with the same code.
  */
 @Component
 public class CassandraSessionAccess implements SessionAccess {
 
-    private final LaunchService launches;
+    private final RtsSessionService launches;
     private final RtsApiSettings settings;
 
-    public CassandraSessionAccess(LaunchService launches, RtsApiSettings settings) {
+    public CassandraSessionAccess(RtsSessionService launches, RtsApiSettings settings) {
         this.launches = launches;
         this.settings = settings;
     }

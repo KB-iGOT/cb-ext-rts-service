@@ -4,9 +4,6 @@ import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.support.SessionResources;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -17,9 +14,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The parts of a program's hierarchy the RTS APIs need: status, owning channel, creators, the offline sessions and
- * batchSettings (what each trainer type may do with batches). Built from content-service's hierarchy read
- * (result.content).
+ * The parts of a program the RTS APIs need: status, owning channel, creators, batchSettings (what each trainer type
+ * may do with batches) and, when it was read, the one offline session asked for (under children). Built by
+ * ContentRead from content-service's content read of the program and of that session (result.content).
  */
 public final class ProgramView {
 
@@ -101,36 +98,6 @@ public final class ProgramView {
         return Map.copyOf(copy);
     }
 
-    /**
-     * A small copy for caching: identity, creators and batchSettings as they are, and of the hierarchy only the offline
-     * sessions (identifier, primaryCategory, sessionResources), so findOfflineSession answers the same. A program's full
-     * hierarchy can be megabytes; this keeps a few KB.
-     */
-    public ProgramView compact() {
-        ObjectNode compactRoot = JsonNodeFactory.instance.objectNode();
-        ArrayNode sessions = compactRoot.putArray(Constants.CONTENT_CHILDREN);
-        Deque<JsonNode> todo = new ArrayDeque<>();
-        todo.push(root);
-        int seen = 0;
-        while (!todo.isEmpty() && seen++ < MAX_NODES) {
-            JsonNode node = todo.pop();
-            if (node != root && OFFLINE_SESSION.equalsIgnoreCase(text(node.get(Constants.CONTENT_PRIMARY_CATEGORY)))) {
-                ObjectNode copy = sessions.addObject();
-                copy.set(Constants.CONTENT_IDENTIFIER, node.get(Constants.CONTENT_IDENTIFIER));
-                copy.set(Constants.CONTENT_PRIMARY_CATEGORY, node.get(Constants.CONTENT_PRIMARY_CATEGORY));
-                JsonNode resources = node.get(Constants.CONTENT_SESSION_RESOURCES);
-                if (resources != null) {
-                    copy.set(Constants.CONTENT_SESSION_RESOURCES, resources);
-                }
-            }
-            JsonNode children = node.get(Constants.CONTENT_CHILDREN);
-            if (children != null && children.isArray()) {
-                children.forEach(todo::push);
-            }
-        }
-        return new ProgramView(identifier, name, status, channel, creators, batchSettings, compactRoot);
-    }
-
     /** True when the program has batchSettings (even an empty list, which grants trainers nothing). */
     public boolean hasBatchSettings() {
         return batchSettings != null;
@@ -174,7 +141,7 @@ public final class ProgramView {
      * The sessionResources entry for groupId in this offline session of the program, if there is one (the interaction was
      * added to the session, possibly linked from another session or program).
      */
-    public Optional<SessionResources.Link> findSessionResource(String sessionId, String groupId) {
+    public Optional<SessionResources.SessionResourceLink> findSessionResource(String sessionId, String groupId) {
         return offlineSessionNode(sessionId)
                 .flatMap(node -> SessionResources.find(node.get(Constants.CONTENT_SESSION_RESOURCES), groupId));
     }

@@ -110,13 +110,16 @@
                         </configuration>
                     </execution>
                     <!-- BlockHound tests in their own JVM: BlockHound.install() is global, so it must not leak into
-                         the other tests. JDK 13+ needs AllowRedefinitionToAddDeleteMethods for BlockHound. -->
+                         the other tests. JDK 13+ needs AllowRedefinitionToAddDeleteMethods for BlockHound.
+                         <test> pins this run to the BlockHound tests even when the build passes -Dtest (a -Dtest
+                         filter replaces includes, and would run every test here with BlockHound installed). -->
                     <execution>
                         <id>blockhound-test</id>
                         <goals>
                             <goal>test</goal>
                         </goals>
                         <configuration>
+                            <test>*BlockHoundTest</test>
                             <includes>
                                 <include>**/*BlockHoundTest.java</include>
                             </includes>

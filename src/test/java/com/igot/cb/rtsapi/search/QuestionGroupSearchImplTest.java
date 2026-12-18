@@ -22,7 +22,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /** #6 query and response handling against a local fake Elasticsearch (JDK HttpServer). */
-class ElasticsearchQuestionGroupSearchTest {
+class QuestionGroupSearchImplTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final String HITS = """
@@ -39,7 +39,7 @@ class ElasticsearchQuestionGroupSearchTest {
     final AtomicInteger calls = new AtomicInteger();
 
     /** Answers status / body; each request's path and body are recorded. */
-    ElasticsearchQuestionGroupSearch search(int status, String body, int retries) throws Exception {
+    QuestionGroupSearchImpl search(int status, String body, int retries) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", ex -> {
             calls.incrementAndGet();
@@ -56,7 +56,7 @@ class ElasticsearchQuestionGroupSearchTest {
         RtsApiSettings.Elasticsearch es = new RtsApiSettings.Elasticsearch(
                 "http://127.0.0.1:" + server.getAddress().getPort(), "rts_question_group", "", "",
                 Duration.ofSeconds(2), retries);
-        return new ElasticsearchQuestionGroupSearch(new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(),
+        return new QuestionGroupSearchImpl(new RtsApiSettings(s.roleClaim(), s.contentCreatorRoles(),
                 s.cassandra(), s.contentService(), es, s.limits(), s.rateLimit(), s.images(),
                 s.timestampFormat(), s.search()));
     }
@@ -160,7 +160,7 @@ class ElasticsearchQuestionGroupSearchTest {
 
     @Test
     void serverErrorIsRetriedThenTryAgain() throws Exception {
-        ElasticsearchQuestionGroupSearch s = search(500, "{\"error\":\"boom\"}", 2);
+        QuestionGroupSearchImpl s = search(500, "{\"error\":\"boom\"}", 2);
         RtsApiException e = assertThrows(RtsApiException.class,
                 () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
@@ -169,7 +169,7 @@ class ElasticsearchQuestionGroupSearchTest {
 
     @Test
     void badRequestIsNotRetried() throws Exception {
-        ElasticsearchQuestionGroupSearch s = search(400, "{\"error\":\"bad query\"}", 2);
+        QuestionGroupSearchImpl s = search(400, "{\"error\":\"bad query\"}", 2);
         RtsApiException e = assertThrows(RtsApiException.class,
                 () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
@@ -179,7 +179,7 @@ class ElasticsearchQuestionGroupSearchTest {
     @Test
     void unreachableElasticsearchIsTryAgain() {
         // base URL http://localhost:1 (nothing listens), 0 retries
-        ElasticsearchQuestionGroupSearch s = new ElasticsearchQuestionGroupSearch(TestSettings.settings());
+        QuestionGroupSearchImpl s = new QuestionGroupSearchImpl(TestSettings.settings());
         RtsApiException e = assertThrows(RtsApiException.class,
                 () -> s.search(new QuestionGroupSearch.Query("do_100", null, null, null, 0, 20)).block(Duration.ofSeconds(10)));
         assertEquals("RTS_TRY_AGAIN", e.code());
@@ -188,11 +188,11 @@ class ElasticsearchQuestionGroupSearchTest {
     @Test
     void aFoundDocumentGivesItsProgramAndSession() throws Exception {
         com.fasterxml.jackson.databind.ObjectMapper m = new com.fasterxml.jackson.databind.ObjectMapper();
-        assertEquals(new QuestionGroupLocator.Location("do_1", "do_2"), ElasticsearchQuestionGroupSearch.location(
+        assertEquals(new QuestionGroupLocator.Location("do_1", "do_2"), QuestionGroupSearchImpl.location(
                 m.readTree("{\"found\":true,\"_source\":{\"programId\":\"do_1\",\"sessionId\":\"do_2\"}}")));
-        org.junit.jupiter.api.Assertions.assertNull(ElasticsearchQuestionGroupSearch.location(
+        org.junit.jupiter.api.Assertions.assertNull(QuestionGroupSearchImpl.location(
                 m.readTree("{\"found\":false}")));
-        org.junit.jupiter.api.Assertions.assertNull(ElasticsearchQuestionGroupSearch.location(
+        org.junit.jupiter.api.Assertions.assertNull(QuestionGroupSearchImpl.location(
                 m.readTree("{\"found\":true,\"_source\":{\"programId\":\"do_1\"}}")), "no session");
     }
 }

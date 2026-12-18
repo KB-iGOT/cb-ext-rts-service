@@ -8,8 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.rtsapi.FakeBatchRepository;
-import com.igot.cb.rtsapi.FakeLaunchStore;
-import com.igot.cb.rtsapi.FakeLaunches;
+import com.igot.cb.rtsapi.FakeRtsSessionStore;
+import com.igot.cb.rtsapi.FakeRtsSessions;
 import com.igot.cb.rtsapi.FakeQuestionGroupRepository;
 import com.igot.cb.rtsapi.TestBatches;
 import com.igot.cb.rtsapi.TestSettings;
@@ -20,12 +20,12 @@ import com.igot.cb.rtsapi.auth.RequestUser;
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.rtsapi.common.RtsApiException;
 import com.igot.cb.rtsapi.integration.ProgramView;
-import com.igot.cb.rtsapi.repository.BatchRepository.BatchView;
-import com.igot.cb.rtsapi.repository.LaunchRepository;
-import com.igot.cb.rtsapi.repository.QuestionGroupRepository.StoredGroup;
+import com.igot.cb.rtsapi.repository.BatchRepositoryImpl.BatchView;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl;
+import com.igot.cb.rtsapi.repository.QuestionGroupRepositoryImpl.StoredInteraction;
 import com.igot.cb.rtsapi.search.QuestionGroupIndexer.GroupDocument;
-import com.igot.cb.rtsapi.service.LaunchService.Launched;
-import com.igot.cb.rtsapi.service.LaunchService.Target;
+import com.igot.cb.rtsapi.service.RtsSessionService.Launched;
+import com.igot.cb.rtsapi.service.RtsSessionService.Target;
 import com.igot.cb.rtsapi.support.IdGenerator;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -40,7 +40,7 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
 /** #14 LAUNCH / JOIN: lock once, one launch row per batch session, and who may launch or join. */
-class LaunchServiceTest {
+class RtsSessionServiceTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final Instant V1 = Instant.parse("2026-12-01T10:00:00Z");
@@ -57,27 +57,27 @@ class LaunchServiceTest {
     final Map<String, ProgramView> programs = new HashMap<>();
     /** The library index's answer by group id (QuestionGroupLocator). */
     final Map<String, QuestionGroupLocator.Location> locations = new HashMap<>();
-    final FakeLaunches launches = new FakeLaunches();
-    final FakeLaunchStore launchStore = new FakeLaunchStore();
+    final FakeRtsSessions launches = new FakeRtsSessions();
+    final FakeRtsSessionStore rtsSessionStore = new FakeRtsSessionStore();
     final Map<String, BatchView> batchRows = new HashMap<>();
     final FakeBatchRepository batches = new FakeBatchRepository(
             (p, b) -> Mono.justOrEmpty("do_100".equals(p) ? batchRows.get(b) : null));
     final Map<String, String> members = Map.of("pc1", "PROGRAM_COORDINATOR", "nlt1", "NATIONAL_LEAD_TRAINER");
     final List<GroupDocument> indexed = new ArrayList<>();
-    LaunchService service;
+    RtsSessionService service;
 
     @BeforeEach
     void setUp() throws Exception {
         ProgramView program = ProgramView.of(MAPPER.readTree(PROGRAM), MAPPER);
         programs.put("do_100", program);
-        ProgramClient programClient = id -> Mono.justOrEmpty(programs.get(id));
-        service = new LaunchService(programClient, (p, token) -> Mono.just(members), batches, groups,
+        ProgramClient programClient = (id, session) -> Mono.justOrEmpty(programs.get(id));
+        service = new RtsSessionService(programClient, (p, token) -> Mono.just(members), batches, groups,
                 launches, d -> {
                     indexed.add(d);
                     return Mono.empty();
                 }, new AccessPolicy(TestSettings.settings()), new IdGenerator(),
                 new SourceResolver(programClient, batches, groups, id -> Mono.justOrEmpty(locations.get(id)), MAPPER),
-                new SessionSchedule(batches, MAPPER, java.time.Clock.system(Constants.BATCH_ZONE)), launchStore);
+                new SessionSchedule(batches, MAPPER, java.time.Clock.system(Constants.BATCH_ZONE)), rtsSessionStore);
         batchRows.put("b1", TestBatches.running("do_100", "b1", "nlt1", List.of()));
         batchRows.put("b2", TestBatches.running("do_100", "b2", "someone", List.of()));
         batchRows.put("bEnded", TestBatches.ended("do_100", "bEnded", "nlt1", List.of()));
@@ -86,7 +86,8 @@ class LaunchServiceTest {
     }
 
     void group(String session, String groupId, String batchId, String status) {
-        groups.store(new StoredGroup("do_100", session, groupId, batchId, "T", null, null, status, "cc1", V1, "cc1",
+        groups.store(new StoredInteraction("do_100", session, groupId, batchId, "T", null, null, status, "cc1", V1,
+                "cc1",
                 V1), List.of());
     }
 
@@ -116,7 +117,7 @@ class LaunchServiceTest {
     }
 
     String status(String session, String groupId) {
-        return groups.findGroup("do_100", session, groupId).map(StoredGroup::status).block();
+        return groups.findGroup("do_100", session, groupId).map(StoredInteraction::status).block();
     }
 
     // ── LAUNCH ──────────
@@ -131,7 +132,7 @@ class LaunchServiceTest {
         assertEquals("T", l.title());
         assertEquals("LOCKED", status("do_300", "g1"));
         assertEquals("LOCKED", indexed.get(0).status(), "search lists it as locked");
-        LaunchRepository.Launch row = launches.rows.get("do_100|do_300|b1|g1");
+        RtsSessionRepositoryImpl.RtsSessionRecord row = launches.rows.get("do_100|do_300|b1|g1");
         assertEquals("pc1", row.launchedBy());
         assertEquals("do_300", row.sourceSessionId());
     }
@@ -149,8 +150,8 @@ class LaunchServiceTest {
     @Test
     void simultaneousLaunchesOfOneBatchSessionShareOneLaunch() {
         // another pod claims the launch in Redis between this one's lock and its claim
-        launchStore.beforeClaim = () -> launchStore.launches.putIfAbsent("do_100|do_300|b1|g1",
-                new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", "do_100", "do_300", "111111", "LIVE",
+        rtsSessionStore.beforeClaim = () -> rtsSessionStore.launches.putIfAbsent("do_100|do_300|b1|g1",
+                new RtsSessionRepositoryImpl.RtsSessionRecord("do_100", "do_300", "b1", "g1", "do_100", "do_300", "111111", "LIVE",
                         "nlt1", V1, null, null));
         Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
         assertEquals("111111", l.rtsCode(), "the winner's code, from Redis");
@@ -161,8 +162,8 @@ class LaunchServiceTest {
     void theFirstLaunchIsClaimedInRedisForADayWhenTheSessionsDayIsKnown() {
         sessionDay(TestBatches.today().toString());
         service.launch(pc(), target("b1", "do_300", "g1")).block();
-        assertEquals(Constants.LAUNCH_KEY_TTL, launchStore.ttls.get("do_100|do_300|b1|g1"));
-        assertEquals("pc1", launchStore.launches.get("do_100|do_300|b1|g1").launchedBy());
+        assertEquals(Constants.LAUNCH_KEY_TTL, rtsSessionStore.ttls.get("do_100|do_300|b1|g1"));
+        assertEquals("pc1", rtsSessionStore.launches.get("do_100|do_300|b1|g1").launchedBy());
     }
 
     @Test
@@ -171,7 +172,7 @@ class LaunchServiceTest {
             throw new RtsApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "RTS_TRY_AGAIN", "x");
         };
         assertEquals("RTS_TRY_AGAIN", code(service.launch(pc(), target("b1", "do_300", "g1"))));
-        assertTrue(launchStore.launches.isEmpty(), "the next launch starts again");
+        assertTrue(rtsSessionStore.launches.isEmpty(), "the next launch starts again");
         launches.beforeInsert = () -> { };
         assertEquals("LIVE", service.launch(pc(), target("b1", "do_300", "g1")).block().liveStatus());
     }
@@ -181,7 +182,7 @@ class LaunchServiceTest {
         Target t = target("b1", "do_300", "g1");
         batches.enrolments.add("u1|do_100|b1");
         String rtsCode = service.launch(pc(), t).block().rtsCode();
-        launchStore.launches.clear();
+        rtsSessionStore.launches.clear();
         Launched l = service.join(learner("u1"), t, rtsCode, false).block();
         assertEquals("LIVE", l.liveStatus());
     }
@@ -190,7 +191,7 @@ class LaunchServiceTest {
     void anEndWithoutALaunchInRedisIsStillRecorded() {
         Target t = target("b1", "do_300", "g1");
         service.launch(pc(), t).block();
-        launchStore.launches.clear();
+        rtsSessionStore.launches.clear();
         assertTrue(service.end(t, "pc1", Instant.now(), "ENDED_BY_COORDINATOR", 2).block());
         assertEquals("ENDED", launches.rows.get("do_100|do_300|b1|g1").liveStatus());
     }
@@ -209,7 +210,7 @@ class LaunchServiceTest {
         // g1's row is under do_300; it is reused in do_301 and launched there with only the current ids
         Launched l = service.launch(pc(), target("b1", "do_301", "g1")).block();
         assertEquals("LIVE", l.liveStatus());
-        LaunchRepository.Launch row = launches.rows.get("do_100|do_301|b1|g1");
+        RtsSessionRepositoryImpl.RtsSessionRecord row = launches.rows.get("do_100|do_301|b1|g1");
         assertEquals("do_300", row.sourceSessionId(), "the session holding the group is recorded");
         assertEquals("do_100", row.sourceProgramId());
         assertEquals("LOCKED", status("do_300", "g1"));
@@ -219,7 +220,8 @@ class LaunchServiceTest {
 
     /** gx lives in program do_900, session do_901 (program-level unless batchId is given). */
     void otherProgramGroup(String groupId, String batchId, String status) {
-        groups.store(new StoredGroup("do_900", "do_901", groupId, batchId, "From P1", null, null, status, "cc9", V1,
+        groups.store(new StoredInteraction("do_900", "do_901", groupId, batchId, "From P1", null, null, status, "cc9",
+                V1,
                 "cc9", V1), List.of());
     }
 
@@ -249,10 +251,10 @@ class LaunchServiceTest {
         Launched l = service.launch(pc(), target("b1", "do_301", "gx")).block();
         assertEquals("LIVE", l.liveStatus());
         assertEquals("From P1", l.title());
-        LaunchRepository.Launch row = launches.rows.get("do_100|do_301|b1|gx");
+        RtsSessionRepositoryImpl.RtsSessionRecord row = launches.rows.get("do_100|do_301|b1|gx");
         assertEquals("do_900", row.sourceProgramId(), "where the group lives");
         assertEquals("do_901", row.sourceSessionId());
-        assertEquals("LOCKED", groups.findGroup("do_900", "do_901", "gx").map(StoredGroup::status).block(),
+        assertEquals("LOCKED", groups.findGroup("do_900", "do_901", "gx").map(StoredInteraction::status).block(),
                 "locked at its own row, so everywhere");
     }
 
@@ -474,7 +476,8 @@ class LaunchServiceTest {
         AtomicBoolean once = new AtomicBoolean();
         groups.beforeWrite = () -> {
             if (once.compareAndSet(false, true)) {
-                groups.store(new StoredGroup("do_100", "do_300", "g1", null, "T2", null, null, "ACTIVE", "cc1", V1,
+                groups.store(new StoredInteraction("do_100", "do_300", "g1", null, "T2", null, null, "ACTIVE", "cc1",
+                        V1,
                         "cc1", v2), List.of());
             }
         };
@@ -487,7 +490,7 @@ class LaunchServiceTest {
     @Test
     void editedAgainWhileLockingIsAConflict() {
         AtomicLong n = new AtomicLong();
-        groups.beforeWrite = () -> groups.store(new StoredGroup("do_100", "do_300", "g1", null, "T", null, null,
+        groups.beforeWrite = () -> groups.store(new StoredInteraction("do_100", "do_300", "g1", null, "T", null, null,
                 "ACTIVE", "cc1", V1, "cc1", V1.plusSeconds(n.incrementAndGet())), List.of());
         assertEquals("RTS_CONFLICT", code(service.launch(pc(), target("b1", "do_300", "g1"))));
         assertTrue(launches.rows.isEmpty(), "no launch row");
@@ -606,7 +609,7 @@ class LaunchServiceTest {
             assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
                     "blank or unreadable day: not restricted");
             launches.rows.clear();
-            launchStore.launches.clear();
+            rtsSessionStore.launches.clear();
         }
         batches.attributes.remove("do_100|b2");
         assertEquals("LIVE", service.launch(pc(), target("b2", "do_300", "g1")).block().liveStatus(),
@@ -646,7 +649,7 @@ class LaunchServiceTest {
     @Test
     void anEndedRunWithoutAnyDayHasThePlainMessage() {
         Target t = target("b1", "do_300", "g1");
-        launchStore.launches.put(FakeLaunches.key("do_100", "do_300", "b1", "g1"), new LaunchRepository.Launch(
+        rtsSessionStore.launches.put(FakeRtsSessions.key("do_100", "do_300", "b1", "g1"), new RtsSessionRepositoryImpl.RtsSessionRecord(
                 "do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc1", Instant.now(), null, null));
         Launched l = service.launch(pc(), t).block();
         assertEquals("RTS_RUN_ENDED", l.liveStatus());
@@ -656,9 +659,9 @@ class LaunchServiceTest {
 
     @Test
     void aRunThatEndedJustBeforeOurClaimIsReportedEnded() {
-        launchStore.beforeClaim = () -> launchStore.launches.putIfAbsent(
-                FakeLaunches.key("do_100", "do_300", "b1", "g1"),
-                new LaunchRepository.Launch("do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc9",
+        rtsSessionStore.beforeClaim = () -> rtsSessionStore.launches.putIfAbsent(
+                FakeRtsSessions.key("do_100", "do_300", "b1", "g1"),
+                new RtsSessionRepositoryImpl.RtsSessionRecord("do_100", "do_300", "b1", "g1", null, null, "123456", "ENDED", "pc9",
                         Instant.now(), Instant.parse("2026-12-15T10:00:00Z"), "COORDINATOR_LEFT"));
         Launched l = service.launch(pc(), target("b1", "do_300", "g1")).block();
         assertEquals("RTS_RUN_ENDED", l.liveStatus());

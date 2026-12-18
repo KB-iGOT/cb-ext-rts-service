@@ -13,7 +13,7 @@ import static org.mockito.Mockito.when;
 import com.igot.cb.rtsapi.TestSettings;
 import com.igot.cb.rtsapi.cassandra.CassandraOperation;
 import com.igot.cb.rtsapi.common.Constants;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl.RtsSessionRecord;
 import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -21,11 +21,11 @@ import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Mono;
 
 /** rts_session_link writes are plain (no IF NOT EXISTS / IF live_status): Redis decides who writes. */
-class CassandraLaunchRepositoryTest {
+class RtsSessionRepositoryImplTest {
 
     static final Instant ON = Instant.parse("2026-12-15T05:00:00Z");
     final CassandraOperation cassandra = mock(CassandraOperation.class);
-    final CassandraLaunchRepository repository = new CassandraLaunchRepository(cassandra, TestSettings.settings());
+    final RtsSessionRepositoryImpl repository = new RtsSessionRepositoryImpl(cassandra, TestSettings.settings());
 
     @Test
     @SuppressWarnings("unchecked")
@@ -33,7 +33,7 @@ class CassandraLaunchRepositoryTest {
         ArgumentCaptor<Map<String, Object>> row = ArgumentCaptor.forClass(Map.class);
         when(cassandra.insertRecord(anyString(), eq(Constants.TABLE_RTS_SESSION_LINK), row.capture()))
                 .thenReturn(Mono.empty());
-        repository.insertLaunch(new Launch("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
+        repository.insertRtsSession(new RtsSessionRecord("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
                 "pc1", ON, null, null)).block();
         assertEquals("482913", row.getValue().get(Constants.RTS_CODE));
         assertEquals("LIVE", row.getValue().get(Constants.LIVE_STATUS));
@@ -50,8 +50,8 @@ class CassandraLaunchRepositoryTest {
         ArgumentCaptor<Map<String, Object>> key = ArgumentCaptor.forClass(Map.class);
         when(cassandra.updateRecord(anyString(), eq(Constants.TABLE_RTS_SESSION_LINK), set.capture(), key.capture()))
                 .thenReturn(Mono.just(Map.of()));
-        repository.endLaunch("do_100", "do_300", "b1", "g1",
-                new LaunchRepository.RunEnd(null, ON, "COORDINATOR_LEFT", 4)).block();
+        repository.endRtsSession("do_100", "do_300", "b1", "g1",
+                new RtsSessionRepositoryImpl.RunEnd(null, ON, "COORDINATOR_LEFT", 4)).block();
         assertEquals("ENDED", set.getValue().get(Constants.LIVE_STATUS));
         assertNull(set.getValue().get(Constants.ENDED_BY));
         assertEquals(4, set.getValue().get(Constants.JOINED_COUNT));

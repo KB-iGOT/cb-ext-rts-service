@@ -15,8 +15,8 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.igot.cb.redis.RedisKeys;
 import com.igot.cb.rtsapi.common.RtsApiException;
-import com.igot.cb.rtsapi.repository.LaunchRepository.Launch;
-import com.igot.cb.rtsapi.repository.LaunchStore.EndResult;
+import com.igot.cb.rtsapi.repository.RtsSessionRepositoryImpl.RtsSessionRecord;
+import com.igot.cb.rtsapi.repository.RtsSessionStoreImpl.EndResult;
 import com.igot.cb.websocket.store.RoomKeys;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,26 +29,27 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /** The launch in Redis: one key per run, SET NX to claim, JSON value, end through the Lua script. */
-class RedisLaunchStoreTest {
+class RtsSessionStoreImplTest {
 
     static final Instant ON = Instant.parse("2026-12-15T05:00:00Z");
-    static final Launch LAUNCH = new Launch("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913", "LIVE",
+    static final RtsSessionRecord LAUNCH = new RtsSessionRecord("do_100", "do_300", "b1", "g1", "do_900", "do_901", "482913",
+            "LIVE",
             "pc1", ON, null, null);
     static final String KEY = RedisKeys.launch(RoomKeys.of("do_100", "b1", "do_300", "g1"));
 
     @SuppressWarnings("unchecked")
     final ReactiveValueOperations<String, String> values = mock(ReactiveValueOperations.class);
     final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
-    final RedisLaunchStore store = new RedisLaunchStore(redis, new ObjectMapper());
+    final RtsSessionStoreImpl store = new RtsSessionStoreImpl(redis, new ObjectMapper());
 
-    RedisLaunchStoreTest() {
+    RtsSessionStoreImplTest() {
         when(redis.opsForValue()).thenReturn(values);
     }
 
     @Test
     void theKeyIsTheRunsRoomKey() {
         assertEquals("rts:{" + RoomKeys.of("do_100", "b1", "do_300", "g1") + "}:launch",
-                RedisLaunchStore.key("do_100", "do_300", "b1", "g1"));
+                RtsSessionStoreImpl.key("do_100", "do_300", "b1", "g1"));
     }
 
     @Test
@@ -83,7 +84,7 @@ class RedisLaunchStoreTest {
                 + "\"launchedBy\":\"pc1\",\"launchedOn\":1765774800000,\"endedBy\":\"\","
                 + "\"endedOn\":1765778400000,\"endReason\":\"COORDINATOR_LEFT\"}";
         when(values.get(KEY)).thenReturn(Mono.just(json));
-        Launch l = store.find("do_100", "do_300", "b1", "g1").block();
+        RtsSessionRecord l = store.find("do_100", "do_300", "b1", "g1").block();
         assertEquals("ENDED", l.liveStatus());
         assertEquals(Instant.ofEpochMilli(1765778400000L), l.endedOn());
         assertEquals("COORDINATOR_LEFT", l.endReason());
@@ -104,22 +105,22 @@ class RedisLaunchStoreTest {
     @SuppressWarnings("unchecked")
     void endRunsTheScriptAndMapsItsAnswer() {
         ArgumentCaptor<List<String>> args = ArgumentCaptor.forClass(List.class);
-        when(redis.execute(eq(RedisLaunchStore.END), eq(List.of(KEY)), args.capture())).thenReturn(Flux.just(1L));
+        when(redis.execute(eq(RtsSessionStoreImpl.END), eq(List.of(KEY)), args.capture())).thenReturn(Flux.just(1L));
         assertEquals(EndResult.ENDED,
                 store.end("do_100", "do_300", "b1", "g1", null, ON, "COORDINATOR_LEFT").block());
         assertEquals(List.of("", String.valueOf(ON.toEpochMilli()), "COORDINATOR_LEFT"), args.getValue(),
                 "no one = empty");
-        assertEquals(EndResult.ALREADY_ENDED, RedisLaunchStore.endResult(0L));
-        assertEquals(EndResult.NOT_FOUND, RedisLaunchStore.endResult(-1L));
-        assertEquals(EndResult.NOT_FOUND, RedisLaunchStore.endResult(null));
+        assertEquals(EndResult.ALREADY_ENDED, RtsSessionStoreImpl.endResult(0L));
+        assertEquals(EndResult.NOT_FOUND, RtsSessionStoreImpl.endResult(-1L));
+        assertEquals(EndResult.NOT_FOUND, RtsSessionStoreImpl.endResult(null));
     }
 
     @Test
     @SuppressWarnings("unchecked")
     void anEndThatRedisCannotAnswerIsTryAgain() {
-        when(redis.execute(eq(RedisLaunchStore.END), anyList(), anyList()))
+        when(redis.execute(eq(RtsSessionStoreImpl.END), anyList(), anyList()))
                 .thenReturn(Flux.error(new IllegalStateException("down")));
-        Mono<LaunchStore.EndResult> end = store.end("do_100", "do_300", "b1", "g1", "pc1", ON, "ENDED_BY_COORDINATOR");
+        Mono<RtsSessionStoreImpl.EndResult> end = store.end("do_100", "do_300", "b1", "g1", "pc1", ON, "ENDED_BY_COORDINATOR");
         RtsApiException e = org.junit.jupiter.api.Assertions.assertThrows(RtsApiException.class, end::block);
         assertEquals("RTS_TRY_AGAIN", e.code());
     }

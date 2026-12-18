@@ -33,7 +33,7 @@ import reactor.core.publisher.Mono;
  * answers would pass Cassandra's batch size limit.</li>
  * <li>RTS_SESSION_ENDED: the batch's rts_session_link row gets live_status ENDED, ended_on, ended_by, end_reason,
  * joined_count and responder_count (distinct learners in the response partition, counted again each time, never
- * +1). The WebSocket module also writes the end fields when the room ends (LaunchService.end, once, not retried);
+ * +1). The WebSocket module also writes the end fields when the room ends (RtsSessionService.end, once, not retried);
  * this write carries the same values, plus responder_count, so the row is complete whichever comes first.</li>
  * </ul>
  * Unknown event types are skipped (a newer producer may send more). Errors: {@link BadEventException} for an event
@@ -137,7 +137,7 @@ public class RtsResponseWriter {
             set.put(Constants.JOINED_COUNT, e.hasNonNull(Constants.EVT_JOINED_COUNT)
                     ? e.get(Constants.EVT_JOINED_COUNT).asInt() : null);
             set.put(Constants.RESPONDER_COUNT, responders);
-            // the same values the WebSocket module's run-end record writes (LaunchService.end), so either can be first
+            // the same values the WebSocket module's run-end record writes (RtsSessionService.end), so either can be first
             set.put(Constants.UPDATED_ON, endedOn != null ? endedOn : Instant.now());
             return cassandra.updateRecord(keyspace, Constants.TABLE_RTS_SESSION_LINK, set, linkKey)
                     .then(Mono.fromSupplier(() -> {

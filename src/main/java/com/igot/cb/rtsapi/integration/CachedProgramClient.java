@@ -1,72 +1,76 @@
 package com.igot.cb.rtsapi.integration;
 
-import java.time.Clock;
-import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.igot.cb.redis.ContentCache;
+import com.igot.cb.redis.RedisKeys;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.convert.DurationStyle;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 /**
- * Program reads for LAUNCH / JOIN (#14 validate), cached on this pod for rtsapi.content-service.access-cache-ttl
- * (default 5 min), so content-service is not called on every join. Only the compact view (ProgramView.compact: creators,
- * batchSettings, offline sessions) is kept. A change to batchSettings or sessions reaches LAUNCH / JOIN within the TTL.
- * The question-group APIs keep reading content-service directly (they need the current sessionResources).
- * Not-found and errors are not cached. At most MAX_ENTRIES programs: beyond that, expired entries are dropped first,
- * then the cache is cleared (it only ever saves calls).
+ * Program and session content for Read, Search, LAUNCH / JOIN (#14 validate), reports and linked interactions, read
+ * from the common content cache Redis ({@link ContentCache}) first: key = the content id, value = the content as
+ * JSON, the same key content-service fills on its content read (Live / Unlisted content, content.cache.ttl) and the
+ * publish job clears on publish; cb-ext reads it the same way. When the key is absent (draft, never read, expired) the
+ * content is read from content-service, which stores it there itself when it is Live. RTS never writes this key, so
+ * the shared value stays the full content in content-service's format. A Redis error or unreadable value never fails
+ * the call: the content is read from content-service. Create / edit / delete / copy read content-service directly.
  */
 @Component(CachedProgramClient.BEAN)
-public class CachedProgramClient implements ProgramClient {
+public class CachedProgramClient implements ProgramClient, ContentReader {
 
     public static final String BEAN = "cachedProgramClient";
-    static final int MAX_ENTRIES = 1000;
     private static final Logger log = LoggerFactory.getLogger(CachedProgramClient.class);
 
-    private record Entry(ProgramView program, long expiresAt) {
-    }
-
-    private final ProgramClient source;
-    private final long ttlMillis;
-    private final Clock clock;
-    private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+    private final ContentReader contentService;
+    private final ObjectMapper objectMapper;
+    private final ReactiveStringRedisTemplate redis;
 
     @Autowired
-    public CachedProgramClient(ContentServiceProgramClient source,
-            @Value("${rtsapi.content-service.access-cache-ttl:5m}") String ttl) {
-        this(source, DurationStyle.detectAndParse(ttl), Clock.systemUTC());
+    public CachedProgramClient(ContentServiceProgramClient contentService, ObjectMapper objectMapper,
+            ContentCache contentCache) {
+        this(contentService, objectMapper, contentCache.template());
     }
 
-    /** With any source and clock, for tests. ttl 0 = no caching. */
-    CachedProgramClient(ProgramClient source, Duration ttl, Clock clock) {
-        this.source = source;
-        this.ttlMillis = ttl.toMillis();
-        this.clock = clock;
+    /** With any source and Redis, for tests. */
+    CachedProgramClient(ContentReader contentService, ObjectMapper objectMapper, ReactiveStringRedisTemplate redis) {
+        this.contentService = contentService;
+        this.objectMapper = objectMapper;
+        this.redis = redis;
     }
 
     @Override
-    public Mono<ProgramView> readDraftHierarchy(String programId) {
-        if (ttlMillis <= 0) {
-            return source.readDraftHierarchy(programId);
-        }
-        long now = clock.millis();
-        Entry e = entries.get(programId);
-        if (e != null && e.expiresAt() > now) {
-            return Mono.just(e.program());
-        }
-        return source.readDraftHierarchy(programId).map(ProgramView::compact).doOnNext(p -> {
-            if (entries.size() >= MAX_ENTRIES) {
-                entries.values().removeIf(x -> x.expiresAt() <= now);
-                if (entries.size() >= MAX_ENTRIES) {
-                    log.info("Program cache full ({} entries): cleared", entries.size());
-                    entries.clear();
-                }
-            }
-            entries.put(programId, new Entry(p, now + ttlMillis));
-        });
+    public Mono<ProgramView> readProgram(String programId, String sessionId) {
+        return ContentRead.readProgram(this, objectMapper, programId, sessionId);
+    }
+
+    @Override
+    public Mono<JsonNode> readProgramContent(String programId) {
+        return cached(programId, () -> contentService.readProgramContent(programId));
+    }
+
+    @Override
+    public Mono<JsonNode> readSessionContent(String sessionId) {
+        return cached(sessionId, () -> contentService.readSessionContent(sessionId));
+    }
+
+    private Mono<JsonNode> cached(String contentId, Supplier<Mono<JsonNode>> readFromContentService) {
+        return fromRedis(RedisKeys.content(contentId)).switchIfEmpty(Mono.defer(readFromContentService));
+    }
+
+    /** The content stored by content-service; empty when absent, unreadable or Redis fails. */
+    private Mono<JsonNode> fromRedis(String key) {
+        return Mono.defer(() -> redis.opsForValue().get(key))
+                .flatMap(json -> Mono.fromCallable(() -> objectMapper.readTree(json)))
+                .filter(JsonNode::isObject)
+                .onErrorResume(e -> {
+                    log.warn("Content cache read failed: key={} error={}", key, e.toString());
+                    return Mono.empty();
+                });
     }
 }

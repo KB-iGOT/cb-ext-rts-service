@@ -1,125 +1,168 @@
 package com.igot.cb.rtsapi.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.Clock;
+import com.igot.cb.rtsapi.common.RtsApiException;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.data.redis.core.ReactiveValueOperations;
 import reactor.core.publisher.Mono;
 
-/** Program reads for access checks (LAUNCH / JOIN): cached per pod for the TTL, compacted, errors not cached. */
+/**
+ * Content reads through the common content cache Redis (key = content id, written by content-service): Redis first,
+ * else content-service; RTS never writes the key. The session only when the program lists it.
+ */
 class CachedProgramClientTest {
 
     static final ObjectMapper MAPPER = new ObjectMapper();
     static final String PROGRAM = """
             { "identifier": "do_100", "status": "Live", "channel": "ch1", "createdBy": "cc1",
               "batchSettings": [ { "coordinatorType": "NATIONAL_LEAD_TRAINER", "activities": ["MANAGE_OWN_BATCHES"] } ],
-              "children": [
-                { "identifier": "do_200", "primaryCategory": "Course Unit", "description": "big text",
-                  "children": [ { "identifier": "do_300", "primaryCategory": "Offline Session",
-                                  "sessionResources": [ {"identifier": "r1"}, {"identifier": "r2"} ] },
-                                { "identifier": "do_400", "primaryCategory": "Learning Resource" } ] },
-                { "identifier": "do_301", "primaryCategory": "Offline Session" } ] }
+              "childNodes": ["do_200", "do_300", "do_301"] }
+            """;
+    static final String SESSION = """
+            { "identifier": "do_300", "status": "Live", "primaryCategory": "Offline Session",
+              "sessionResources": [ {"identifier": "r1"}, {"rtsQuestionGroupId": "do_g1"} ] }
+            """;
+    static final String UNIT = """
+            { "identifier": "do_200", "status": "Live", "primaryCategory": "Course Unit" }
             """;
 
-    /** A clock the test moves. */
-    static final class TestClock extends Clock {
-        final AtomicLong now = new AtomicLong(Instant.parse("2026-12-08T10:00:00Z").toEpochMilli());
+    /** The common Redis as a map (what content-service stored). */
+    final Map<String, String> stored = new ConcurrentHashMap<>();
+    final ReactiveStringRedisTemplate redis = mock(ReactiveStringRedisTemplate.class);
+    @SuppressWarnings("unchecked")
+    final ReactiveValueOperations<String, String> ops = mock(ReactiveValueOperations.class);
 
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return Instant.ofEpochMilli(now.get());
-        }
+    @BeforeEach
+    void redisAsMap() {
+        when(redis.opsForValue()).thenReturn(ops);
+        when(ops.get(anyString())).thenAnswer(i -> Mono.justOrEmpty(stored.get(i.<String>getArgument(0))));
     }
 
-    final AtomicInteger reads = new AtomicInteger();
-    final TestClock clock = new TestClock();
+    /** Answers from the JSON above and counts the reads. */
+    static final class FakeContent implements ContentReader {
+        final AtomicInteger programReads = new AtomicInteger();
+        final AtomicInteger sessionReads = new AtomicInteger();
 
-    ProgramView full() throws Exception {
-        return ProgramView.of(MAPPER.readTree(PROGRAM), MAPPER);
-    }
+        @Override
+        public Mono<JsonNode> readProgramContent(String programId) {
+            programReads.incrementAndGet();
+            return "do_100".equals(programId) ? Mono.just(json(PROGRAM))
+                    : Mono.error(RtsApiException.notFound("Program not found"));
+        }
 
-    ProgramClient source() {
-        return id -> {
-            reads.incrementAndGet();
+        @Override
+        public Mono<JsonNode> readSessionContent(String sessionId) {
+            sessionReads.incrementAndGet();
+            return switch (sessionId) {
+                case "do_300" -> Mono.just(json(SESSION));
+                case "do_200" -> Mono.just(json(UNIT));
+                default -> Mono.empty();
+            };
+        }
+
+        static JsonNode json(String s) {
             try {
-                return "do_100".equals(id) ? Mono.just(full()) : Mono.empty();
+                return MAPPER.readTree(s);
             } catch (Exception e) {
-                return Mono.error(e);
+                throw new IllegalStateException(e);
             }
-        };
+        }
+    }
+
+    final FakeContent content = new FakeContent();
+    CachedProgramClient client() {
+        return new CachedProgramClient(content, MAPPER, redis);
     }
 
     @Test
-    void readOnceWithinTheTtlThenAgain() {
-        CachedProgramClient c = new CachedProgramClient(source(), Duration.ofMinutes(5), clock);
-        c.readDraftHierarchy("do_100").block();
-        c.readDraftHierarchy("do_100").block();
-        assertEquals(1, reads.get(), "second call served from the cache");
-        clock.now.addAndGet(Duration.ofMinutes(5).toMillis() + 1);
-        c.readDraftHierarchy("do_100").block();
-        assertEquals(2, reads.get(), "read again after the TTL");
+    void notFoundIsAnError() {
+        Mono<ProgramView> unknown = client().readProgram("do_999");
+        assertThrows(RtsApiException.class, unknown::block);
     }
 
     @Test
-    void notFoundAndErrorsAreNotCached() {
-        CachedProgramClient c = new CachedProgramClient(source(), Duration.ofMinutes(5), clock);
-        c.readDraftHierarchy("do_999").block();
-        c.readDraftHierarchy("do_999").block();
-        assertEquals(2, reads.get());
-        AtomicInteger calls = new AtomicInteger();
-        CachedProgramClient failing = new CachedProgramClient(id -> {
-            calls.incrementAndGet();
-            return Mono.error(new IllegalStateException("content service down"));
-        }, Duration.ofMinutes(5), clock);
-        assertThrows(IllegalStateException.class, () -> failing.readDraftHierarchy("do_100").block());
-        assertThrows(IllegalStateException.class, () -> failing.readDraftHierarchy("do_100").block());
-        assertEquals(2, calls.get());
+    void contentInRedisIsUsedWithoutCallingContentService() {
+        stored.put("do_100", PROGRAM);
+        stored.put("do_300", SESSION);
+        ProgramView p = client().readProgram("do_100", "do_300").block();
+        assertTrue(p.isCreator("cc1"));
+        assertEquals(2, p.findOfflineSession("do_300").orElseThrow().resourceCount());
+        assertEquals(0, content.programReads.get(), "program from Redis");
+        assertEquals(0, content.sessionReads.get(), "session from Redis");
     }
 
     @Test
-    void zeroTtlTurnsTheCacheOff() {
-        CachedProgramClient c = new CachedProgramClient(source(), Duration.ZERO, clock);
-        c.readDraftHierarchy("do_100").block();
-        c.readDraftHierarchy("do_100").block();
-        assertEquals(2, reads.get());
+    void absentKeyReadsContentServiceAndRtsNeverWrites() {
+        CachedProgramClient c = client();
+        c.readProgram("do_100", "do_300").block();
+        c.readProgram("do_100", "do_300").block();
+        assertEquals(2, content.programReads.get(), "content-service each time the key is absent");
+        assertEquals(2, content.sessionReads.get());
+        verify(ops, never()).set(anyString(), anyString(), any(Duration.class));
+        verify(ops, never()).set(anyString(), anyString());
     }
 
     @Test
-    void theCachedCopyAnswersAccessChecksLikeTheFullHierarchy() throws Exception {
-        ProgramView full = full();
-        ProgramView cached = new CachedProgramClient(source(), Duration.ofMinutes(5), clock)
-                .readDraftHierarchy("do_100").block();
-        assertEquals(full.identifier(), cached.identifier());
-        assertEquals(full.channel(), cached.channel());
-        assertEquals(full.isRetired(), cached.isRetired());
-        assertTrue(cached.isCreator("cc1"));
-        assertEquals(Set.of("MANAGE_OWN_BATCHES"), cached.batchActivities("NATIONAL_LEAD_TRAINER"));
-        assertEquals(full.findOfflineSession("do_300"), cached.findOfflineSession("do_300"));
-        assertEquals(2, cached.findOfflineSession("do_300").orElseThrow().resourceCount());
-        assertEquals(full.findOfflineSession("do_301"), cached.findOfflineSession("do_301"));
-        assertFalse(cached.findOfflineSession("do_400").isPresent(), "not an offline session");
-        assertFalse(cached.findOfflineSession("do_200").isPresent());
-        assertFalse(cached.findOfflineSession("do_999").isPresent());
+    void aRedisFailureReadsContentServiceAndStillAnswers() {
+        when(ops.get(anyString())).thenReturn(Mono.error(new IllegalStateException("redis down")));
+        ProgramView p = client().readProgram("do_100", "do_300").block();
+        assertEquals("do_100", p.identifier());
+        assertEquals(1, content.programReads.get());
     }
+
+    @Test
+    void anUnreadableOrNonObjectValueIsReadFromContentService() {
+        stored.put("do_100", "not json");
+        assertEquals("do_100", client().readProgram("do_100").block().identifier());
+        stored.put("do_100", "\"just a string\"");
+        assertEquals("do_100", client().readProgram("do_100").block().identifier());
+        assertEquals(2, content.programReads.get());
+    }
+
+    @Test
+    void theViewAnswersAccessChecksAndTheSessionAskedFor() {
+        ProgramView p = client().readProgram("do_100", "do_300").block();
+        assertEquals("do_100", p.identifier());
+        assertEquals("ch1", p.channel());
+        assertTrue(p.isCreator("cc1"));
+        assertEquals(Set.of("MANAGE_OWN_BATCHES"), p.batchActivities("NATIONAL_LEAD_TRAINER"));
+        assertEquals(2, p.findOfflineSession("do_300").orElseThrow().resourceCount());
+        assertTrue(p.findSessionResource("do_300", "do_g1").isPresent(), "the session's links are read");
+        assertTrue(p.findOfflineSession("do_301").isEmpty(), "only the session asked for is read");
+    }
+
+    @Test
+    void aSessionTheProgramDoesNotListIsNotReadAndNotFound() {
+        ProgramView p = client().readProgram("do_100", "do_999").block();
+        assertTrue(p.findOfflineSession("do_999").isEmpty());
+        assertEquals(0, content.sessionReads.get(), "not in childNodes: not read");
+    }
+
+    @Test
+    void aListedNodeThatIsNotAnOfflineSessionOrIsMissingIsNotASession() {
+        CachedProgramClient c = client();
+        assertTrue(c.readProgram("do_100", "do_200").block().findOfflineSession("do_200").isEmpty(), "Course Unit");
+        ProgramView missing = c.readProgram("do_100", "do_301").block();
+        assertTrue(missing.findOfflineSession("do_301").isEmpty(), "content-service has no such session");
+        assertTrue(missing.isCreator("cc1"), "the program is still answered");
+    }
+
 }

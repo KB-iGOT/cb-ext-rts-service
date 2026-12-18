@@ -19,7 +19,7 @@ public interface IdentityVerifier {
 
     /**
      * claims: all claims of the verified token (read-only), for callers that need more than userId and name (roles are
-     * read at rtsapi.role-claim). Whether the caller is a coordinator is decided by the #14 checks (LaunchService), never
+     * read at rtsapi.role-claim). Whether the caller is a coordinator is decided by the #14 checks (RtsSessionService), never
      * by the token alone.
      */
     record Identity(String userId, String name, Map<String, Object> claims) {

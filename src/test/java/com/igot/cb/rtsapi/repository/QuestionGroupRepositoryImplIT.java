@@ -20,11 +20,11 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 /**
  * Real write and read-back against the RTS tables. Runs only when RTS_IT_CASSANDRA is set, e.g. through a tunnel:
- * {@code RTS_IT_CASSANDRA=localhost:9042 RTS_IT_CASSANDRA_DC=datacenter1 mvn test -Dtest=CassandraQuestionGroupRepositoryIT}.
+ * {@code RTS_IT_CASSANDRA=localhost:9042 RTS_IT_CASSANDRA_DC=datacenter1 mvn test -Dtest=QuestionGroupRepositoryImplIT}.
  * Writes rows under program id "do_rtsit" and deletes them at the end.
  */
 @EnabledIfEnvironmentVariable(named = "RTS_IT_CASSANDRA", matches = ".+")
-class CassandraQuestionGroupRepositoryIT {
+class QuestionGroupRepositoryImplIT {
 
     @Test
     void createReadUpdateDeleteAgainstTheRealTables() {
@@ -37,27 +37,27 @@ class CassandraQuestionGroupRepositoryIT {
                 null, null, new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of(), 3, 65536, 10),
                 new RtsApiSettings.RateLimit(0), new RtsApiSettings.Images(List.of(), 2048), null, null);
         CassandraSessionProvider sessions = new CassandraSessionProvider(s);
-        CassandraQuestionGroupRepository repo = new CassandraQuestionGroupRepository(
-                new CassandraOperationImpl(sessions), s, new FakeInteractionStatusStore());
+        QuestionGroupRepositoryImpl repo = new QuestionGroupRepositoryImpl(
+                new CassandraOperationImpl(sessions), s, new FakeQuestionGroupChangeGuard());
         IdGenerator ids = new IdGenerator();
         String groupId = ids.groupId();
         Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        List<QuestionGroupRepository.QuestionRow> qs = List.of(
-                new QuestionGroupRepository.QuestionRow(ids.questionId(), "SINGLE", "POLL", "{\"text\":\"Q1\"}", null),
-                new QuestionGroupRepository.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q2\"}", 100),
-                new QuestionGroupRepository.QuestionRow(ids.questionId(), "WORD_CLOUD", null, "{\"text\":\"Q3\"}", 20));
-        repo.create(new QuestionGroupRepository.GroupRow("do_rtsit", "do_rtsit_s", groupId, null, "IT group", null,
+        List<QuestionGroupRepositoryImpl.QuestionRow> qs = List.of(
+                new QuestionGroupRepositoryImpl.QuestionRow(ids.questionId(), "SINGLE", "POLL", "{\"text\":\"Q1\"}", null),
+                new QuestionGroupRepositoryImpl.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q2\"}", 100),
+                new QuestionGroupRepositoryImpl.QuestionRow(ids.questionId(), "WORD_CLOUD", null, "{\"text\":\"Q3\"}", 20));
+        repo.create(new QuestionGroupRepositoryImpl.GroupRow("do_rtsit", "do_rtsit_s", groupId, null, "IT group", null,
                 null, "ACTIVE", "it-user", now), qs).block(Duration.ofSeconds(20));
 
         // read side (#2 Read), through the same repository
-        QuestionGroupRepository.StoredGroup stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+        QuestionGroupRepositoryImpl.StoredInteraction stored = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
                 .blockOptional(Duration.ofSeconds(20)).orElseThrow();
         assertEquals("IT group", stored.title());
         assertEquals(now, stored.createdOn());
-        List<QuestionGroupRepository.StoredQuestion> read = repo.findQuestions("do_rtsit", groupId).collectList()
+        List<QuestionGroupRepositoryImpl.StoredQuestion> read = repo.findQuestions("do_rtsit", groupId).collectList()
                 .block(Duration.ofSeconds(20));
         assertEquals(List.of("SINGLE", "TEXT", "WORD_CLOUD"),
-                read.stream().map(QuestionGroupRepository.StoredQuestion::type).toList());
+                read.stream().map(QuestionGroupRepositoryImpl.StoredQuestion::type).toList());
         assertEquals(Boolean.FALSE, repo.isLaunched("do_rtsit", "do_rtsit_s", groupId).block(Duration.ofSeconds(20)));
         assertTrue(repo.findGroup("do_rtsit", "do_rtsit_s", "do_nothere").blockOptional(Duration.ofSeconds(20)).isEmpty());
 
@@ -65,35 +65,35 @@ class CassandraQuestionGroupRepositoryIT {
         // in one batch: the old ones DELETED, the new one ACTIVE
         Instant later = now.plusMillis(5);
         java.util.UUID replacement = ids.questionId();
-        assertEquals(Boolean.TRUE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.TRUE, repo.update(new QuestionGroupRepositoryImpl.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group v2", null, "it-user-2", later), now,
-                List.of(new QuestionGroupRepository.QuestionRow(replacement, "TEXT", null, "{\"text\":\"Q4\"}", 50)))
+                List.of(new QuestionGroupRepositoryImpl.QuestionRow(replacement, "TEXT", null, "{\"text\":\"Q4\"}", 50)))
                 .block(Duration.ofSeconds(20)));
         // a second save of the same (now old) version, as from a simultaneous request: refused, nothing written
-        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepositoryImpl.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group lost", null, "it-user-3", later.plusMillis(1)), now,
-                List.of(new QuestionGroupRepository.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q5\"}",
+                List.of(new QuestionGroupRepositoryImpl.QuestionRow(ids.questionId(), "TEXT", null, "{\"text\":\"Q5\"}",
                         50))).block(Duration.ofSeconds(20)));
-        QuestionGroupRepository.StoredGroup v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
+        QuestionGroupRepositoryImpl.StoredInteraction v2 = repo.findGroup("do_rtsit", "do_rtsit_s", groupId)
                 .blockOptional(Duration.ofSeconds(20)).orElseThrow();
         assertEquals("IT group v2", v2.title());
         assertEquals(later, v2.updatedOn());
         assertEquals("it-user-2", v2.updatedBy());
         assertEquals(now, v2.createdOn(), "created fields kept");
-        List<QuestionGroupRepository.StoredQuestion> afterUpdate = repo.findQuestions("do_rtsit", groupId)
+        List<QuestionGroupRepositoryImpl.StoredQuestion> afterUpdate = repo.findQuestions("do_rtsit", groupId)
                 .collectList().block(Duration.ofSeconds(20));
         assertEquals(List.of(replacement), afterUpdate.stream().filter(q -> "ACTIVE".equals(q.status()))
-                .map(QuestionGroupRepository.StoredQuestion::questionId).toList());
+                .map(QuestionGroupRepositoryImpl.StoredQuestion::questionId).toList());
         assertEquals(3, afterUpdate.stream().filter(q -> "DELETED".equals(q.status())).count());
-        assertEquals(List.of(replacement), QuestionGroupRepository.currentQuestions(v2.updatedOn(), afterUpdate)
-                .stream().map(QuestionGroupRepository.StoredQuestion::questionId).toList());
+        assertEquals(List.of(replacement), QuestionGroupRepositoryImpl.currentQuestions(v2.updatedOn(), afterUpdate)
+                .stream().map(QuestionGroupRepositoryImpl.StoredQuestion::questionId).toList());
 
         // #4 Delete (soft), only while ACTIVE: a second delete changes nothing
         assertEquals(Boolean.TRUE, repo.markDeleted("do_rtsit", "do_rtsit_s", groupId, "it-user-2",
                 later.plusMillis(1)).block(Duration.ofSeconds(20)));
         assertEquals(Boolean.FALSE, repo.markDeleted("do_rtsit", "do_rtsit_s", groupId, "it-user-3",
                 later.plusMillis(2)).block(Duration.ofSeconds(20)));
-        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepository.GroupChange("do_rtsit", "do_rtsit_s",
+        assertEquals(Boolean.FALSE, repo.update(new QuestionGroupRepositoryImpl.InteractionChange("do_rtsit", "do_rtsit_s",
                 groupId, "IT group v3", null, "it-user-2", later.plusMillis(3)), later, List.of())
                 .block(Duration.ofSeconds(20)), "a deleted interaction is not updated");
         assertEquals("DELETED", repo.findGroup("do_rtsit", "do_rtsit_s", groupId).blockOptional(Duration.ofSeconds(20))

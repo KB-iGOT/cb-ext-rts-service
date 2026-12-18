@@ -92,10 +92,10 @@ class ProgramViewTest {
     }
 
     @Test
-    void nameIsKeptInTheCompactCopy() throws Exception {
+    void nameIsRead() throws Exception {
         ObjectMapper m = new ObjectMapper();
         ProgramView p = ProgramView.of(m.readTree("{\"identifier\": \"do_1\", \"name\": \"Karmayogi Kartavya\"}"), m);
-        org.junit.jupiter.api.Assertions.assertEquals("Karmayogi Kartavya", p.compact().name());
+        org.junit.jupiter.api.Assertions.assertEquals("Karmayogi Kartavya", p.name());
         org.junit.jupiter.api.Assertions.assertNull(ProgramView.of(m.readTree("{}"), m).name());
     }
 }

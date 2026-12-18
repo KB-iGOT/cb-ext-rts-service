@@ -1,4 +1,4 @@
--- Ends a launch once (LaunchStore.end). KEYS[1] = the launch key (JSON string).
+-- Ends a launch once (RtsSessionStoreImpl.end). KEYS[1] = the launch key (JSON string).
 -- ARGV: endedBy ("" = none), endedOn (epoch ms), endReason.
 -- Returns 1 when it was LIVE and is now ENDED, 0 when it was already ended, -1 when there is no launch key.
 local v = redis.call('GET', KEYS[1])
