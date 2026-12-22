@@ -73,6 +73,16 @@ public final class ReportBuilder {
      */
     public record Question(int no, UUID questionId, QuestionType type, String mode, String text, String imageUrl,
             List<Option> options, Set<String> correctOptionIds) {
+
+        /** A, B, … in deck order (the id itself if it is not one of the options). */
+        String letter(String optionId) {
+            for (int i = 0; i < options.size(); i++) {
+                if (options.get(i).id().equals(optionId)) {
+                    return i < 26 ? String.valueOf((char) ('A' + i)) : String.valueOf(i + 1);
+                }
+            }
+            return optionId;
+        }
     }
 
     /** One saved answer (a row of rts_response). answer: the JSON as saved ({"choice":[..]} | {"text":..} | {"words":[..]}). */
@@ -243,16 +253,13 @@ public final class ReportBuilder {
                         int correct = (int) given.stream().filter(p -> correct(q, p)).count();
                         card.put(Constants.KEY_CORRECT_COUNT, correct);
                         card.put(Constants.KEY_CORRECT_PERCENT, share(correct, responses));
+                        card.put(Constants.KEY_INCORRECT_COUNT, responses - correct);
                     }
                     Map<String, Integer> counts = optionCounts(given);
                     List<Map<String, Object>> options = new ArrayList<>();
                     for (Option o : q.options()) {
                         int count = counts.getOrDefault(o.id(), 0);
-                        Map<String, Object> m = new LinkedHashMap<>();
-                        m.put(Constants.KEY_ID, o.id());
-                        m.put(Constants.KEY_TEXT, o.text());
-                        m.put(Constants.KEY_IMAGE_URL, o.imageUrl());
-                        m.put(Constants.KEY_CORRECT, graded(q) ? q.correctOptionIds().contains(o.id()) : null);
+                        Map<String, Object> m = option(q, o);
                         m.put(Constants.KEY_COUNT, count);
                         m.put(Constants.KEY_PERCENT, share(count, responses));
                         options.add(m);
@@ -292,56 +299,116 @@ public final class ReportBuilder {
     }
 
     /**
-     * "Who responded" of one question card: the learners who answered it, oldest answer first; with optionId only those
-     * who chose that option, with word only those who gave that word (compared as {@link #wordKey}). Each with their answer
-     * (choice: the options chosen, words, or text) and, for graded questions, isCorrect.
+     * "Who responded" of one question card, oldest answer first.
+     * <ul>
+     * <li>Choice questions (single and multiple choice, graded or poll): responderGroups, one per option in deck order, every
+     * option also when nobody chose it: {optionId, label, text, imageUrl, correct, count, respondents}. A learner of a
+     * multiple choice question is in the group of each option they chose. With optionId only that option's group.
+     * Graded: correctOptionIds.</li>
+     * <li>Word cloud and open-ended: respondents (with word only those who gave that word, compared as
+     * {@link #wordKey}).</li>
+     * </ul>
+     * Each learner with their answer (choice: the options chosen with their letter; words; or text) and, for graded
+     * questions, isCorrect. count: the learners listed (once each).
      */
     public Map<String, Object> respondents(Question q, List<Answer> answers, String optionId, String word,
             Function<Instant, String> time) {
         List<Parsed> given = byTime(group(List.of(q), answers).getOrDefault(q.questionId(), List.of()));
-        String key = word == null ? null : wordKey(word);
-        Map<String, Option> options = new LinkedHashMap<>();
-        q.options().forEach(o -> options.put(o.id(), o));
-        List<Map<String, Object>> people = new ArrayList<>();
-        for (Parsed p : given) {
-            if (optionId != null && !p.choice().contains(optionId)) {
-                continue;
-            }
-            if (key != null && p.words().stream().noneMatch(w -> wordKey(w).equals(key))) {
-                continue;
-            }
-            Map<String, Object> m = learner(p, time);
-            switch (q.type()) {
-                case SINGLE, MULTI -> {
-                    List<Map<String, Object>> chosen = new ArrayList<>();
-                    for (String id : new LinkedHashSet<>(p.choice())) {
-                        Option o = options.get(id);
-                        Map<String, Object> c = new LinkedHashMap<>();
-                        c.put(Constants.KEY_ID, id);
-                        c.put(Constants.KEY_TEXT, o == null ? id : o.text());
-                        chosen.add(c);
-                    }
-                    m.put(Constants.KEY_REPORT_CHOICE, chosen);
-                }
-                case WORD_CLOUD -> m.put(Constants.KEY_REPORT_WORDS, p.words());
-                case TEXT -> m.put(Constants.KEY_TEXT, p.text() == null ? "" : p.text());
-            }
-            if (graded(q)) {
-                m.put(Constants.KEY_IS_CORRECT, correct(q, p));
-            }
-            people.add(m);
-        }
         Map<String, Object> result = card(q);
         result.put(Constants.KEY_RESPONSE_COUNT, learners(given));
+        if (q.type().isChoice()) {
+            choiceRespondents(result, q, given, optionId, time);
+        } else {
+            listRespondents(result, q, given, word, time);
+        }
+        return result;
+    }
+
+    /** Choice questions: responderGroups, one per option (only optionId's when given); count = learners listed. */
+    private void choiceRespondents(Map<String, Object> result, Question q, List<Parsed> given, String optionId,
+            Function<Instant, String> time) {
+        if (graded(q)) {
+            result.put(Constants.KEY_CORRECT_OPTION_IDS, q.options().stream().map(Option::id)
+                    .filter(q.correctOptionIds()::contains).toList());
+        }
         if (optionId != null) {
             result.put(Constants.KEY_OPTION_ID, optionId);
         }
+        Set<String> listed = new HashSet<>();
+        List<Map<String, Object>> groups = new ArrayList<>();
+        for (Option o : q.options()) {
+            if (optionId == null || optionId.equals(o.id())) {
+                List<Parsed> chose = given.stream().filter(p -> p.choice().contains(o.id())).toList();
+                chose.forEach(p -> listed.add(p.answer().userId()));
+                groups.add(optionGroup(q, o, chose.stream().map(p -> respondent(q, p, time)).toList()));
+            }
+        }
+        result.put(Constants.KEY_COUNT, listed.size());
+        result.put(Constants.KEY_RESPONDER_GROUPS, groups);
+    }
+
+    /** One option's group: {optionId, label, text, imageUrl, correct, count, respondents}. */
+    private static Map<String, Object> optionGroup(Question q, Option o, List<Map<String, Object>> people) {
+        Map<String, Object> g = new LinkedHashMap<>();
+        g.put(Constants.KEY_OPTION_ID, o.id());
+        g.putAll(option(q, o));
+        g.remove(Constants.KEY_ID);
+        g.put(Constants.KEY_COUNT, people.size());
+        g.put(Constants.KEY_RESPONDENTS, people);
+        return g;
+    }
+
+    /** Word cloud and open-ended: one respondents list (with word only those who gave it). */
+    private void listRespondents(Map<String, Object> result, Question q, List<Parsed> given, String word,
+            Function<Instant, String> time) {
+        String key = word == null ? null : wordKey(word);
+        List<Map<String, Object>> people = given.stream()
+                .filter(p -> key == null || p.words().stream().anyMatch(w -> wordKey(w).equals(key)))
+                .map(p -> respondent(q, p, time))
+                .toList();
         if (word != null) {
             result.put(Constants.KEY_WORD, normalisedWord(word));
         }
         result.put(Constants.KEY_COUNT, people.size());
         result.put(Constants.KEY_RESPONDENTS, people);
-        return result;
+    }
+
+    /** One learner of "Who responded": who, when, their answer and, graded, isCorrect. */
+    private Map<String, Object> respondent(Question q, Parsed p, Function<Instant, String> time) {
+        Map<String, Object> m = learner(p, time);
+        switch (q.type()) {
+            case SINGLE, MULTI -> {
+                Map<String, Option> options = new HashMap<>();
+                q.options().forEach(o -> options.put(o.id(), o));
+                List<Map<String, Object>> chosen = new ArrayList<>();
+                for (String id : new LinkedHashSet<>(p.choice())) {
+                    Option o = options.get(id);
+                    Map<String, Object> c = new LinkedHashMap<>();
+                    c.put(Constants.KEY_ID, id);
+                    c.put(Constants.KEY_LABEL, q.letter(id));
+                    c.put(Constants.KEY_TEXT, o == null ? id : o.text());
+                    chosen.add(c);
+                }
+                m.put(Constants.KEY_REPORT_CHOICE, chosen);
+            }
+            case WORD_CLOUD -> m.put(Constants.KEY_REPORT_WORDS, p.words());
+            case TEXT -> m.put(Constants.KEY_TEXT, p.text() == null ? "" : p.text());
+        }
+        if (graded(q)) {
+            m.put(Constants.KEY_IS_CORRECT, correct(q, p));
+        }
+        return m;
+    }
+
+    /** An option as the report JSON shows it: id, label (A, B, …), text, imageUrl, correct (graded, else null). */
+    private static Map<String, Object> option(Question q, Option o) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put(Constants.KEY_ID, o.id());
+        m.put(Constants.KEY_LABEL, q.letter(o.id()));
+        m.put(Constants.KEY_TEXT, o.text());
+        m.put(Constants.KEY_IMAGE_URL, o.imageUrl());
+        m.put(Constants.KEY_CORRECT, graded(q) ? q.correctOptionIds().contains(o.id()) : null);
+        return m;
     }
 
     private static Map<String, Object> card(Question q) {

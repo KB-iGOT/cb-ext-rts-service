@@ -1,5 +1,8 @@
 package com.igot.cb.websocket.core;
 
+import static com.igot.cb.websocket.core.Responders.PUSH_ID;
+import static com.igot.cb.websocket.core.Responders.USER_ID;
+
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.presence.PodPresence;
 import com.igot.cb.websocket.events.RoomEvents;
@@ -9,6 +12,7 @@ import com.igot.cb.websocket.common.RtsError;
 import com.igot.cb.RtsSettings;
 import com.igot.cb.websocket.store.SessionBus;
 import com.igot.cb.websocket.store.SessionStore;
+
 import com.igot.cb.websocket.store.SessionView;
 import com.igot.cb.websocket.stats.Stats;
 import static com.igot.cb.websocket.core.Frames.map;
@@ -20,7 +24,6 @@ import com.igot.cb.websocket.store.SessionView.PushView;
 import com.igot.cb.websocket.store.SessionView.Question;
 import com.igot.cb.websocket.store.SessionView.Status;
 import jakarta.annotation.PreDestroy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -61,6 +64,13 @@ public class SessionManager {
     static final String COORDINATORS = "COORDINATORS";
     /** To the PC's controls only (not Stage View, which may be on a projector): who answered and when. */
     static final String ANSWER_RECEIVED = "ANSWER_RECEIVED";
+    static final String ROOM_ID = "roomId";
+    static final String STATUS = "status";
+    static final String CORRECT_OPTION_IDS = "correctOptionIds";
+    static final String RECORDED = "RECORDED";
+    static final String CONNECTED = "connected";
+    static final String SESSION_STARTED = "SESSION_STARTED";
+    static final String COORDINATOR_BACK = "COORDINATOR_BACK";
 
     private final SessionStore store;
     private final RoomEvents events;
@@ -169,11 +179,11 @@ public class SessionManager {
                     return Mono.just(new Step(v, null));
                 }
                 if (v.status() == Status.PAUSED) {
-                    return store.resume(code).map(r -> new Step(r, "COORDINATOR_BACK")).defaultIfEmpty(new Step(v, null));
+                    return store.resume(code).map(r -> new Step(r, COORDINATOR_BACK)).defaultIfEmpty(new Step(v, null));
                 }
                 if (room.startOnPcJoin() && !v.running()) {
                     return store.start(code, c.userId)
-                            .map(s -> new Step(s.view(), s.created() ? "SESSION_STARTED" : null));
+                            .map(s -> new Step(s.view(), s.created() ? SESSION_STARTED : null));
                 }
                 return Mono.just(new Step(v, null));
             }).flatMap(step -> Mono.zip(store.connected(code), snapshot(c, step.view())).flatMap(t -> {
@@ -186,13 +196,13 @@ public class SessionManager {
                     c.finish();
                     return Mono.<Void>empty();
                 }
-                if ("SESSION_STARTED".equals(step.event())) {
+                if (SESSION_STARTED.equals(step.event())) {
                     log.info("Survey {} started as room {} when PC {} joined", code, v.roomId(), c.userId);
-                    return publish(code, "SESSION_STARTED", PARTICIPANTS, v.roomId(), map("roomId", v.roomId()));
+                    return publish(code, SESSION_STARTED, PARTICIPANTS, v.roomId(), map(ROOM_ID, v.roomId()));
                 }
-                if ("COORDINATOR_BACK".equals(step.event())) {
+                if (COORDINATOR_BACK.equals(step.event())) {
                     log.info("Coordinator {} back in {}", c.userId, code);
-                    return publish(code, "COORDINATOR_BACK", PARTICIPANTS, v.roomId(), map());
+                    return publish(code, COORDINATOR_BACK, PARTICIPANTS, v.roomId(), map());
                 }
                 return Mono.<Void>empty();
             }));
@@ -206,7 +216,7 @@ public class SessionManager {
                     : store.hasAnswered(code, p.question().questionId(), c.userId);
             return Mono.zip(answered, snapshot(c, v)).flatMap(ar -> {
                 boolean a = ar.getT1();
-                c.send(state(c, v, n, a ? "RECORDED" : null, ar.getT2()));
+                c.send(state(c, v, n, a ? RECORDED : null, ar.getT2()));
                 if (v.status() == Status.ENDED) {
                     c.ended = true;
                     c.finish();
@@ -214,7 +224,7 @@ public class SessionManager {
                 }
                 // in the lobby (WAITING) too: the PC's "Number of Users Joined"
                 return publish(code, "PARTICIPANT_JOINED", COORDINATORS, v.roomId(),
-                        map("userId", c.userId, "name", c.name, "pod", pod, "connected", n));
+                        map(USER_ID, c.userId, "name", c.name, "pod", pod, CONNECTED, n));
             });
         });
     }
@@ -226,7 +236,7 @@ public class SessionManager {
      * What SESSION_STATE needs besides the survey view. results: of the current question once shown (else empty).
      * participants, texts: PC only (else empty): everyone who joined with whether they are connected, and the
      * free-text answers to the current question, which otherwise reach the PC only as live events. responders: PC's
-     * controls only (not Stage View): who answered the current question and when, oldest first.
+     * controls only (not Stage View): who answered the current question, when and what, oldest first.
      */
     private record Snapshot(Map<String, Object> results, List<SessionView.Participant> participants,
             List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked,
@@ -242,28 +252,12 @@ public class SessionManager {
                 ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
         // PC only: the questions asked so far, so a refreshed deck shows their status and results
         Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
-        // PC's controls only: who answered the current question so far (its saved responses: name and time)
+        // PC's controls only: who answered the current question so far (its saved responses: name, time, answer)
         Mono<List<Map<String, Object>>> responders = c.coordinator && !c.stage && p != null
-                ? store.responses(c.code, p.question().questionId()).map(this::responders) : Mono.just(List.of());
+                ? store.responses(c.code, p.question().questionId()).map(r -> Responders.fromSaved(mapper, r))
+                : Mono.just(List.of());
         return Mono.zip(results, participants, texts, asked, responders)
                 .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5()));
-    }
-
-    /** userId → saved response JSON ({name, answeredOn, …}) as [{userId, name, answeredOn}], oldest first. */
-    private List<Map<String, Object>> responders(Map<String, String> responses) {
-        List<Map<String, Object>> list = new ArrayList<>();
-        responses.forEach((userId, json) -> {
-            try {
-                JsonNode r = mapper.readTree(json);
-                list.add(map("userId", userId, "name", r.path("name").asText(userId),
-                        "answeredOn", r.path("answeredOn").isNumber() ? r.path("answeredOn").asLong() : null));
-            } catch (Exception e) {
-                log.debug("Response of {} could not be read: {}", userId, e.toString());
-            }
-        });
-        list.sort(java.util.Comparator.comparing((Map<String, Object> m) -> (Long) m.get("answeredOn"),
-                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
-        return list;
     }
 
     /**
@@ -274,41 +268,59 @@ public class SessionManager {
      * (SessionView.AskedQuestion), so a refreshed page shows them again. Learners get no history.
      */
     private byte[] state(Conn c, SessionView v, long connected, String myAnswer, Snapshot s) {
-        Map<String, Object> results = s.results();
-        PushView p = v.running() ? v.current() : null;
-        Map<String, Object> current = null;
-        if (p != null) {
-            current = c.coordinator ? p.forCoordinator() : p.forLearners();
-            if (!c.coordinator) {
-                current.put("resultsShown", p.shown());
-                current.put("answerRevealed", p.revealed());
-                if (p.revealed()) {
-                    current.put("correctOptionIds", p.question().correctOptionIds());
-                }
-            }
-            if (p.shown() && !results.isEmpty()) {
-                current.put("results", results);
-            }
-            if (c.coordinator && "TEXT".equals(p.question().type())) {
-                current.put("textAnswers", s.texts());
-            }
-            if (c.coordinator && !c.stage) {
-                current.put("responders", s.responders());
-            }
-        }
         RoomKeys.Ids ids = c.ids != null ? c.ids : v.ids();
-        return frames.event("SESSION_STATE", v.roomId(), map("status", v.status(),
-                "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK",
-                "programId", ids == null ? null : ids.programId(), "batchId", ids == null ? null : ids.batchId(),
-                "sessionId", ids == null ? null : ids.sessionId(), Constants.KEY_GROUP_ID, ids == null ? null : ids.groupId(),
-                "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
-                "connected", connected,
+        Map<String, Object> m = map(STATUS, v.status(),
+                "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK");
+        m.putAll(idFields(ids));
+        Map<String, Object> current = currentPush(c, v, s);
+        m.putAll(map("roomKey", c.code, ROOM_ID, v.roomId(), "pod", pod,
+                CONNECTED, connected,
                 "participants", c.coordinator ? s.participants() : null,
                 "questions", c.coordinator ? s.asked() : null,
-                "currentPush", current,
-                "myAnswer", myAnswer == null ? null : map("status", myAnswer),
+                "currentPush", current.isEmpty() ? null : current,
+                "myAnswer", myAnswer == null ? null : map(STATUS, myAnswer),
                 "resumeToken", c.resumeToken,
                 "resumeExpiresIn", c.resumeToken == null ? null : c.resumeExpiresIn));
+        return frames.event("SESSION_STATE", v.roomId(), m);
+    }
+
+    /** The run's four ids in SESSION_STATE (null when the socket has none). */
+    private static Map<String, Object> idFields(RoomKeys.Ids ids) {
+        if (ids == null) {
+            return map("programId", null, "batchId", null, "sessionId", null, Constants.KEY_GROUP_ID, null);
+        }
+        return map("programId", ids.programId(), "batchId", ids.batchId(), "sessionId", ids.sessionId(),
+                Constants.KEY_GROUP_ID, ids.groupId());
+    }
+
+    /**
+     * SESSION_STATE's currentPush (empty without a current question: then left out): learners get the shown / revealed flags, the
+     * results once shown and the correct answer once revealed; the PC the free-text answers and (controls only) who
+     * answered so far.
+     */
+    private static Map<String, Object> currentPush(Conn c, SessionView v, Snapshot s) {
+        PushView p = v.running() ? v.current() : null;
+        if (p == null) {
+            return Map.of();
+        }
+        Map<String, Object> current = c.coordinator ? p.forCoordinator() : p.forLearners();
+        if (!c.coordinator) {
+            current.put("resultsShown", p.shown());
+            current.put("answerRevealed", p.revealed());
+            if (p.revealed()) {
+                current.put(CORRECT_OPTION_IDS, p.question().correctOptionIds());
+            }
+        }
+        if (p.shown() && !s.results().isEmpty()) {
+            current.put("results", s.results());
+        }
+        if (c.coordinator && "TEXT".equals(p.question().type())) {
+            current.put("textAnswers", s.texts());
+        }
+        if (c.coordinator && !c.stage) {
+            Responders.addTo(current, p.question(), s.responders());
+        }
+        return current;
     }
 
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */
@@ -356,7 +368,7 @@ public class SessionManager {
         return store.leave(code, userId).flatMap(l -> expected || l.stillConnected() ? Mono.<Void>empty()
                 : store.view(code).filter(v -> v.status() != Status.ENDED).flatMap(v -> publish(code, "PARTICIPANT_LEFT",
                         COORDINATORS, v.roomId(), map("userId", userId, "name", name, "reason", reason,
-                                "connected", l.connected()))));
+                                CONNECTED, l.connected()))));
     }
 
     /** True when it was this pod's last socket of the survey. */
@@ -439,13 +451,13 @@ public class SessionManager {
         return store.start(c.code, c.userId).flatMap(r -> {
             SessionView v = r.view();
             statusCache.put(c.code, v.status());
-            c.send(frames.ok("START_SESSION", requestId, v.roomId(), map("roomId", v.roomId(), "status", v.status(),
+            c.send(frames.ok("START_SESSION", requestId, v.roomId(), map(ROOM_ID, v.roomId(), STATUS, v.status(),
                     "created", r.created())));
             if (!r.created()) {
                 return Mono.empty();
             }
             log.info("Room {} started by {}", c.code, c.userId);
-            return publish(c.code, "SESSION_STARTED", PARTICIPANTS, v.roomId(), map("roomId", v.roomId()));
+            return publish(c.code, SESSION_STARTED, PARTICIPANTS, v.roomId(), map(ROOM_ID, v.roomId()));
         });
     }
 
@@ -603,7 +615,7 @@ public class SessionManager {
                 }
                 c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
                 return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
-                        map("pushId", pushId, "correctOptionIds", q.correctOptionIds()));
+                        map(PUSH_ID, pushId, CORRECT_OPTION_IDS, q.correctOptionIds()));
             });
         });
     }
@@ -619,7 +631,7 @@ public class SessionManager {
         c.explicitLeave = true;
         return Mono.zip(store.view(c.code), store.connected(c.code)).flatMap(t -> {
             SessionView v = t.getT1();
-            c.send(frames.ok("END_SESSION", requestId, v.roomId(), map("roomId", v.roomId(),
+            c.send(frames.ok("END_SESSION", requestId, v.roomId(), map(ROOM_ID, v.roomId(),
                     "pushed", v.pushCount(), "participants", t.getT2())));
             return end(c.code, "ENDED_BY_COORDINATOR", c.userId);
         });
@@ -683,23 +695,34 @@ public class SessionManager {
             String text = "TEXT".equals(q.type()) ? data.path("text").asText().strip() : null;
             long now = System.currentTimeMillis();
             String response = response(q, choice, words, text, c.name, now);
+            Submitted sub = new Submitted(pushId, q, choice, words, text, now);
             return store.submit(c.code, pushId, q.questionId(), c.userId, c.name, choice, words, text, response, now,
                     room.lateAnswerGrace().toMillis())
-                    .flatMap(outcome -> {
-                        Mono<Void> r = reply(c, requestId, pushId, outcome);
-                        if (!"RECORDED".equals(outcome)) {
-                            return r;
-                        }
-                        // the PC's responders list: name and time only, never the answer (counts are in LIVE_RESULTS)
-                        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null, map("pushId", pushId,
-                                "questionId", q.questionId(), "userId", c.userId, "name", c.name, "answeredOn", now)));
-                        if ("TEXT".equals(q.type())) {
-                            return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
-                                    map("pushId", pushId, "items", List.of(map("name", c.name, "text", text)))));
-                        }
-                        return r;
-                    });
+                    .flatMap(outcome -> submitted(c, requestId, sub, outcome));
         }).onErrorResume(RtsError.class, e -> reply(c, requestId, pushId, e.code));
+    }
+
+    /** A valid answer handed to the store: its push, question and content, and when it was given. */
+    private record Submitted(String pushId, Question q, List<String> choice, List<String> words, String text,
+            long now) {
+    }
+
+    /**
+     * After the store's outcome: the reply to the learner; when RECORDED also the PC's "Who responded" panel
+     * (ANSWER_RECEIVED: who, when and what; PC's controls only, never Stage View) and a free-text answer.
+     */
+    private Mono<Void> submitted(Conn c, String requestId, Submitted s, String outcome) {
+        Mono<Void> r = reply(c, requestId, s.pushId(), outcome);
+        if (!RECORDED.equals(outcome)) {
+            return r;
+        }
+        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null,
+                Responders.received(s.pushId(), s.q(), c.userId, c.name, s.now(), s.choice(), s.words())));
+        if ("TEXT".equals(s.q().type())) {
+            return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
+                    map(PUSH_ID, s.pushId(), "items", List.of(map("name", c.name, "text", s.text())))));
+        }
+        return r;
     }
 
     /** What the question's Kafka event carries for this learner: {answer, isCorrect, answeredOn, name}. */
@@ -722,7 +745,7 @@ public class SessionManager {
     }
 
     private Mono<Void> reply(Conn c, String requestId, String pushId, String outcome) {
-        boolean recorded = "RECORDED".equals(outcome);
+        boolean recorded = RECORDED.equals(outcome);
         (recorded ? stats.answersRecorded : stats.answersNotRecorded).increment();
         c.send(frames.submitResult(requestId, null, pushId, recorded ? null : outcome, recorded ? null : outcome));
         return Mono.empty();
@@ -781,7 +804,7 @@ public class SessionManager {
         if (!TYPES.contains(type) || q.path("text").asText("").isBlank()) {
             return "Question type (SINGLE, MULTI, TEXT, WORD_CLOUD) and text are required";
         }
-        JsonNode correct = q.path("correctOptionIds");
+        JsonNode correct = q.path(CORRECT_OPTION_IDS);
         String mode = q.path("mode").asText("");
         if (type.equals("SINGLE") || type.equals("MULTI")) {
             JsonNode opts = q.path("options");
@@ -880,7 +903,7 @@ public class SessionManager {
     /** Keeps this pod's question cache and status (for /stats) in step with the survey's events. */
     private void noteEvent(Event e) {
         switch (e.event()) {
-            case "SESSION_STARTED", "COORDINATOR_BACK" -> statusCache.put(e.code(), Status.LIVE);
+            case SESSION_STARTED, COORDINATOR_BACK -> statusCache.put(e.code(), Status.LIVE);
             case "COORDINATOR_AWAY" -> statusCache.put(e.code(), Status.PAUSED);
             case "SESSION_ENDED" -> statusCache.put(e.code(), Status.ENDED);
             // the learners' copy has no correct answer, so the first answer on this pod reads the question from Redis
@@ -917,7 +940,7 @@ public class SessionManager {
                             return Mono.zip(store.connected(pc.code), store.answered(pc.code, p.pushId()),
                                     store.delivery(pc.code, p.pushId()), store.results(pc.code, p))
                                     .doOnNext(t -> {
-                                        Map<String, Object> m = map("pushId", p.pushId(), "connected", t.getT1(),
+                                        Map<String, Object> m = map(PUSH_ID, p.pushId(), CONNECTED, t.getT1(),
                                                 "delivered", t.getT3().delivered(),
                                                 "failed", t.getT3().failedUserIds().size(), "answered", t.getT2());
                                         String key = m.toString();

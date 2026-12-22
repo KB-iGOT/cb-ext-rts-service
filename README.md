@@ -16,7 +16,7 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 | PC starts | `START_SESSION` → everyone waiting gets `SESSION_STARTED` (a second Start does not create a second room) |
 | PC pushes a question (optional timer) | `PUSH_QUESTION` → learners get `QUESTION_PUSHED` (no correct answer); the PC gets `PUSH_DELIVERY {delivered, failed}` 2 s later |
 | Learner answers | `SUBMIT_ANSWER` → `RECORDED`, or `NOT_RECORDED` with `ANSWERS_STOPPED`, `ALREADY_ANSWERED`, `INVALID_ANSWER`, `NOT_CURRENT_QUESTION`, `NO_ACTIVE_QUESTION` |
-| PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text; `ANSWER_RECEIVED {userId, name, answeredOn}` per answer (PC's controls only) for the list of who answered |
+| PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text; `ANSWER_RECEIVED {userId, name, answeredOn, choice/words, isCorrect}` per answer (PC's controls only) for the "Who responded" panel, grouped by option after a refresh (`currentPush.responderGroups`) |
 | PC controls | `STOP_ANSWERS`, `RESUME_ANSWERS`, `SHOW_RESULTS`, `REVEAL_ANSWER` (graded only) |
 | Learner joins a running survey | PC gets `PARTICIPANT_JOINED {userId, name, pod, connected}` (learners who joined while WAITING are counted in the PC's `SESSION_STATE.connected`) |
 | Learner leaves or drops | PC gets `PARTICIPANT_LEFT {reason: LEFT / CONNECTION_LOST}` |
@@ -111,8 +111,8 @@ Three APIs for the Reports tab, all `POST` with `{"request": {"programId", "batc
 
 | API | Extra fields | Returns |
 |---|---|---|
-| `/rts/v1/live-interaction/report/summary` | – | The question cards (JSON): responses, % correct, every option's count and %, every word, open-ended answers |
-| `/rts/v1/live-interaction/report/respondents` | `questionId`, `optionId`? or `word`? | "Who responded" (JSON): the learners of the question, option or word, with their answer |
+| `/rts/v1/live-interaction/report/summary` | – | The question cards (JSON): responses, % correct and incorrectCount, every option's label (A, B, …), count and %, every word, open-ended answers |
+| `/rts/v1/live-interaction/report/respondents` | `questionId`, `optionId`? or `word`? | "Who responded" (JSON): choice questions grouped by option (`responderGroups`, the same shape as on the live PC screen; every option; a multiple choice learner in each group they chose); word cloud and open-ended a `respondents` list; each learner with their answer and, graded, isCorrect |
 | `/rts/v1/live-interaction/report` | `reportType`: `RESPONDENTS` \| `QUESTION_RESULTS` | That CSV file (`text/csv`, attachment), layout of the sample reports (UTF-8 with BOM) |
 
 - `rts_{batchId}_{rtsQuestionGroupId}_respondents.csv`: Program Name, Program ID, Batch ID, User ID, Participant,
