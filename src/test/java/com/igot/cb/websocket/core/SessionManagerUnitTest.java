@@ -39,7 +39,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Predicate;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,14 +102,28 @@ class SessionManagerUnitTest {
         when(store.hasAnswered(anyString(), anyString(), anyString())).thenReturn(Mono.just(false));
         when(store.answered(anyString(), anyString())).thenReturn(Mono.just(2L));
         when(store.delivery(anyString(), anyString())).thenReturn(Mono.just(new Delivery(3, List.of("u9"))));
+        manager = manager(false);
+    }
+
+    /** The bus listener the manager registered (events of surveys with sockets on this pod). */
+    @SuppressWarnings("unchecked")
+    java.util.function.Consumer<Event> busListener() {
+        org.mockito.ArgumentCaptor<java.util.function.Consumer<Event>> listener =
+                org.mockito.ArgumentCaptor.forClass(java.util.function.Consumer.class);
+        org.mockito.Mockito.verify(bus, org.mockito.Mockito.atLeastOnce()).onEvent(listener.capture());
+        return listener.getValue();
+    }
+
+    /** startOnPcJoin: the room starts when the PC joins (else it waits for START_SESSION). */
+    SessionManager manager(boolean startOnPcJoin) {
         RtsSettings settings = new RtsSettings(
                 new RtsSettings.Ws("/ws", 65536, Duration.ofHours(1), Duration.ofHours(2), 64, false),
-                new RtsSettings.Room(500, Duration.ofMinutes(5), Duration.ofMillis(50), Duration.ZERO, 180, false,
-                        Duration.ofHours(12), Duration.ofHours(1), Duration.ofSeconds(2)),
+                new RtsSettings.Room(500, Duration.ofMinutes(5), Duration.ofMillis(50), Duration.ZERO, 180,
+                        startOnPcJoin, Duration.ofHours(12), Duration.ofHours(1), Duration.ofSeconds(2)),
                 new RtsSettings.Stats(Duration.ofMinutes(1), false),
                 new RtsSettings.Pod(Duration.ofHours(1), Duration.ofHours(2)), null, null);
         Stats stats = new Stats(new SimpleMeterRegistry(), settings, "pod-a");
-        manager = new SessionManager(store, events, bus, presence, new Frames(MAPPER), MAPPER, stats, settings,
+        return new SessionManager(store, events, bus, presence, new Frames(MAPPER), MAPPER, stats, settings,
                 runEnds, "pod-a");
     }
 
@@ -121,6 +136,7 @@ class SessionManagerUnitTest {
     static final class Socket {
         final Conn conn;
         final List<JsonNode> frames = new CopyOnWriteArrayList<>();
+        final BlockingQueue<JsonNode> arriving = new LinkedBlockingQueue<>();
 
         Socket(String userId, boolean coordinator, boolean stage, RoomKeys.Ids ids) {
             WebSocketSession ws = mock(WebSocketSession.class);
@@ -132,11 +148,25 @@ class SessionManagerUnitTest {
                             new RtsSettings.Stats(Duration.ofMinutes(1), false), null, null, null), "pod-a"));
             conn.outbound().subscribe(m -> {
                 try {
-                    frames.add(MAPPER.readTree(m.getPayloadAsText()));
+                    JsonNode f = MAPPER.readTree(m.getPayloadAsText());
+                    frames.add(f);
+                    arriving.add(f);
                 } catch (Exception e) {
                     throw new IllegalStateException(e);
                 }
             });
+        }
+
+        /** The next frame of this event, waiting up to 3 s for it (frames sent later, by a timer). */
+        JsonNode next(String name) throws InterruptedException {
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            for (long left = until - System.nanoTime(); left > 0; left = until - System.nanoTime()) {
+                JsonNode f = arriving.poll(left, TimeUnit.NANOSECONDS);
+                if (f != null && name.equals(f.path("event").asText())) {
+                    return f;
+                }
+            }
+            throw new AssertionError("no " + name + " in " + frames);
         }
 
         JsonNode event(String name) {
@@ -162,13 +192,6 @@ class SessionManagerUnitTest {
     void send(Socket s, String event, Map<String, Object> data) throws Exception {
         manager.onFrame(s.conn, MAPPER.writeValueAsString(Map.of("event", event, "requestId", "r1", "data", data)))
                 .block(Duration.ofSeconds(5));
-    }
-
-    static void await(Predicate<Void> done) throws InterruptedException {
-        long until = System.currentTimeMillis() + 3000;
-        while (!done.test(null) && System.currentTimeMillis() < until) {
-            TimeUnit.MILLISECONDS.sleep(20);
-        }
     }
 
     // ---------------------------------------------------------------- SESSION_STATE
@@ -262,8 +285,7 @@ class SessionManagerUnitTest {
         assertEquals("P-2", ok.path("pushId").asText());
         assertEquals("Q1", ok.path("questionId").asText());
         assertEquals("P-1", publishedData("ANSWERS_STOPPED").path("pushId").asText());
-        await(x -> pc.frames.stream().anyMatch(f -> "PUSH_DELIVERY".equals(f.path("event").asText())));
-        JsonNode delivery = pc.event("PUSH_DELIVERY").path("data");
+        JsonNode delivery = pc.next("PUSH_DELIVERY").path("data");
         assertEquals("u9", delivery.at("/failed/0/userId").asText());
     }
 
@@ -366,8 +388,7 @@ class SessionManagerUnitTest {
         when(store.view(CODE)).thenReturn(Mono.just(live(p)));
         Socket pc = pc();
         assertTrue(manager.join(pc.conn).block(Duration.ofSeconds(5)));
-        await(x -> pc.frames.stream().anyMatch(f -> "LIVE_STATS".equals(f.path("event").asText())));
-        JsonNode stats = pc.event("LIVE_STATS").path("data");
+        JsonNode stats = pc.next("LIVE_STATS").path("data");
         assertEquals("P-1", stats.path("pushId").asText());
         assertEquals(2, stats.path("answered").asInt());
 
@@ -391,5 +412,64 @@ class SessionManagerUnitTest {
         JsonNode cp = pc.event("SESSION_STATE").at("/data/currentPush");
         assertEquals("Hi", cp.at("/textAnswers/0/text").asText());
         assertEquals(0, cp.path("responders").size());
+    }
+
+    // ---------------------------------------------------------------- start, end, PC back
+
+    @Test
+    void startAndEndBySessionCommands() throws Exception {
+        SessionView started = new SessionView(CODE, CODE, Status.LIVE, "pc", 0, 0, null, IDS);
+        when(store.start(CODE, "pc")).thenReturn(Mono.just(new SessionView.StartResult(started, true)));
+        Socket pc = pc();
+        send(pc, "START_SESSION", Map.of());
+        assertEquals("LIVE", pc.event("START_SESSION_RESULT").at("/data/status").asText());
+        assertEquals(CODE, publishedData("SESSION_STARTED").path("roomId").asText());
+
+        when(store.view(CODE)).thenReturn(Mono.just(started));
+        when(store.end(CODE)).thenReturn(Mono.just(started));
+        when(store.joinedCount(CODE)).thenReturn(Mono.just(3L));
+        when(events.sessionEnded(anyString(), any(), anyString(), any(), anyLong())).thenReturn(Mono.empty());
+        when(runEnds.ended(any(), anyString(), any(), anyLong(), anyLong())).thenReturn(Mono.empty());
+        send(pc, "END_SESSION", Map.of());
+        JsonNode ended = pc.event("END_SESSION_RESULT").path("data");
+        assertEquals(CODE, ended.path("roomId").asText());
+        assertEquals(3, ended.path("participants").asInt());
+        assertTrue(published.stream().anyMatch(e -> "SESSION_ENDED".equals(e.event())));
+    }
+
+    @Test
+    void pcBackResumesAPausedRoom() throws Exception {
+        SessionView paused = new SessionView(CODE, CODE, Status.PAUSED, "pc", 5, 0, null, IDS);
+        when(store.view(CODE)).thenReturn(Mono.just(paused));
+        when(store.resume(CODE)).thenReturn(Mono.just(live(null)));
+        Socket pc = pc();
+        manager.onJoined(pc.conn).block(Duration.ofSeconds(5));
+        assertEquals("LIVE", pc.event("SESSION_STATE").at("/data/status").asText());
+        assertTrue(published.stream().anyMatch(e -> "COORDINATOR_BACK".equals(e.event())));
+    }
+
+    @Test
+    void pcJoiningStartsTheRoomWhenSoConfigured() throws Exception {
+        manager.stop();
+        manager = manager(true);
+        when(store.view(CODE)).thenReturn(Mono.just(new SessionView(CODE, CODE, Status.WAITING, null, 0, 0, null,
+                IDS)));
+        when(store.start(CODE, "pc")).thenReturn(Mono.just(new SessionView.StartResult(live(null), true)));
+        Socket pc = pc();
+        manager.onJoined(pc.conn).block(Duration.ofSeconds(5));
+        assertEquals(CODE, publishedData("SESSION_STARTED").path("roomId").asText());
+    }
+
+    @Test
+    void surveyEventsReachThisPodsSockets() throws Exception {
+        Socket asha = learner("u1");
+        assertTrue(manager.join(asha.conn).block(Duration.ofSeconds(5)));
+        java.util.function.Consumer<Event> listener = busListener();
+        for (String event : List.of("SESSION_STARTED", "COORDINATOR_BACK")) {
+            listener.accept(new Event(CODE, event, "PARTICIPANTS", null, false,
+                    new Frames(MAPPER).event(event, CODE, Map.of("roomId", CODE))));
+            assertEquals(CODE, asha.next(event).at("/data/roomId").asText());
+        }
+        assertEquals(1, manager.summary().get("live"));
     }
 }

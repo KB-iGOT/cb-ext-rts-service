@@ -31,7 +31,7 @@ final class Responders {
     static final String CHOICE = "choice";
     static final String WORDS = "words";
     static final String IS_CORRECT = "isCorrect";
-    static final String RESPONDERS = "responders";
+    static final String RESPONDER_LIST = "responders";
     static final String RESPONDER_GROUPS = "responderGroups";
 
     private Responders() {
@@ -108,7 +108,7 @@ final class Responders {
         if (q.choice()) {
             currentPush.put(RESPONDER_GROUPS, groups(q, responders));
         } else {
-            currentPush.put(RESPONDERS, responders);
+            currentPush.put(RESPONDER_LIST, responders);
         }
     }
 
