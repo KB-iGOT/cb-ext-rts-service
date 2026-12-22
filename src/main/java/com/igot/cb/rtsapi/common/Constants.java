@@ -456,6 +456,11 @@ public final class Constants {
     public static final String KEY_ANSWERED_ON = "answeredOn";
     public static final String KEY_IS_CORRECT = "isCorrect";
     public static final String KEY_RESPONDENTS = "respondents";
+    public static final String KEY_INCORRECT_COUNT = "incorrectCount";
+    /** An option's letter on screen (A, B, …). */
+    public static final String KEY_LABEL = "label";
+    /** "Who responded" of a choice question grouped by option (report and live PC screen alike). */
+    public static final String KEY_RESPONDER_GROUPS = "responderGroups";
     /** Fields of a saved answer (rts_response.answer): {"choice":[..]} | {"text":".."} | {"words":[..]}. */
     public static final String KEY_REPORT_CHOICE = "choice";
     public static final String KEY_REPORT_WORDS = "words";

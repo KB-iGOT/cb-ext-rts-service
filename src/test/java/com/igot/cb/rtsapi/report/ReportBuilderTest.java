@@ -184,6 +184,8 @@ class ReportBuilderTest {
 
         Map<String, Object> q2 = cards.get(1);
         assertEquals(50, q2.get("correctPercent"), "multiple choice: exactly the correct options");
+        assertEquals(1, q2.get("incorrectCount"));
+        assertEquals(List.of("A", "B", "C"), list(q2.get("options")).stream().map(o -> o.get("label")).toList());
         assertEquals(List.of(1, 2, 1), list(q2.get("options")).stream().map(o -> o.get("count")).toList());
 
         Map<String, Object> q3 = cards.get(2);
@@ -209,21 +211,47 @@ class ReportBuilderTest {
     }
 
     @Test
-    void whoRespondedListsTheLearnersOfAnOptionOrAWordOrTheWholeQuestion() {
+    void whoRespondedGroupsTheLearnersOfAChoiceQuestionByOption() {
         Question q2 = QUESTIONS.get(1);
         Map<String, Object> all = BUILDER.respondents(q2, answers(), null, null, Instant::toString);
-        assertEquals(2, all.get("count"));
-        Map<String, Object> first = list(all.get("respondents")).get(0);
+        assertEquals(2, all.get("count"), "learners listed, once each");
+        assertNull(all.get("respondents"), "choice questions: responderGroups instead of one list");
+        assertEquals(List.of("a", "b"), all.get("correctOptionIds"));
+        List<Map<String, Object>> groups = list(all.get("responderGroups"));
+        assertEquals(List.of("a", "b", "c"), groups.stream().map(g -> g.get("optionId")).toList());
+        assertEquals(List.of("A", "B", "C"), groups.stream().map(g -> g.get("label")).toList());
+        assertEquals(List.of(1, 2, 1), groups.stream().map(g -> g.get("count")).toList(),
+                "multiple choice: a learner is in the group of each option they chose");
+        assertEquals(List.of(true, true, false), groups.stream().map(g -> g.get("correct")).toList());
+        Map<String, Object> b = groups.get(1);
+        assertEquals("Quiet satisfaction", b.get("text"));
+        assertEquals(List.of("u1", "u2"), list(b.get("respondents")).stream().map(r -> r.get("userId")).toList(),
+                "oldest answer first");
+        Map<String, Object> first = list(b.get("respondents")).get(0);
         assertEquals("Fatima Pillai", first.get("name"));
         assertEquals(true, first.get("isCorrect"));
-        assertEquals(List.of(Map.of("id", "a", "text", "Peace of mind"), Map.of("id", "b", "text", "Quiet satisfaction")),
-                first.get("choice"));
+        assertEquals(List.of(Map.of("id", "a", "label", "A", "text", "Peace of mind"),
+                Map.of("id", "b", "label", "B", "text", "Quiet satisfaction")), first.get("choice"));
 
         Map<String, Object> optionC = BUILDER.respondents(q2, answers(), "c", null, Instant::toString);
         assertEquals("c", optionC.get("optionId"));
         assertEquals(1, optionC.get("count"));
         assertEquals(2, optionC.get("responseCount"));
-        assertEquals("u2", list(optionC.get("respondents")).get(0).get("userId"));
+        assertEquals(1, list(optionC.get("responderGroups")).size(), "only that option's group");
+        assertEquals("u2", list(list(optionC.get("responderGroups")).get(0).get("respondents")).get(0).get("userId"));
+
+        Map<String, Object> single = BUILDER.respondents(QUESTIONS.get(0), answers(), null, null, Instant::toString);
+        assertEquals(List.of(1, 2), list(single.get("responderGroups")).stream().map(g -> g.get("count")).toList(),
+                "single choice grouped too");
+        Map<String, Object> poll = BUILDER.respondents(QUESTIONS.get(2), answers(), null, null, Instant::toString);
+        List<Map<String, Object>> pollGroups = list(poll.get("responderGroups"));
+        assertEquals(List.of(1, 0), pollGroups.stream().map(g -> g.get("count")).toList(), "every option, also empty");
+        assertNull(pollGroups.get(0).get("correct"), "poll");
+        assertNull(poll.get("correctOptionIds"), "poll");
+    }
+
+    @Test
+    void whoRespondedListsTheLearnersOfAWordOrTheWholeQuestion() {
 
         Map<String, Object> seva = BUILDER.respondents(QUESTIONS.get(3), answers(), null, " SEVA ", Instant::toString);
         assertEquals(List.of("u1", "u2"), list(seva.get("respondents")).stream().map(r -> r.get("userId")).toList());

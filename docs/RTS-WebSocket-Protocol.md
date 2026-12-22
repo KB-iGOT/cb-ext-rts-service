@@ -320,7 +320,7 @@ A successful result has `status: "RECORDED"`. A failed submit has `status: "NOT_
 
 For graded choice questions, correctness is an exact match of the selected option-ID set and the correct-ID set.
 Text and word-cloud responses are not graded. Recorded text answers are also sent to coordinators through
-`LIVE_TEXT_ANSWERS`.
+`LIVE_TEXT_ANSWERS`. Every recorded answer is sent to the coordinator's controls as `ANSWER_RECEIVED`.
 
 ### 5.7 `LEAVE` and `PING`
 
@@ -350,7 +350,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `LIVE_STATS` | Coordinators | Changed connected/delivered/failed/answered counts while a live question exists. |
 | `LIVE_RESULTS` | Coordinators | Results accompanying changed live stats while answers are open. |
 | `LIVE_TEXT_ANSWERS` | Coordinators | A text answer was recorded. |
-| `ANSWER_RECEIVED` | Coordinators (controls only, not Stage View) | A learner's answer was recorded (any question type): `{pushId, questionId, userId, name, answeredOn}` (epoch ms). Who and when only, never the answer; for the PC's responders list ("Asha · 1m ago", formatted on the screen). |
+| `ANSWER_RECEIVED` | Coordinators (controls only, not Stage View) | A learner's answer was recorded (any question type): `{pushId, questionId, userId, name, answeredOn}` (epoch ms), plus the answer for the PC's "Who responded" panel. Choice questions: `choice` (option IDs) and `isCorrect` (graded; null for polls); the UI adds the learner to the group of each chosen option. Word cloud: `words`. Open-ended: nothing more (the text comes in `LIVE_TEXT_ANSWERS`). |
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
@@ -405,8 +405,16 @@ This is the first protocol frame for a successful join. It is a point-in-time sn
 
 `currentPush` is null/absent if there is no current question. The coordinator's current push includes
 `correctOptionIds`, `resultsShown`, and `answerRevealed`; for a text question it also includes `textAnswers`. On the
-coordinator's controls (not Stage View) it also includes `responders: [{userId, name, answeredOn}]`, everyone who
-answered the current question so far, oldest first (the same as the `ANSWER_RECEIVED` events). A
+coordinator's controls (not Stage View) it also includes who answered the current question so far (the same fields as
+the `ANSWER_RECEIVED` events):
+
+- Choice questions (single and multiple choice, graded or poll): `responderGroups`, one group per option in the
+  question's order, also when nobody chose it: `{optionId, label, text, correct, count, respondents}`. `label` is A,
+  B, …; `correct` is true/false when graded, null for a poll; `respondents` are `[{userId, name, answeredOn, choice,
+  isCorrect}]`, oldest first. A learner of a multiple choice question is in the group of each option they chose.
+- Word cloud and open-ended: `responders: [{userId, name, answeredOn, words?}]`, oldest first.
+
+A
 participant receives `resultsShown`/`answerRevealed` flags, result data only if results were shown, and correct IDs
 only if the answer was revealed. `myAnswer` is present when that participant answered the current question.
 Coordinators also receive `participants: [{userId, name, connected}]`.

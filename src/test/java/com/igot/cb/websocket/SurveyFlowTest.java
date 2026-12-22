@@ -214,9 +214,9 @@ class SurveyFlowTest {
     }
 
     /**
-     * The PC's responders list: ANSWER_RECEIVED {userId, name, answeredOn} per recorded answer (never the answer
-     * itself), to the PC's controls only (not Stage View, not learners); after a refresh the same list comes in
-     * SESSION_STATE.currentPush.responders, oldest first.
+     * The PC's "Who responded" panel: ANSWER_RECEIVED {userId, name, answeredOn, choice, isCorrect} per recorded answer,
+     * to the PC's controls only (not Stage View, not learners); after a refresh the same learners come in
+     * SESSION_STATE.currentPush.responderGroups, grouped by option (oldest first in each group).
      */
     @Test
     void pcSeesWhoAnsweredAndWhenAlsoAfterARefresh() throws Exception {
@@ -230,14 +230,14 @@ class SurveyFlowTest {
         pc.send("START_SESSION", Map.of());
         asha.next("SESSION_STARTED");
         ravi.next("SESSION_STARTED");
-        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QR", "type", "SINGLE", "mode", "POLL",
-                "text", "Pick", "options", opts("A", "B"))));
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QR", "type", "MULTI", "mode", "GRADED",
+                "text", "Pick", "options", opts("A", "B", "C"), "correctOptionIds", List.of("o1", "o2"))));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         asha.next("QUESTION_PUSHED");
         ravi.next("QUESTION_PUSHED");
 
         long before = System.currentTimeMillis();
-        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2", "o1")));
         asha.next("SUBMIT_ANSWER_RESULT");
         JsonNode first = pc.next("ANSWER_RECEIVED").path("data");
         assertEquals("asha", first.path("userId").asText());
@@ -245,13 +245,16 @@ class SurveyFlowTest {
         assertEquals("QR", first.path("questionId").asText());
         assertEquals(pushId, first.path("pushId").asText());
         assertTrue(first.path("answeredOn").asLong() >= before, "answer time in epoch ms");
-        assertTrue(first.path("answer").isMissingNode() && first.path("choice").isMissingNode(),
-                "who and when only, never what");
+        assertEquals("o2", first.at("/choice/0").asText(), "what they chose");
+        assertEquals("o1", first.at("/choice/1").asText());
+        assertTrue(first.path("isCorrect").asBoolean());
 
         Thread.sleep(20);
         ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
         ravi.next("SUBMIT_ANSWER_RESULT");
-        assertEquals("ravi", pc.next("ANSWER_RECEIVED").at("/data/userId").asText());
+        JsonNode second = pc.next("ANSWER_RECEIVED").path("data");
+        assertEquals("ravi", second.path("userId").asText());
+        assertFalse(second.path("isCorrect").asBoolean(true), "multiple choice: exactly the correct options");
 
         // Stage View (projector) and learners never get it
         Thread.sleep(500);
@@ -263,17 +266,29 @@ class SurveyFlowTest {
         pc.close();
         asha.next("COORDINATOR_AWAY");
         JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
-        assertEquals(2, cp.path("responders").size());
-        assertEquals("asha", cp.at("/responders/0/userId").asText());
-        assertEquals("asha", cp.at("/responders/0/name").asText());
-        assertEquals(first.path("answeredOn").asLong(), cp.at("/responders/0/answeredOn").asLong());
-        assertEquals("ravi", cp.at("/responders/1/userId").asText());
+        assertTrue(cp.path("responders").isMissingNode(), "choice questions: grouped");
+        JsonNode groups = cp.path("responderGroups");
+        assertEquals(3, groups.size(), "every option, also when nobody chose it");
+        assertEquals("o1", groups.at("/0/optionId").asText());
+        assertEquals("A", groups.at("/0/label").asText());
+        assertTrue(groups.at("/0/correct").asBoolean());
+        assertEquals(1, groups.at("/0/count").asInt());
+        assertEquals("asha", groups.at("/0/respondents/0/name").asText());
+        assertEquals(first.path("answeredOn").asLong(), groups.at("/0/respondents/0/answeredOn").asLong());
+        assertEquals(2, groups.at("/1/count").asInt(), "a learner is in the group of each option they chose");
+        assertEquals("asha", groups.at("/1/respondents/0/userId").asText(), "oldest first");
+        assertEquals("ravi", groups.at("/1/respondents/1/userId").asText());
+        assertFalse(groups.at("/1/respondents/1/isCorrect").asBoolean(true));
+        assertEquals(0, groups.at("/2/count").asInt());
+        assertFalse(groups.at("/2/correct").asBoolean(true));
         stage.close();
         JsonNode sv = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "pc",
                 "COORDINATOR", "STAGE")).next("SESSION_STATE").at("/data/currentPush");
+        assertTrue(sv.path("responderGroups").isMissingNode());
         assertTrue(sv.path("responders").isMissingNode());
         asha.close();
         JsonNode lv = connect(g, "asha", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
+        assertTrue(lv.path("responderGroups").isMissingNode());
         assertTrue(lv.path("responders").isMissingNode());
     }
 
@@ -315,6 +330,31 @@ class SurveyFlowTest {
     }
 
     // ---------------------------------------------------------------- tiny client
+
+    /** Word cloud: ANSWER_RECEIVED has the words; after a refresh a flat responders list with each learner's words. */
+    @Test
+    void pcSeesEachLearnersWordsInAWordCloud() throws Exception {
+        String g = run + "S11";
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        Client pc = connect(g, "pc", "COORDINATOR");
+        pc.send("START_SESSION", Map.of());
+        asha.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QW", "type", "WORD_CLOUD",
+                "text", "One word")));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        asha.next("QUESTION_PUSHED");
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "words", List.of("Seva", "Patience")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+        JsonNode received = pc.next("ANSWER_RECEIVED").path("data");
+        assertEquals("seva", received.at("/words/0").asText());
+        assertTrue(received.path("choice").isMissingNode());
+        pc.close();
+        asha.next("COORDINATOR_AWAY");
+        JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
+        assertTrue(cp.path("responderGroups").isMissingNode());
+        assertEquals("asha", cp.at("/responders/0/name").asText());
+        assertEquals("patience", cp.at("/responders/0/words/1").asText());
+    }
 
     /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */
     private Client connect(String code, String user, String role) {

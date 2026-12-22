@@ -226,7 +226,7 @@ public class SessionManager {
      * What SESSION_STATE needs besides the survey view. results: of the current question once shown (else empty).
      * participants, texts: PC only (else empty): everyone who joined with whether they are connected, and the
      * free-text answers to the current question, which otherwise reach the PC only as live events. responders: PC's
-     * controls only (not Stage View): who answered the current question and when, oldest first.
+     * controls only (not Stage View): who answered the current question, when and what, oldest first.
      */
     private record Snapshot(Map<String, Object> results, List<SessionView.Participant> participants,
             List<SessionView.TextAnswer> texts, List<SessionView.AskedQuestion> asked,
@@ -242,21 +242,32 @@ public class SessionManager {
                 ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
         // PC only: the questions asked so far, so a refreshed deck shows their status and results
         Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
-        // PC's controls only: who answered the current question so far (its saved responses: name and time)
+        // PC's controls only: who answered the current question so far (its saved responses: name, time, answer)
         Mono<List<Map<String, Object>>> responders = c.coordinator && !c.stage && p != null
                 ? store.responses(c.code, p.question().questionId()).map(this::responders) : Mono.just(List.of());
         return Mono.zip(results, participants, texts, asked, responders)
                 .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5()));
     }
 
-    /** userId → saved response JSON ({name, answeredOn, …}) as [{userId, name, answeredOn}], oldest first. */
+    /**
+     * userId → saved response JSON ({name, answer, isCorrect, answeredOn}) as [{userId, name, answeredOn, …answer}],
+     * oldest first; the answer fields as in ANSWER_RECEIVED ({@link #answerFields}).
+     */
     private List<Map<String, Object>> responders(Map<String, String> responses) {
         List<Map<String, Object>> list = new ArrayList<>();
         responses.forEach((userId, json) -> {
             try {
                 JsonNode r = mapper.readTree(json);
-                list.add(map("userId", userId, "name", r.path("name").asText(userId),
-                        "answeredOn", r.path("answeredOn").isNumber() ? r.path("answeredOn").asLong() : null));
+                Map<String, Object> m = map("userId", userId, "name", r.path("name").asText(userId),
+                        "answeredOn", r.path("answeredOn").isNumber() ? r.path("answeredOn").asLong() : null);
+                JsonNode a = r.path("answer");
+                List<String> choice = new ArrayList<>();
+                a.path("choice").forEach(n -> choice.add(n.asText()));
+                List<String> words = new ArrayList<>();
+                a.path("words").forEach(n -> words.add(n.asText()));
+                m.putAll(answerFields(a.has("choice") ? choice : null, a.has("words") ? words : null,
+                        r.path("isCorrect").isBoolean() ? r.path("isCorrect").asBoolean() : null));
+                list.add(m);
             } catch (Exception e) {
                 log.debug("Response of {} could not be read: {}", userId, e.toString());
             }
@@ -293,7 +304,11 @@ public class SessionManager {
                 current.put("textAnswers", s.texts());
             }
             if (c.coordinator && !c.stage) {
-                current.put("responders", s.responders());
+                if (p.question().choice()) {
+                    current.put("responderGroups", responderGroups(p.question(), s.responders()));
+                } else {
+                    current.put("responders", s.responders());
+                }
             }
         }
         RoomKeys.Ids ids = c.ids != null ? c.ids : v.ids();
@@ -690,9 +705,12 @@ public class SessionManager {
                         if (!"RECORDED".equals(outcome)) {
                             return r;
                         }
-                        // the PC's responders list: name and time only, never the answer (counts are in LIVE_RESULTS)
-                        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null, map("pushId", pushId,
-                                "questionId", q.questionId(), "userId", c.userId, "name", c.name, "answeredOn", now)));
+                        // the PC's "Who responded" panel: who, when and what (PC's controls only, never Stage View)
+                        Map<String, Object> received = map("pushId", pushId, "questionId", q.questionId(),
+                                "userId", c.userId, "name", c.name, "answeredOn", now);
+                        received.putAll(answerFields(q.choice() ? choice : null,
+                                "WORD_CLOUD".equals(q.type()) ? words : null, q.choice() ? q.isCorrect(choice) : null));
+                        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null, received));
                         if ("TEXT".equals(q.type())) {
                             return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
                                     map("pushId", pushId, "items", List.of(map("name", c.name, "text", text)))));
@@ -700,6 +718,52 @@ public class SessionManager {
                         return r;
                     });
         }).onErrorResume(RtsError.class, e -> reply(c, requestId, pushId, e.code));
+    }
+
+    /**
+     * The answer part of ANSWER_RECEIVED and of each responder: choice (option ids) and isCorrect (graded choice
+     * questions; else null), or words. Absent parts are left out; open-ended answers add nothing (their text comes in
+     * LIVE_TEXT_ANSWERS).
+     */
+    static Map<String, Object> answerFields(List<String> choice, List<String> words, Boolean isCorrect) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        if (choice != null) {
+            m.put("choice", choice);
+            m.put("isCorrect", isCorrect);
+        }
+        if (words != null) {
+            m.put("words", words);
+        }
+        return m;
+    }
+
+    /**
+     * The responders of a choice question grouped by option, as the PC's "Who responded" panel shows them: one group
+     * per option in the question's order, also when nobody chose it: {optionId, label (A, B, …), text, correct (graded,
+     * else null), count, respondents}. A learner of a multiple choice question is in the group of each option they
+     * chose. respondents: as in responders (oldest first).
+     */
+    static List<Map<String, Object>> responderGroups(Question q, List<Map<String, Object>> responders) {
+        List<Map<String, Object>> groups = new ArrayList<>();
+        List<SessionView.Option> options = q.options() == null ? List.of() : q.options();
+        for (int i = 0; i < options.size(); i++) {
+            SessionView.Option o = options.get(i);
+            List<Map<String, Object>> people = new ArrayList<>();
+            for (Map<String, Object> r : responders) {
+                if (r.get("choice") instanceof List<?> chosen && chosen.contains(o.id())) {
+                    people.add(r);
+                }
+            }
+            groups.add(map("optionId", o.id(), "label", optionLabel(i), "text", o.text(),
+                    "correct", q.graded() ? q.correctOptionIds().contains(o.id()) : null,
+                    "count", people.size(), "respondents", people));
+        }
+        return groups;
+    }
+
+    /** A, B, … for the options in order. */
+    static String optionLabel(int index) {
+        return index < 26 ? String.valueOf((char) ('A' + index)) : String.valueOf(index + 1);
     }
 
     /** What the question's Kafka event carries for this learner: {answer, isCorrect, answeredOn, name}. */
