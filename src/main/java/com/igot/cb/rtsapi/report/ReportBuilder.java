@@ -317,51 +317,60 @@ public final class ReportBuilder {
         Map<String, Object> result = card(q);
         result.put(Constants.KEY_RESPONSE_COUNT, learners(given));
         if (q.type().isChoice()) {
-            if (graded(q)) {
-                result.put(Constants.KEY_CORRECT_OPTION_IDS, q.options().stream().map(Option::id)
-                        .filter(q.correctOptionIds()::contains).toList());
-            }
-            if (optionId != null) {
-                result.put(Constants.KEY_OPTION_ID, optionId);
-            }
-            Set<String> listed = new HashSet<>();
-            List<Map<String, Object>> groups = new ArrayList<>();
-            for (Option o : q.options()) {
-                if (optionId != null && !optionId.equals(o.id())) {
-                    continue;
-                }
-                List<Map<String, Object>> people = new ArrayList<>();
-                for (Parsed p : given) {
-                    if (p.choice().contains(o.id())) {
-                        people.add(respondent(q, p, time));
-                        listed.add(p.answer().userId());
-                    }
-                }
-                Map<String, Object> g = new LinkedHashMap<>();
-                g.put(Constants.KEY_OPTION_ID, o.id());
-                g.putAll(option(q, o));
-                g.remove(Constants.KEY_ID);
-                g.put(Constants.KEY_COUNT, people.size());
-                g.put(Constants.KEY_RESPONDENTS, people);
-                groups.add(g);
-            }
-            result.put(Constants.KEY_COUNT, listed.size());
-            result.put(Constants.KEY_RESPONDER_GROUPS, groups);
-            return result;
+            choiceRespondents(result, q, given, optionId, time);
+        } else {
+            listRespondents(result, q, given, word, time);
         }
+        return result;
+    }
+
+    /** Choice questions: responderGroups, one per option (only optionId's when given); count = learners listed. */
+    private void choiceRespondents(Map<String, Object> result, Question q, List<Parsed> given, String optionId,
+            Function<Instant, String> time) {
+        if (graded(q)) {
+            result.put(Constants.KEY_CORRECT_OPTION_IDS, q.options().stream().map(Option::id)
+                    .filter(q.correctOptionIds()::contains).toList());
+        }
+        if (optionId != null) {
+            result.put(Constants.KEY_OPTION_ID, optionId);
+        }
+        Set<String> listed = new HashSet<>();
+        List<Map<String, Object>> groups = new ArrayList<>();
+        for (Option o : q.options()) {
+            if (optionId == null || optionId.equals(o.id())) {
+                List<Parsed> chose = given.stream().filter(p -> p.choice().contains(o.id())).toList();
+                chose.forEach(p -> listed.add(p.answer().userId()));
+                groups.add(optionGroup(q, o, chose.stream().map(p -> respondent(q, p, time)).toList()));
+            }
+        }
+        result.put(Constants.KEY_COUNT, listed.size());
+        result.put(Constants.KEY_RESPONDER_GROUPS, groups);
+    }
+
+    /** One option's group: {optionId, label, text, imageUrl, correct, count, respondents}. */
+    private static Map<String, Object> optionGroup(Question q, Option o, List<Map<String, Object>> people) {
+        Map<String, Object> g = new LinkedHashMap<>();
+        g.put(Constants.KEY_OPTION_ID, o.id());
+        g.putAll(option(q, o));
+        g.remove(Constants.KEY_ID);
+        g.put(Constants.KEY_COUNT, people.size());
+        g.put(Constants.KEY_RESPONDENTS, people);
+        return g;
+    }
+
+    /** Word cloud and open-ended: one respondents list (with word only those who gave it). */
+    private void listRespondents(Map<String, Object> result, Question q, List<Parsed> given, String word,
+            Function<Instant, String> time) {
         String key = word == null ? null : wordKey(word);
-        List<Map<String, Object>> people = new ArrayList<>();
-        for (Parsed p : given) {
-            if (key == null || p.words().stream().anyMatch(w -> wordKey(w).equals(key))) {
-                people.add(respondent(q, p, time));
-            }
-        }
+        List<Map<String, Object>> people = given.stream()
+                .filter(p -> key == null || p.words().stream().anyMatch(w -> wordKey(w).equals(key)))
+                .map(p -> respondent(q, p, time))
+                .toList();
         if (word != null) {
             result.put(Constants.KEY_WORD, normalisedWord(word));
         }
         result.put(Constants.KEY_COUNT, people.size());
         result.put(Constants.KEY_RESPONDENTS, people);
-        return result;
     }
 
     /** One learner of "Who responded": who, when, their answer and, graded, isCorrect. */

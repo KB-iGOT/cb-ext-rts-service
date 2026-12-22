@@ -240,21 +240,18 @@ class SurveyFlowTest {
         asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2", "o1")));
         asha.next("SUBMIT_ANSWER_RESULT");
         JsonNode first = pc.next("ANSWER_RECEIVED").path("data");
-        assertEquals("asha", first.path("userId").asText());
-        assertEquals("asha", first.path("name").asText());
-        assertEquals("QR", first.path("questionId").asText());
-        assertEquals(pushId, first.path("pushId").asText());
         assertTrue(first.path("answeredOn").asLong() >= before, "answer time in epoch ms");
-        assertEquals("o2", first.at("/choice/0").asText(), "what they chose");
-        assertEquals("o1", first.at("/choice/1").asText());
-        assertTrue(first.path("isCorrect").asBoolean());
+        assertEquals(List.of("asha", "asha", "QR", pushId, "[\"o2\",\"o1\"]", "true"),
+                List.of(first.path("userId").asText(), first.path("name").asText(), first.path("questionId").asText(),
+                        first.path("pushId").asText(), first.path("choice").toString(),
+                        first.path("isCorrect").asText()), "who, which push, what they chose, correct");
 
         Thread.sleep(20);
         ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
         ravi.next("SUBMIT_ANSWER_RESULT");
         JsonNode second = pc.next("ANSWER_RECEIVED").path("data");
-        assertEquals("ravi", second.path("userId").asText());
-        assertFalse(second.path("isCorrect").asBoolean(true), "multiple choice: exactly the correct options");
+        assertEquals("ravi false", second.path("userId").asText() + " " + second.path("isCorrect").asText(),
+                "multiple choice: exactly the correct options");
 
         // Stage View (projector) and learners never get it
         Thread.sleep(500);
@@ -268,19 +265,18 @@ class SurveyFlowTest {
         JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
         assertTrue(cp.path("responders").isMissingNode(), "choice questions: grouped");
         JsonNode groups = cp.path("responderGroups");
-        assertEquals(3, groups.size(), "every option, also when nobody chose it");
-        assertEquals("o1", groups.at("/0/optionId").asText());
-        assertEquals("A", groups.at("/0/label").asText());
-        assertTrue(groups.at("/0/correct").asBoolean());
-        assertEquals(1, groups.at("/0/count").asInt());
-        assertEquals("asha", groups.at("/0/respondents/0/name").asText());
+        List<String> summary = new java.util.ArrayList<>();
+        groups.forEach(gr -> {
+            List<String> who = new java.util.ArrayList<>();
+            gr.path("respondents").forEach(r -> who.add(r.path("userId").asText() + ":" + r.path("isCorrect").asText()));
+            summary.add(gr.path("optionId").asText() + " " + gr.path("label").asText() + " "
+                    + gr.path("correct").asText() + " " + gr.path("count").asInt() + " " + who);
+        });
+        // every option, also when nobody chose it; a learner in the group of each option they chose, oldest first
+        assertEquals(List.of("o1 A true 1 [asha:true]", "o2 B true 2 [asha:true, ravi:false]", "o3 C false 0 []"),
+                summary);
         assertEquals(first.path("answeredOn").asLong(), groups.at("/0/respondents/0/answeredOn").asLong());
-        assertEquals(2, groups.at("/1/count").asInt(), "a learner is in the group of each option they chose");
-        assertEquals("asha", groups.at("/1/respondents/0/userId").asText(), "oldest first");
-        assertEquals("ravi", groups.at("/1/respondents/1/userId").asText());
-        assertFalse(groups.at("/1/respondents/1/isCorrect").asBoolean(true));
-        assertEquals(0, groups.at("/2/count").asInt());
-        assertFalse(groups.at("/2/correct").asBoolean(true));
+        assertEquals("asha", groups.at("/0/respondents/0/name").asText());
         stage.close();
         JsonNode sv = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "pc",
                 "COORDINATOR", "STAGE")).next("SESSION_STATE").at("/data/currentPush");

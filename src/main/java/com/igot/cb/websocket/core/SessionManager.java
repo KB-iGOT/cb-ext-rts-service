@@ -1,5 +1,7 @@
 package com.igot.cb.websocket.core;
 
+import static com.igot.cb.websocket.core.Responders.PUSH_ID;
+
 import com.igot.cb.rtsapi.common.Constants;
 import com.igot.cb.websocket.presence.PodPresence;
 import com.igot.cb.websocket.events.RoomEvents;
@@ -9,6 +11,7 @@ import com.igot.cb.websocket.common.RtsError;
 import com.igot.cb.RtsSettings;
 import com.igot.cb.websocket.store.SessionBus;
 import com.igot.cb.websocket.store.SessionStore;
+
 import com.igot.cb.websocket.store.SessionView;
 import com.igot.cb.websocket.stats.Stats;
 import static com.igot.cb.websocket.core.Frames.map;
@@ -20,7 +23,6 @@ import com.igot.cb.websocket.store.SessionView.PushView;
 import com.igot.cb.websocket.store.SessionView.Question;
 import com.igot.cb.websocket.store.SessionView.Status;
 import jakarta.annotation.PreDestroy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -61,6 +63,10 @@ public class SessionManager {
     static final String COORDINATORS = "COORDINATORS";
     /** To the PC's controls only (not Stage View, which may be on a projector): who answered and when. */
     static final String ANSWER_RECEIVED = "ANSWER_RECEIVED";
+    static final String ROOM_ID = "roomId";
+    static final String STATUS = "status";
+    static final String CORRECT_OPTION_IDS = "correctOptionIds";
+    static final String RECORDED = "RECORDED";
 
     private final SessionStore store;
     private final RoomEvents events;
@@ -244,37 +250,10 @@ public class SessionManager {
         Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
         // PC's controls only: who answered the current question so far (its saved responses: name, time, answer)
         Mono<List<Map<String, Object>>> responders = c.coordinator && !c.stage && p != null
-                ? store.responses(c.code, p.question().questionId()).map(this::responders) : Mono.just(List.of());
+                ? store.responses(c.code, p.question().questionId()).map(r -> Responders.fromSaved(mapper, r))
+                : Mono.just(List.of());
         return Mono.zip(results, participants, texts, asked, responders)
                 .map(t -> new Snapshot(t.getT1(), t.getT2(), t.getT3(), t.getT4(), t.getT5()));
-    }
-
-    /**
-     * userId → saved response JSON ({name, answer, isCorrect, answeredOn}) as [{userId, name, answeredOn, …answer}],
-     * oldest first; the answer fields as in ANSWER_RECEIVED ({@link #answerFields}).
-     */
-    private List<Map<String, Object>> responders(Map<String, String> responses) {
-        List<Map<String, Object>> list = new ArrayList<>();
-        responses.forEach((userId, json) -> {
-            try {
-                JsonNode r = mapper.readTree(json);
-                Map<String, Object> m = map("userId", userId, "name", r.path("name").asText(userId),
-                        "answeredOn", r.path("answeredOn").isNumber() ? r.path("answeredOn").asLong() : null);
-                JsonNode a = r.path("answer");
-                List<String> choice = new ArrayList<>();
-                a.path("choice").forEach(n -> choice.add(n.asText()));
-                List<String> words = new ArrayList<>();
-                a.path("words").forEach(n -> words.add(n.asText()));
-                m.putAll(answerFields(a.has("choice") ? choice : null, a.has("words") ? words : null,
-                        r.path("isCorrect").isBoolean() ? r.path("isCorrect").asBoolean() : null));
-                list.add(m);
-            } catch (Exception e) {
-                log.debug("Response of {} could not be read: {}", userId, e.toString());
-            }
-        });
-        list.sort(java.util.Comparator.comparing((Map<String, Object> m) -> (Long) m.get("answeredOn"),
-                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
-        return list;
     }
 
     /**
@@ -285,45 +264,58 @@ public class SessionManager {
      * (SessionView.AskedQuestion), so a refreshed page shows them again. Learners get no history.
      */
     private byte[] state(Conn c, SessionView v, long connected, String myAnswer, Snapshot s) {
-        Map<String, Object> results = s.results();
-        PushView p = v.running() ? v.current() : null;
-        Map<String, Object> current = null;
-        if (p != null) {
-            current = c.coordinator ? p.forCoordinator() : p.forLearners();
-            if (!c.coordinator) {
-                current.put("resultsShown", p.shown());
-                current.put("answerRevealed", p.revealed());
-                if (p.revealed()) {
-                    current.put("correctOptionIds", p.question().correctOptionIds());
-                }
-            }
-            if (p.shown() && !results.isEmpty()) {
-                current.put("results", results);
-            }
-            if (c.coordinator && "TEXT".equals(p.question().type())) {
-                current.put("textAnswers", s.texts());
-            }
-            if (c.coordinator && !c.stage) {
-                if (p.question().choice()) {
-                    current.put("responderGroups", responderGroups(p.question(), s.responders()));
-                } else {
-                    current.put("responders", s.responders());
-                }
-            }
-        }
         RoomKeys.Ids ids = c.ids != null ? c.ids : v.ids();
-        return frames.event("SESSION_STATE", v.roomId(), map("status", v.status(),
-                "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK",
-                "programId", ids == null ? null : ids.programId(), "batchId", ids == null ? null : ids.batchId(),
-                "sessionId", ids == null ? null : ids.sessionId(), Constants.KEY_GROUP_ID, ids == null ? null : ids.groupId(),
-                "roomKey", c.code, "roomId", v.roomId(), "pod", pod,
+        Map<String, Object> m = map(STATUS, v.status(),
+                "role", c.coordinator ? "COORDINATOR" : "PARTICIPANT", "view", c.stage ? "STAGE" : "DECK");
+        m.putAll(idFields(ids));
+        m.putAll(map("roomKey", c.code, ROOM_ID, v.roomId(), "pod", pod,
                 "connected", connected,
                 "participants", c.coordinator ? s.participants() : null,
                 "questions", c.coordinator ? s.asked() : null,
-                "currentPush", current,
+                "currentPush", currentPush(c, v, s),
                 "myAnswer", myAnswer == null ? null : map("status", myAnswer),
                 "resumeToken", c.resumeToken,
                 "resumeExpiresIn", c.resumeToken == null ? null : c.resumeExpiresIn));
+        return frames.event("SESSION_STATE", v.roomId(), m);
+    }
+
+    /** The run's four ids in SESSION_STATE (null when the socket has none). */
+    private static Map<String, Object> idFields(RoomKeys.Ids ids) {
+        if (ids == null) {
+            return map("programId", null, "batchId", null, "sessionId", null, Constants.KEY_GROUP_ID, null);
+        }
+        return map("programId", ids.programId(), "batchId", ids.batchId(), "sessionId", ids.sessionId(),
+                Constants.KEY_GROUP_ID, ids.groupId());
+    }
+
+    /**
+     * SESSION_STATE's currentPush (null without a current question): learners get the shown / revealed flags, the
+     * results once shown and the correct answer once revealed; the PC the free-text answers and (controls only) who
+     * answered so far.
+     */
+    private static Map<String, Object> currentPush(Conn c, SessionView v, Snapshot s) {
+        PushView p = v.running() ? v.current() : null;
+        if (p == null) {
+            return null;
+        }
+        Map<String, Object> current = c.coordinator ? p.forCoordinator() : p.forLearners();
+        if (!c.coordinator) {
+            current.put("resultsShown", p.shown());
+            current.put("answerRevealed", p.revealed());
+            if (p.revealed()) {
+                current.put(CORRECT_OPTION_IDS, p.question().correctOptionIds());
+            }
+        }
+        if (p.shown() && !s.results().isEmpty()) {
+            current.put("results", s.results());
+        }
+        if (c.coordinator && "TEXT".equals(p.question().type())) {
+            current.put("textAnswers", s.texts());
+        }
+        if (c.coordinator && !c.stage) {
+            Responders.addTo(current, p.question(), s.responders());
+        }
+        return current;
     }
 
     /** The socket closed. A PC that drops (no LEAVE/END) pauses the survey when no other PC socket is left. */
@@ -698,72 +690,34 @@ public class SessionManager {
             String text = "TEXT".equals(q.type()) ? data.path("text").asText().strip() : null;
             long now = System.currentTimeMillis();
             String response = response(q, choice, words, text, c.name, now);
+            Submitted sub = new Submitted(pushId, q, choice, words, text, now);
             return store.submit(c.code, pushId, q.questionId(), c.userId, c.name, choice, words, text, response, now,
                     room.lateAnswerGrace().toMillis())
-                    .flatMap(outcome -> {
-                        Mono<Void> r = reply(c, requestId, pushId, outcome);
-                        if (!"RECORDED".equals(outcome)) {
-                            return r;
-                        }
-                        // the PC's "Who responded" panel: who, when and what (PC's controls only, never Stage View)
-                        Map<String, Object> received = map("pushId", pushId, "questionId", q.questionId(),
-                                "userId", c.userId, "name", c.name, "answeredOn", now);
-                        received.putAll(answerFields(q.choice() ? choice : null,
-                                "WORD_CLOUD".equals(q.type()) ? words : null, q.choice() ? q.isCorrect(choice) : null));
-                        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null, received));
-                        if ("TEXT".equals(q.type())) {
-                            return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
-                                    map("pushId", pushId, "items", List.of(map("name", c.name, "text", text)))));
-                        }
-                        return r;
-                    });
+                    .flatMap(outcome -> submitted(c, requestId, sub, outcome));
         }).onErrorResume(RtsError.class, e -> reply(c, requestId, pushId, e.code));
     }
 
-    /**
-     * The answer part of ANSWER_RECEIVED and of each responder: choice (option ids) and isCorrect (graded choice
-     * questions; else null), or words. Absent parts are left out; open-ended answers add nothing (their text comes in
-     * LIVE_TEXT_ANSWERS).
-     */
-    static Map<String, Object> answerFields(List<String> choice, List<String> words, Boolean isCorrect) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        if (choice != null) {
-            m.put("choice", choice);
-            m.put("isCorrect", isCorrect);
-        }
-        if (words != null) {
-            m.put("words", words);
-        }
-        return m;
+    /** A valid answer handed to the store: its push, question and content, and when it was given. */
+    private record Submitted(String pushId, Question q, List<String> choice, List<String> words, String text,
+            long now) {
     }
 
     /**
-     * The responders of a choice question grouped by option, as the PC's "Who responded" panel shows them: one group
-     * per option in the question's order, also when nobody chose it: {optionId, label (A, B, …), text, correct (graded,
-     * else null), count, respondents}. A learner of a multiple choice question is in the group of each option they
-     * chose. respondents: as in responders (oldest first).
+     * After the store's outcome: the reply to the learner; when RECORDED also the PC's "Who responded" panel
+     * (ANSWER_RECEIVED: who, when and what; PC's controls only, never Stage View) and a free-text answer.
      */
-    static List<Map<String, Object>> responderGroups(Question q, List<Map<String, Object>> responders) {
-        List<Map<String, Object>> groups = new ArrayList<>();
-        List<SessionView.Option> options = q.options() == null ? List.of() : q.options();
-        for (int i = 0; i < options.size(); i++) {
-            SessionView.Option o = options.get(i);
-            List<Map<String, Object>> people = new ArrayList<>();
-            for (Map<String, Object> r : responders) {
-                if (r.get("choice") instanceof List<?> chosen && chosen.contains(o.id())) {
-                    people.add(r);
-                }
-            }
-            groups.add(map("optionId", o.id(), "label", optionLabel(i), "text", o.text(),
-                    "correct", q.graded() ? q.correctOptionIds().contains(o.id()) : null,
-                    "count", people.size(), "respondents", people));
+    private Mono<Void> submitted(Conn c, String requestId, Submitted s, String outcome) {
+        Mono<Void> r = reply(c, requestId, s.pushId(), outcome);
+        if (!RECORDED.equals(outcome)) {
+            return r;
         }
-        return groups;
-    }
-
-    /** A, B, … for the options in order. */
-    static String optionLabel(int index) {
-        return index < 26 ? String.valueOf((char) ('A' + index)) : String.valueOf(index + 1);
+        r = r.then(publish(c.code, ANSWER_RECEIVED, COORDINATORS, null,
+                Responders.received(s.pushId(), s.q(), c.userId, c.name, s.now(), s.choice(), s.words())));
+        if ("TEXT".equals(s.q().type())) {
+            return r.then(publish(c.code, "LIVE_TEXT_ANSWERS", COORDINATORS, null,
+                    map(PUSH_ID, s.pushId(), "items", List.of(map("name", c.name, "text", s.text())))));
+        }
+        return r;
     }
 
     /** What the question's Kafka event carries for this learner: {answer, isCorrect, answeredOn, name}. */
