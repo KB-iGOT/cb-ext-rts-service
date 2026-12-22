@@ -289,12 +289,11 @@ class ReportControllerTest {
         String pc = token("pc1", List.of("PROGRAM_COORDINATOR"));
         JsonNode all = respondents(pc, ", \"questionId\": \"" + q1 + "\"", 200).path("result");
         assertEquals(2, all.path("count").asInt());
-        assertEquals(2, all.path("responderGroups").size(), "one group per option");
+        assertTrue(all.path("responderGroups").isMissingNode(), "graded single choice: one list");
         JsonNode o1 = respondents(pc, ", \"questionId\": \"" + q1 + "\", \"optionId\": \"o1\"", 200).path("result");
         assertEquals(1, o1.path("count").asInt());
         assertEquals(2, o1.path("responseCount").asInt());
-        assertEquals("A", o1.at("/responderGroups/0/label").asText());
-        JsonNode ravi = o1.at("/responderGroups/0/respondents").get(0);
+        JsonNode ravi = o1.path("respondents").get(0);
         assertEquals("u2", ravi.path("userId").asText());
         assertEquals("Ravi", ravi.path("name").asText());
         assertEquals("Integrity", ravi.path("choice").get(0).path("text").asText());

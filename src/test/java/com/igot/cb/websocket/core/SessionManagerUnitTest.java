@@ -197,11 +197,11 @@ class SessionManagerUnitTest {
     // ---------------------------------------------------------------- SESSION_STATE
 
     @Test
-    void pcGetsWhoAnsweredGroupedByOption() {
+    void pcGetsWhoAnsweredAsCorrectAndIncorrect() {
         PushView p = new PushView("P-1", multi(), true, null, false, false);
         when(store.view(CODE)).thenReturn(Mono.just(live(p)));
         when(store.responses(CODE, "Q1")).thenReturn(Mono.just(Map.of(
-                "u1", "{\"name\":\"Asha\",\"answer\":{\"choice\":[\"o1\",\"o2\"]},\"isCorrect\":true,\"answeredOn\":10}",
+                "u1", "{\"name\":\"Asha\",\"answer\":{\"choice\":[\"o2\",\"o1\"]},\"isCorrect\":true,\"answeredOn\":10}",
                 "u2", "{\"name\":\"Ravi\",\"answer\":{\"choice\":[\"o2\"]},\"isCorrect\":false,\"answeredOn\":20}")));
         Socket pc = pc();
         manager.onJoined(pc.conn).block(Duration.ofSeconds(5));
@@ -210,13 +210,13 @@ class SessionManagerUnitTest {
         assertEquals("COORDINATOR", d.path("role").asText());
         assertEquals("do_P1", d.path("programId").asText());
         assertEquals("do_G1", d.path("rtsQuestionGroupId").asText());
+        assertEquals("[\"A\",\"B\"]", d.at("/currentPush/correctLabels").toString());
         JsonNode groups = d.at("/currentPush/responderGroups");
-        assertEquals(3, groups.size());
-        assertEquals("A", groups.at("/0/label").asText());
-        assertEquals(1, groups.at("/0/count").asInt());
-        assertEquals(2, groups.at("/1/count").asInt());
-        assertEquals("Asha", groups.at("/1/respondents/0/name").asText(), "oldest first");
-        assertEquals(0, groups.at("/2/count").asInt());
+        assertEquals("CORRECT 1 Asha [\"B\",\"A\"]", groups.at("/0/outcome").asText() + " "
+                + groups.at("/0/count").asInt() + " " + groups.at("/0/respondents/0/name").asText() + " "
+                + groups.at("/0/respondents/0/choiceLabels"));
+        assertEquals("INCORRECT 1 Ravi", groups.at("/1/outcome").asText() + " " + groups.at("/1/count").asInt() + " "
+                + groups.at("/1/respondents/0/name").asText());
         assertTrue(d.at("/currentPush/responders").isMissingNode());
     }
 
@@ -412,6 +412,29 @@ class SessionManagerUnitTest {
         JsonNode cp = pc.event("SESSION_STATE").at("/data/currentPush");
         assertEquals("Hi", cp.at("/textAnswers/0/text").asText());
         assertEquals(0, cp.path("responders").size());
+    }
+
+    @Test
+    void showResultsOfAnOpenEndedQuestionGivesEveryoneTheAnswersWithoutNames() throws Exception {
+        Question text = new Question("QT", "TEXT", "POLL", "Why?", null, null, 100);
+        PushView p = new PushView("P-3", text, true, null, false, false);
+        when(store.view(CODE)).thenReturn(Mono.just(live(p)));
+        when(store.mark(eq(CODE), eq("P-3"), eq("QT"), anyString())).thenReturn(Mono.just(true));
+        when(store.textAnswers(CODE, "P-3")).thenReturn(Mono.just(List.of(new TextAnswer("u1", "Asha", "Listen first"),
+                new TextAnswer("u2", "Ravi", "Serve"))));
+        Socket pc = pc();
+        send(pc, "SHOW_RESULTS", Map.of("pushId", "P-3"));
+        JsonNode shown = publishedData("RESULTS_SHOWN");
+        assertEquals("[{\"text\":\"Listen first\"},{\"text\":\"Serve\"}]", shown.path("answers").toString(),
+                "oldest first, the text only");
+        assertEquals(2, shown.path("total").asInt());
+
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, false))));
+        Socket asha = learner("u1");
+        manager.onJoined(asha.conn).block(Duration.ofSeconds(5));
+        JsonNode cp = asha.event("SESSION_STATE").at("/data/currentPush");
+        assertEquals("Serve", cp.at("/results/answers/1/text").asText(), "after a refresh too");
+        assertTrue(cp.at("/results/answers/0/name").isMissingNode());
     }
 
     // ---------------------------------------------------------------- start, end, PC back
