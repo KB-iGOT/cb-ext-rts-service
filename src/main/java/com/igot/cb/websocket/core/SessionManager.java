@@ -245,7 +245,7 @@ public class SessionManager {
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
         PushView p = v.running() ? v.current() : null;
-        Mono<Map<String, Object>> results = p != null && p.shown() ? store.results(c.code, p) : Mono.just(Map.of());
+        Mono<Map<String, Object>> results = p != null && p.shown() ? shownResults(c.code, p) : Mono.just(Map.of());
         Mono<List<SessionView.Participant>> participants = c.coordinator ? store.participants(c.code)
                 : Mono.just(List.of());
         Mono<List<SessionView.TextAnswer>> texts = c.coordinator && p != null && "TEXT".equals(p.question().type())
@@ -587,12 +587,21 @@ public class SessionManager {
                     return Mono.error(notCurrent(v));
                 }
                 PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
-                return store.results(c.code, shown).flatMap(results -> {
+                return shownResults(c.code, shown).flatMap(results -> {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
             });
         });
+    }
+
+    /** The results as shown to everyone (RESULTS_SHOWN, currentPush.results): open-ended with their answers, no names. */
+    private Mono<Map<String, Object>> shownResults(String code, PushView p) {
+        Mono<Map<String, Object>> results = store.results(code, p);
+        if (!Responders.openEnded(p.question())) {
+            return results;
+        }
+        return results.zipWith(store.textAnswers(code, p.pushId()), Responders::withAnswers);
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {

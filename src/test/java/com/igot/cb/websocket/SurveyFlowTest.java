@@ -241,10 +241,11 @@ class SurveyFlowTest {
         asha.next("SUBMIT_ANSWER_RESULT");
         JsonNode first = pc.next("ANSWER_RECEIVED").path("data");
         assertTrue(first.path("answeredOn").asLong() >= before, "answer time in epoch ms");
-        assertEquals(List.of("asha", "asha", "QR", pushId, "[\"o2\",\"o1\"]", "true"),
+        assertEquals(List.of("asha", "asha", "QR", pushId, "[\"o2\",\"o1\"]", "[\"B\",\"A\"]", "true"),
                 List.of(first.path("userId").asText(), first.path("name").asText(), first.path("questionId").asText(),
                         first.path("pushId").asText(), first.path("choice").toString(),
-                        first.path("isCorrect").asText()), "who, which push, what they chose, correct");
+                        first.path("choiceLabels").toString(), first.path("isCorrect").asText()),
+                "who, which push, what they chose (ids and letters, as chosen), correct");
 
         Thread.sleep(20);
         ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o2")));
@@ -264,17 +265,16 @@ class SurveyFlowTest {
         asha.next("COORDINATOR_AWAY");
         JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
         assertTrue(cp.path("responders").isMissingNode(), "choice questions: grouped");
+        assertEquals("[\"A\",\"B\"]", cp.path("correctLabels").toString());
         JsonNode groups = cp.path("responderGroups");
         List<String> summary = new java.util.ArrayList<>();
         groups.forEach(gr -> {
             List<String> who = new java.util.ArrayList<>();
-            gr.path("respondents").forEach(r -> who.add(r.path("userId").asText() + ":" + r.path("isCorrect").asText()));
-            summary.add(gr.path("optionId").asText() + " " + gr.path("label").asText() + " "
-                    + gr.path("correct").asText() + " " + gr.path("count").asInt() + " " + who);
+            gr.path("respondents").forEach(r -> who.add(r.path("userId").asText() + ":" + r.path("choiceLabels")));
+            summary.add(gr.path("outcome").asText() + " " + gr.path("count").asInt() + " " + who);
         });
-        // every option, also when nobody chose it; a learner in the group of each option they chose, oldest first
-        assertEquals(List.of("o1 A true 1 [asha:true]", "o2 B true 2 [asha:true, ravi:false]", "o3 C false 0 []"),
-                summary);
+        // graded: Correct / Incorrect, oldest first, each learner with the letters they chose
+        assertEquals(List.of("CORRECT 1 [asha:[\"B\",\"A\"]]", "INCORRECT 1 [ravi:[\"B\"]]"), summary);
         assertEquals(first.path("answeredOn").asLong(), groups.at("/0/respondents/0/answeredOn").asLong());
         assertEquals("asha", groups.at("/0/respondents/0/name").asText());
         stage.close();

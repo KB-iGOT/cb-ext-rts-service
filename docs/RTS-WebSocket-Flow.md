@@ -119,9 +119,10 @@ successful close wins across pods.
   `NEXT_QUESTION`.
 - A recorded text response is sent live to coordinators through `LIVE_TEXT_ANSWERS`.
 - Every recorded response (any type) sends `ANSWER_RECEIVED {pushId, questionId, userId, name, answeredOn}` with the
-  answer (`choice` and `isCorrect`, or `words`) to the coordinator's controls (not Stage View, not learners); a
-  reconnecting PC gets the same learners in `SESSION_STATE`: grouped by option (`currentPush.responderGroups`) for
-  choice questions, as `currentPush.responders` for word cloud and open-ended.
+  answer (`choice`, `choiceLabels` and `isCorrect`, or `words`) to the coordinator's controls (not Stage View, not
+  learners); a reconnecting PC gets the same learners in `SESSION_STATE` (`currentPush.responderGroups`): Correct /
+  Incorrect for graded multiple choice, one group per option for the other choice questions; as `currentPush.responders` for word
+  cloud and open-ended.
 
 When a question closes, `RoomEvents` puts one `RTS_QUESTION_RESPONSES` record (with all answers and grading) in the
 Redis outbox. The Kafka send is asynchronous to WebSocket I/O. If Kafka is unavailable, the outbox retains and

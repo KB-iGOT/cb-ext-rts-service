@@ -459,8 +459,14 @@ public final class Constants {
     public static final String KEY_INCORRECT_COUNT = "incorrectCount";
     /** An option's letter on screen (A, B, …). */
     public static final String KEY_LABEL = "label";
-    /** "Who responded" of a choice question grouped by option (report and live PC screen alike). */
+    /** "Who responded" of a graded multiple choice question, as Correct / Incorrect groups. */
     public static final String KEY_RESPONDER_GROUPS = "responderGroups";
+    /** A graded question's "Who responded" group (CORRECT / INCORRECT), the letters chosen and the correct ones. */
+    public static final String KEY_OUTCOME = "outcome";
+    public static final String OUTCOME_CORRECT = "CORRECT";
+    public static final String OUTCOME_INCORRECT = "INCORRECT";
+    public static final String KEY_CHOICE_LABELS = "choiceLabels";
+    public static final String KEY_CORRECT_LABELS = "correctLabels";
     /** Fields of a saved answer (rts_response.answer): {"choice":[..]} | {"text":".."} | {"words":[..]}. */
     public static final String KEY_REPORT_CHOICE = "choice";
     public static final String KEY_REPORT_WORDS = "words";

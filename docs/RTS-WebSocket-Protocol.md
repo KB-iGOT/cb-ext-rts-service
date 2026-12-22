@@ -350,7 +350,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `LIVE_STATS` | Coordinators | Changed connected/delivered/failed/answered counts while a live question exists. |
 | `LIVE_RESULTS` | Coordinators | Results accompanying changed live stats while answers are open. |
 | `LIVE_TEXT_ANSWERS` | Coordinators | A text answer was recorded. |
-| `ANSWER_RECEIVED` | Coordinators (controls only, not Stage View) | A learner's answer was recorded (any question type): `{pushId, questionId, userId, name, answeredOn}` (epoch ms), plus the answer for the PC's "Who responded" panel. Choice questions: `choice` (option IDs) and `isCorrect` (graded; null for polls); the UI adds the learner to the group of each chosen option. Word cloud: `words`. Open-ended: nothing more (the text comes in `LIVE_TEXT_ANSWERS`). |
+| `ANSWER_RECEIVED` | Coordinators (controls only, not Stage View) | A learner's answer was recorded (any question type): `{pushId, questionId, userId, name, answeredOn}` (epoch ms), plus the answer for the PC's "Who responded" panel. Choice questions: `choice` (option IDs), `choiceLabels` (their letters, as chosen) and `isCorrect` (graded; null for polls); the UI adds the learner to the Correct or Incorrect group (graded multiple choice) or to the group of each chosen option (other choice questions). Word cloud: `words`. Open-ended: nothing more (the text comes in `LIVE_TEXT_ANSWERS`). |
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
@@ -408,10 +408,16 @@ This is the first protocol frame for a successful join. It is a point-in-time sn
 coordinator's controls (not Stage View) it also includes who answered the current question so far (the same fields as
 the `ANSWER_RECEIVED` events):
 
-- Choice questions (single and multiple choice, graded or poll): `responderGroups`, one group per option in the
-  question's order, also when nobody chose it: `{optionId, label, text, correct, count, respondents}`. `label` is A,
-  B, …; `correct` is true/false when graded, null for a poll; `respondents` are `[{userId, name, answeredOn, choice,
-  isCorrect}]`, oldest first. A learner of a multiple choice question is in the group of each option they chose.
+- Graded multiple choice: `responderGroups: [{outcome: "CORRECT", count, respondents}, {outcome: "INCORRECT", count,
+  respondents}]`, both also when empty.
+- Other choice questions (single choice, graded or poll; multiple choice poll): `responderGroups`, one group per
+  option in the question's order, also when nobody chose it: `{optionId, label, text, correct, count, respondents}`;
+  `correct` is true/false when graded, null for a poll. A learner of a multiple choice poll is in the group of each
+  option they chose.
+- Graded (single and multiple choice): also `correctLabels`, the correct options' letters (e.g. `["A","B"]`).
+- In both, `respondents` are `[{userId, name, answeredOn, choice, choiceLabels, isCorrect}]`, oldest first:
+  `choice` the option IDs and `choiceLabels` their letters (A, B, …), in the order the learner chose them;
+  `isCorrect` null for a poll.
 - Word cloud and open-ended: `responders: [{userId, name, answeredOn, words?}]`, oldest first.
 
 A
@@ -451,7 +457,7 @@ authoritative and disable answer submission even if the current question's `answ
 |---|---|
 | `SINGLE` / `MULTI` | `{"pushId":"P-1","total":143,"counts":{"o1":12,"o2":98}}` |
 | `WORD_CLOUD` | `{"pushId":"P-2","total":120,"top":[["growth",41],["learning",33]]}` (at most 30 top words) |
-| `TEXT` | `{"pushId":"P-3","total":88}`; individual text values are delivered separately to coordinators. |
+| `TEXT` | `{"pushId":"P-3","total":88}` while answering (`LIVE_RESULTS`); individual text values are delivered separately to coordinators. Once shown (`RESULTS_SHOWN`, `currentPush.results`) also `"answers":[{"text":"Listen first"},{"text":"Serve with humility"}]`: every answer so far, oldest first, without the learners' names. |
 
 Choice counts are keyed by option ID. In a multi-choice question, the sum of option counts may exceed `total`.
 
