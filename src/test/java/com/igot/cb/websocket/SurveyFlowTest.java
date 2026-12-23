@@ -332,24 +332,34 @@ class SurveyFlowTest {
     void pcSeesEachLearnersWordsInAWordCloud() throws Exception {
         String g = run + "S11";
         Client asha = connect(g, "asha", "PARTICIPANT");
+        Client ravi = connect(g, "ravi", "PARTICIPANT");
         Client pc = connect(g, "pc", "COORDINATOR");
         pc.send("START_SESSION", Map.of());
         asha.next("SESSION_STARTED");
+        ravi.next("SESSION_STARTED");
         pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QW", "type", "WORD_CLOUD",
                 "text", "One word")));
         String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
         asha.next("QUESTION_PUSHED");
-        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "words", List.of("Seva", "Patience")));
+        ravi.next("QUESTION_PUSHED");
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "words", List.of("Seva", " seva ", "Patience")));
         asha.next("SUBMIT_ANSWER_RESULT");
         JsonNode received = pc.next("ANSWER_RECEIVED").path("data");
-        assertEquals("seva", received.at("/words/0").asText());
+        assertEquals("[\"Seva\",\"seva\",\"Patience\"]", received.path("words").toString(), "as typed");
         assertTrue(received.path("choice").isMissingNode());
+        ravi.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "words", List.of("SEVA", "New   Delhi")));
+        ravi.next("SUBMIT_ANSWER_RESULT");
+        pc.next("ANSWER_RECEIVED");
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        // as the reports count them: case and spaces ignored, once per learner, shown as first written
+        assertEquals("[[\"Seva\",2],[\"Patience\",1],[\"New Delhi\",1]]",
+                pc.next("RESULTS_SHOWN").at("/data/top").toString());
         pc.close();
         asha.next("COORDINATOR_AWAY");
         JsonNode cp = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").at("/data/currentPush");
         assertTrue(cp.path("responderGroups").isMissingNode());
         assertEquals("asha", cp.at("/responders/0/name").asText());
-        assertEquals("patience", cp.at("/responders/0/words/1").asText());
+        assertEquals("Patience", cp.at("/responders/0/words/2").asText());
     }
 
     /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */

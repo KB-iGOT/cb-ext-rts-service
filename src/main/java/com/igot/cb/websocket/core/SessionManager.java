@@ -14,6 +14,7 @@ import com.igot.cb.websocket.store.SessionBus;
 import com.igot.cb.websocket.store.SessionStore;
 
 import com.igot.cb.websocket.store.SessionView;
+import com.igot.cb.websocket.store.Words;
 import com.igot.cb.websocket.stats.Stats;
 import static com.igot.cb.websocket.core.Frames.map;
 
@@ -245,11 +246,12 @@ public class SessionManager {
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
         PushView p = v.running() ? v.current() : null;
-        Mono<Map<String, Object>> results = p != null && p.shown() ? shownResults(c.code, p) : Mono.just(Map.of());
+        Mono<Map<String, Object>> results = p != null && p.shown() ? store.results(c.code, p) : Mono.just(Map.of());
         Mono<List<SessionView.Participant>> participants = c.coordinator ? store.participants(c.code)
                 : Mono.just(List.of());
-        Mono<List<SessionView.TextAnswer>> texts = c.coordinator && p != null && "TEXT".equals(p.question().type())
-                ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
+        // PC: the free-text answers so far; everyone once the PC revealed them
+        Mono<List<SessionView.TextAnswer>> texts = p != null && (c.coordinator || p.revealed())
+                && Responders.openEnded(p.question()) ? store.textAnswers(c.code, p.pushId()) : Mono.just(List.of());
         // PC only: the questions asked so far, so a refreshed deck shows their status and results
         Mono<List<SessionView.AskedQuestion>> asked = c.coordinator ? store.askedQuestions(c.code) : Mono.just(List.of());
         // PC's controls only: who answered the current question so far (its saved responses: name, time, answer)
@@ -308,7 +310,7 @@ public class SessionManager {
             current.put("resultsShown", p.shown());
             current.put("answerRevealed", p.revealed());
             if (p.revealed()) {
-                current.put(CORRECT_OPTION_IDS, p.question().correctOptionIds());
+                current.putAll(revealed(p.question(), s.texts()));
             }
         }
         if (p.shown() && !s.results().isEmpty()) {
@@ -587,21 +589,12 @@ public class SessionManager {
                     return Mono.error(notCurrent(v));
                 }
                 PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
-                return shownResults(c.code, shown).flatMap(results -> {
+                return store.results(c.code, shown).flatMap(results -> {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
             });
         });
-    }
-
-    /** The results as shown to everyone (RESULTS_SHOWN, currentPush.results): open-ended with their answers, no names. */
-    private Mono<Map<String, Object>> shownResults(String code, PushView p) {
-        Mono<Map<String, Object>> results = store.results(code, p);
-        if (!Responders.openEnded(p.question())) {
-            return results;
-        }
-        return results.zipWith(store.textAnswers(code, p.pushId()), Responders::withAnswers);
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {
@@ -613,20 +606,35 @@ public class SessionManager {
             if (v.current() == null || !v.current().pushId().equals(pushId)) {
                 return Mono.error(new RtsError("NOT_CURRENT_QUESTION", "pushId is not the current question"));
             }
-            if (!v.current().question().graded()) {
+            Question q = v.current().question();
+            boolean openEnded = Responders.openEnded(q);
+            if (!q.graded() && !openEnded) {
                 return Mono.error(new RtsError("NOT_GRADED", "This question has no correct answer"));
             }
-            Question q = v.current().question();
             return store.mark(c.code, pushId, q.questionId(), "revealed").flatMap(applied -> {
                 if (!applied) {
                     // the PC pushed another question meanwhile
                     return Mono.error(notCurrent(v));
                 }
                 c.send(frames.ok("REVEAL_ANSWER", requestId, v.roomId(), map("pushId", pushId)));
-                return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(),
-                        map(PUSH_ID, pushId, CORRECT_OPTION_IDS, q.correctOptionIds()));
+                Mono<List<SessionView.TextAnswer>> texts = openEnded ? store.textAnswers(c.code, pushId)
+                        : Mono.just(List.of());
+                return texts.flatMap(t -> {
+                    Map<String, Object> revealed = map(PUSH_ID, pushId);
+                    revealed.putAll(revealed(q, t));
+                    return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(), revealed);
+                });
             });
         });
+    }
+
+    /**
+     * What the PC revealed: the correct options of a graded question, or the answers of an open-ended one (oldest
+     * first, text only: learners see what was said, not who said it).
+     */
+    private static Map<String, Object> revealed(Question q, List<SessionView.TextAnswer> texts) {
+        return Responders.openEnded(q) ? map(Responders.ANSWERS, Responders.anonymous(texts))
+                : map(CORRECT_OPTION_IDS, q.correctOptionIds());
     }
 
     /** NOT_LIVE if the room is not running, else NOT_CURRENT_QUESTION. */
@@ -779,7 +787,7 @@ public class SessionManager {
 
     /**
      * SINGLE: exactly one option id; MULTI: one or more distinct option ids; TEXT: not blank, at most maxChars;
-     * WORD_CLOUD: 1-3 words of 1-maxChars characters, lower-cased and trimmed.
+     * WORD_CLOUD: 1-3 words of 1-maxChars characters, as typed (spaces tidied, {@link Words#tidy}).
      */
     static boolean validAnswer(Question q, JsonNode a, List<String> choice, List<String> words) {
         switch (q.type()) {
@@ -796,7 +804,7 @@ public class SessionManager {
             }
             default -> {
                 int max = q.maxChars() == null ? WORD_MAX_CHARS : q.maxChars();
-                a.path("words").forEach(n -> words.add(n.asText("").trim().toLowerCase()));
+                a.path("words").forEach(n -> words.add(Words.tidy(n.asText(""))));
                 return !words.isEmpty() && words.size() <= MAX_WORDS
                         && words.stream().noneMatch(w -> w.isEmpty() || w.length() > max);
             }

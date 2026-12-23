@@ -114,7 +114,8 @@ successful close wins across pods.
 - `STOP_ANSWERS` closes the current question. `RESUME_ANSWERS` can reopen the same push.
 - `SHOW_RESULTS` broadcasts counts to everyone. Choice counts are keyed by option ID; multi-choice counts may add
   up to more than the total number of respondents.
-- `REVEAL_ANSWER` is allowed only for a graded choice question and then broadcasts its correct option IDs.
+- `REVEAL_ANSWER` is allowed for a graded choice question (broadcasts its correct option IDs) and for an open-ended
+  question (broadcasts its answers so far, text only, without names).
 - Pushing the next question closes an open previous question and broadcasts `ANSWERS_STOPPED` with reason
   `NEXT_QUESTION`.
 - A recorded text response is sent live to coordinators through `LIVE_TEXT_ANSWERS`.

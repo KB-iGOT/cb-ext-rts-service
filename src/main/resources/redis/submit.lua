@@ -9,7 +9,13 @@ if redis.call('HSETNX', KEYS[2], ARGV[2], ARGV[5]) == 0 then return 'ALREADY_ANS
 redis.call('HINCRBY', KEYS[3], 'total', 1)
 for c in string.gmatch(ARGV[6], '[^\31]+') do redis.call('HINCRBY', KEYS[3], 'c:' .. c, 1) end
 if ARGV[7] ~= '' then
-  for w in string.gmatch(ARGV[7], '[^\31]+') do redis.call('ZINCRBY', KEYS[4], 1, w) end
+  -- key, as written, key, as written, ...: count by key, show the word as first written (w:{key} in the counts hash)
+  local parts = {}
+  for p in string.gmatch(ARGV[7], '[^\31]+') do parts[#parts + 1] = p end
+  for i = 1, #parts - 1, 2 do
+    redis.call('ZINCRBY', KEYS[4], 1, parts[i])
+    redis.call('HSETNX', KEYS[3], 'w:' .. parts[i], parts[i + 1])
+  end
   redis.call('PEXPIRE', KEYS[4], ARGV[9])
 end
 if ARGV[8] ~= '' then

@@ -58,7 +58,7 @@ class RedisKeysTest {
             Map.entry("mark-closed", "834ed8d2bdfa9863ef804234796eff8029a8fb30"),
             Map.entry("reopen", "f17e904bceb304c0d385b5ba30e7a7a7a2b77edc"),
             Map.entry("mark", "a4b3282f7863b975f15261638aa8b609dc093e9d"),
-            Map.entry("submit", "a4259d8e91d0759d1c02a30bfdfe4ff84e269719"),
+            Map.entry("submit", "6f46a441ed769039c96e4589d7ddb75fd203879f"),
             Map.entry("join", "62840488a60fbfec7f4e106b36b3bca8c08a4a4b"),
             Map.entry("leave", "e7f1d0e64a096042573052a17cde4c06b5f94c64"),
             Map.entry("take-paused", "8b9bdeb7f1d72c445f250c9b2a093e6e167aefc7"),
