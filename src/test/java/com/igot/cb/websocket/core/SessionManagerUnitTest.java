@@ -353,7 +353,7 @@ class SessionManagerUnitTest {
         Socket asha = learner("u1");
         send(asha, "SUBMIT_ANSWER", Map.of("pushId", "P-2", "words", List.of(" Seva ")));
         JsonNode d = publishedData("ANSWER_RECEIVED");
-        assertEquals("seva", d.at("/words/0").asText());
+        assertEquals("Seva", d.at("/words/0").asText(), "as typed, spaces tidied");
         assertTrue(d.path("choice").isMissingNode());
 
         Question text = new Question("QT", "TEXT", "POLL", "Why?", null, null, 100);
@@ -415,7 +415,7 @@ class SessionManagerUnitTest {
     }
 
     @Test
-    void showResultsOfAnOpenEndedQuestionGivesEveryoneTheAnswersWithoutNames() throws Exception {
+    void revealOfAnOpenEndedQuestionGivesEveryoneTheAnswersWithoutNames() throws Exception {
         Question text = new Question("QT", "TEXT", "POLL", "Why?", null, null, 100);
         PushView p = new PushView("P-3", text, true, null, false, false);
         when(store.view(CODE)).thenReturn(Mono.just(live(p)));
@@ -424,17 +424,26 @@ class SessionManagerUnitTest {
                 new TextAnswer("u2", "Ravi", "Serve"))));
         Socket pc = pc();
         send(pc, "SHOW_RESULTS", Map.of("pushId", "P-3"));
-        JsonNode shown = publishedData("RESULTS_SHOWN");
-        assertEquals("[{\"text\":\"Listen first\"},{\"text\":\"Serve\"}]", shown.path("answers").toString(),
-                "oldest first, the text only");
-        assertEquals(2, shown.path("total").asInt());
+        assertTrue(publishedData("RESULTS_SHOWN").path("answers").isMissingNode(), "Show results: the count only");
 
-        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, false))));
+        send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-3"));
+        assertEquals("P-3", pc.event("REVEAL_ANSWER_RESULT").at("/data/pushId").asText());
+        JsonNode revealed = publishedData("ANSWER_REVEALED");
+        assertEquals("[{\"text\":\"Listen first\"},{\"text\":\"Serve\"}]", revealed.path("answers").toString(),
+                "oldest first, the text only");
+        assertTrue(revealed.path("correctOptionIds").isMissingNode());
+
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, true))));
         Socket asha = learner("u1");
         manager.onJoined(asha.conn).block(Duration.ofSeconds(5));
         JsonNode cp = asha.event("SESSION_STATE").at("/data/currentPush");
-        assertEquals("Serve", cp.at("/results/answers/1/text").asText(), "after a refresh too");
-        assertTrue(cp.at("/results/answers/0/name").isMissingNode());
+        assertEquals("Serve", cp.at("/answers/1/text").asText(), "after a refresh too");
+        assertTrue(cp.at("/answers/0/name").isMissingNode());
+
+        Question poll = new Question("QP", "SINGLE", "POLL", "Pick", multi().options(), null, null);
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-4", poll, true, null, false, false))));
+        send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-4"));
+        assertEquals("NOT_GRADED", pc.event("REVEAL_ANSWER_RESULT").at("/error/code").asText(), "a poll has none");
     }
 
     // ---------------------------------------------------------------- start, end, PC back

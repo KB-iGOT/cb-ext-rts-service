@@ -280,7 +280,7 @@ public class RedisSessionStore implements SessionStore {
     public Mono<String> submit(String code, String pushId, String questionId, String userId, String name,
             List<String> choice, List<String> words, String text, String response, long now, long graceMs) {
         String choices = choice == null ? "" : String.join(SEPARATOR, choice);
-        String w = words == null ? "" : String.join(SEPARATOR, words);
+        String w = words == null ? "" : Words.forCount(words, SEPARATOR);
         String t;
         try {
             t = text == null ? "" : mapper.writeValueAsString(new TextAnswer(userId, name, text));
@@ -334,7 +334,8 @@ public class RedisSessionStore implements SessionStore {
                     .reverseRangeWithScores(RedisKeys.pushWords(code, pushId), Range.closed(0L, (long) Results.TOP_WORDS - 1))
                     .map(t -> List.<Object>of(t.getValue(), t.getScore().longValue()))
                     .collectList().publishOn(worker))
-                    .map(t -> Results.words(pushId, Long.parseLong(t.getT1().getOrDefault("total", "0")), t.getT2()));
+                    .map(t -> Results.words(pushId, Long.parseLong(t.getT1().getOrDefault("total", "0")),
+                            Words.shown(t.getT2(), t.getT1())));
         }
         return counts.map(h -> Results.text(pushId, Long.parseLong(h.getOrDefault("total", "0"))));
     }

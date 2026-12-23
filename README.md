@@ -17,7 +17,7 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 | PC pushes a question (optional timer) | `PUSH_QUESTION` → learners get `QUESTION_PUSHED` (no correct answer); the PC gets `PUSH_DELIVERY {delivered, failed}` 2 s later |
 | Learner answers | `SUBMIT_ANSWER` → `RECORDED`, or `NOT_RECORDED` with `ANSWERS_STOPPED`, `ALREADY_ANSWERED`, `INVALID_ANSWER`, `NOT_CURRENT_QUESTION`, `NO_ACTIVE_QUESTION` |
 | PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text; `ANSWER_RECEIVED {userId, name, answeredOn, choice, choiceLabels / words, isCorrect}` per answer (PC's controls only) for the "Who responded" panel; after a refresh `currentPush.responderGroups`: Correct / Incorrect for graded multiple choice, by option for the other choice questions |
-| PC controls | `STOP_ANSWERS`, `RESUME_ANSWERS`, `SHOW_RESULTS`, `REVEAL_ANSWER` (graded only) |
+| PC controls | `STOP_ANSWERS`, `RESUME_ANSWERS`, `SHOW_RESULTS`, `REVEAL_ANSWER` (graded: correct options; open-ended: the answers, without names) |
 | Learner joins a running survey | PC gets `PARTICIPANT_JOINED {userId, name, pod, connected}` (learners who joined while WAITING are counted in the PC's `SESSION_STATE.connected`) |
 | Learner leaves or drops | PC gets `PARTICIPANT_LEFT {reason: LEFT / CONNECTION_LOST}` |
 | PC's network drops | survey `PAUSED`, learners get `COORDINATOR_AWAY`; PC reconnects → `COORDINATOR_BACK`; no return within `rts.room.pc-wait-timeout` → ended |

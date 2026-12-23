@@ -200,14 +200,9 @@ final class Responders {
         return OPEN_ENDED.equals(q.type());
     }
 
-    /**
-     * The shown results of an open-ended question with its answers, oldest first, as everyone sees them: the text only,
-     * not who wrote it ({pushId, total, answers: [{text}]}).
-     */
-    static Map<String, Object> withAnswers(Map<String, Object> results, List<SessionView.TextAnswer> texts) {
-        Map<String, Object> m = new LinkedHashMap<>(results);
-        m.put(ANSWERS, texts.stream().map(t -> Map.<String, Object>of(TEXT, t.text())).toList());
-        return m;
+    /** The answers of an open-ended question as everyone sees them once revealed: [{text}], no names. */
+    static List<Map<String, Object>> anonymous(List<SessionView.TextAnswer> texts) {
+        return texts.stream().map(t -> Map.<String, Object>of(TEXT, t.text())).toList();
     }
 
     /** A, B, … for the options in order. */

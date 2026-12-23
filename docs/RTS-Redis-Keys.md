@@ -204,9 +204,9 @@ The `questions` copy is what the PC's question history shows after a refresh (on
 ```
 ~ rts:{rk}:room  {…, pushCount=2, pushId=P-2, qid=Q2, q={…Q2…}, open=1, endsAt=, shown=0, revealed=0}
 ~ rts:{rk}:questions  {…Q1 fields…, Q2:state=OPEN, Q2:type=WORD_CLOUD, Q2:mode=POLL, Q2:pushSeq=1, Q2:pushId=P-2, …}
-+ rts:{rk}:P-2:cnt    {dlv=1, total=1}
-+ rts:{rk}:P-2:words  zset  [fun=1, great=1]           (normalised words -> count; top words shown)
-+ rts:{rk}:q:Q2:resp  {u-asha={"answer":{"words":["great","fun"]},"isCorrect":null,…}}
++ rts:{rk}:P-2:cnt    {dlv=1, total=1, w:great=Great, w:fun=fun}   (w:{key} = the word as first written)
++ rts:{rk}:P-2:words  zset  [fun=1, great=1]           (key -> count: case and extra spaces ignored; top words shown)
++ rts:{rk}:q:Q2:resp  {u-asha={"answer":{"words":["Great","fun"]},"isCorrect":null,…}}
 ```
 
 ## 12. Next push closes the open question; open-ended question (Q3) and an answer

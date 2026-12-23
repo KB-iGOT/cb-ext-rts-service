@@ -194,7 +194,7 @@ coordinator does not return within `rts.room.pc-wait-timeout`, the session ends 
 | `STOP_ANSWERS` | Coordinator | Close the current question's answers. |
 | `RESUME_ANSWERS` | Coordinator | Reopen answers for the current push. |
 | `SHOW_RESULTS` | Coordinator | Mark results shown and broadcast them. |
-| `REVEAL_ANSWER` | Coordinator | Reveal correct option IDs for a graded question. |
+| `REVEAL_ANSWER` | Coordinator | Reveal correct option IDs for a graded question, or the answers (without names) of an open-ended question. |
 | `END_SESSION` | Coordinator | End the room. |
 | `SUBMIT_ANSWER` | Participant | Submit one answer for the current question. |
 | `LEAVE` | Coordinator or participant | Cleanly close this socket; last coordinator control socket leaving ends the room. |
@@ -279,8 +279,10 @@ The service responds with `RESUME_ANSWERS_RESULT` and broadcasts `ANSWERS_RESUME
 ```
 
 Both require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data.
-`REVEAL_ANSWER` also requires a live room and a graded question; it broadcasts
-`ANSWER_REVEALED` with `pushId` and `correctOptionIds`. A non-graded question returns `NOT_GRADED`.
+`REVEAL_ANSWER` also requires a live room and a graded or open-ended question. Graded: it broadcasts
+`ANSWER_REVEALED` with `pushId` and `correctOptionIds`. Open-ended: it broadcasts `ANSWER_REVEALED` with `pushId`
+and `answers: [{text}]`, every answer so far, oldest first, without the learners' names; a learner who reconnects
+afterwards gets the same list as `currentPush.answers`. Polls and word clouds return `NOT_GRADED`.
 
 ### 5.5 `END_SESSION`
 
@@ -306,7 +308,7 @@ option IDs, not indexes:
 | `SINGLE` | `pushId`, `choice: ["o2"]` | Exactly one known option ID. |
 | `MULTI` | `pushId`, `choice: ["o1","o2"]` | One or more distinct known option IDs. |
 | `TEXT` | `pushId`, `text: "..."` | Trimmed, non-empty, within question `maxChars`. |
-| `WORD_CLOUD` | `pushId`, `words: ["growth","learning"]` | 1–3 trimmed words, each within question `maxChars`; stored lower-case. |
+| `WORD_CLOUD` | `pushId`, `words: ["growth","learning"]` | 1–3 words, each within question `maxChars`; kept as typed (outer spaces removed, inner runs of spaces made one). |
 
 A successful result has `status: "RECORDED"`. A failed submit has `status: "NOT_RECORDED"` and one of:
 
@@ -354,7 +356,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
-| `ANSWER_REVEALED` | Everyone | Coordinator exposed correct option IDs. |
+| `ANSWER_REVEALED` | Everyone | Coordinator exposed correct option IDs (graded) or the answers without names (open-ended). |
 | `COORDINATOR_AWAY` | Participants | Last coordinator control socket lost; room paused. |
 | `COORDINATOR_BACK` | Participants | Coordinator reconnect resumed the paused room. |
 | `SESSION_ENDED` | Everyone | Room ended; sockets are then closed. |
@@ -456,8 +458,8 @@ authoritative and disable answer submission even if the current question's `answ
 | Type | Payload data |
 |---|---|
 | `SINGLE` / `MULTI` | `{"pushId":"P-1","total":143,"counts":{"o1":12,"o2":98}}` |
-| `WORD_CLOUD` | `{"pushId":"P-2","total":120,"top":[["growth",41],["learning",33]]}` (at most 30 top words) |
-| `TEXT` | `{"pushId":"P-3","total":88}` while answering (`LIVE_RESULTS`); individual text values are delivered separately to coordinators. Once shown (`RESULTS_SHOWN`, `currentPush.results`) also `"answers":[{"text":"Listen first"},{"text":"Serve with humility"}]`: every answer so far, oldest first, without the learners' names. |
+| `WORD_CLOUD` | `{"pushId":"P-2","total":120,"top":[["Growth",41],["learning",33]]}` (at most 30 top words). Counted as in the reports: case and extra spaces ignored, each word once per learner, shown as first written ("Growth", "growth" and " GROWTH " are one word, shown as "Growth" if that came first). |
+| `TEXT` | `{"pushId":"P-3","total":88}`; individual text values are delivered separately to coordinators, and to everyone (without names) on `REVEAL_ANSWER`. |
 
 Choice counts are keyed by option ID. In a multi-choice question, the sum of option counts may exceed `total`.
 
@@ -473,7 +475,7 @@ Choice counts are keyed by option ID. In a multi-choice question, the sum of opt
 | `FORBIDDEN` | Request result | Sender role/view cannot perform this request. |
 | `NOT_LIVE` | Request result | Operation requires a live room. |
 | `NOT_CURRENT_QUESTION` | Request result | Push ID does not identify the current question. |
-| `NOT_GRADED` | `REVEAL_ANSWER_RESULT` | Current question has no correct answer. |
+| `NOT_GRADED` | `REVEAL_ANSWER_RESULT` | Current question is a poll or word cloud: nothing to reveal. |
 | `INVALID_ANSWER` | `SUBMIT_ANSWER_RESULT` | Invalid/missing answer data. |
 | `NO_ACTIVE_QUESTION` | `SUBMIT_ANSWER_RESULT` | No question has been pushed. |
 | `ALREADY_ANSWERED` | `SUBMIT_ANSWER_RESULT` | Learner already answered this question ID. |
