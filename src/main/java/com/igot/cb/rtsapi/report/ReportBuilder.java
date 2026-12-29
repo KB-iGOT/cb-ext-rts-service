@@ -34,6 +34,8 @@ import org.slf4j.LoggerFactory;
  * row for an open-ended question; Share % = responses of the row ÷ learners who answered the question (for a word
  * cloud: ÷ all words given), rounded.</li>
  * </ul>
+ * Question and option text in plain text: the editor's HTML tags and entities taken out ({@link PlainText}); the JSON
+ * keeps them as saved, for the portal to show.
  * UTF-8 with a BOM (written first, rows encoded straight after it), so Excel shows Hindi and other scripts
  * correctly. Cells that a spreadsheet would run as a formula (starting with = + - @) are prefixed with ' (learners'
  * answers and names are free text).
@@ -65,6 +67,11 @@ public final class ReportBuilder {
 
     /** One option of a choice question: label = its text, else its image URL, else its id (for the CSVs). */
     public record Option(String id, String label, String text, String imageUrl) {
+
+        /** The label as the CSVs show it: plain text, without the editor's HTML. */
+        String csvLabel() {
+            return PlainText.of(label);
+        }
     }
 
     /**
@@ -73,6 +80,11 @@ public final class ReportBuilder {
      */
     public record Question(int no, UUID questionId, QuestionType type, String mode, String text, String imageUrl,
             List<Option> options, Set<String> correctOptionIds) {
+
+        /** The text as the CSVs show it: plain text, without the editor's HTML (the JSON keeps it as saved). */
+        String csvText() {
+            return PlainText.of(text);
+        }
 
         /** A, B, … in deck order (the id itself if it is not one of the options). */
         String letter(String optionId) {
@@ -118,7 +130,7 @@ public final class ReportBuilder {
         for (Parsed p : rows) {
             Question q = p.question();
             Answer a = p.answer();
-            csv.row(run.programName(), run.programId(), run.batchId(), a.userId(), a.name(), q.no(), q.text(),
+            csv.row(run.programName(), run.programId(), run.batchId(), a.userId(), a.name(), q.no(), q.csvText(),
                     typeLabel(q.type()), modeLabel(q.mode()), responseText(q, p), correctText(q, p),
                     timestamp(a.answeredOn()));
         }
@@ -138,7 +150,7 @@ public final class ReportBuilder {
             switch (q.type()) {
                 case SINGLE, MULTI -> optionRows(csv, run, q, given, responses);
                 case WORD_CLOUD -> wordRows(csv, run, q, given);
-                case TEXT -> csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()),
+                case TEXT -> csv.row(run.batchId(), q.no(), q.csvText(), typeLabel(q.type()), modeLabel(q.mode()),
                         FREE_TEXT_ROW, responses, responses > 0 ? 100 : 0, "");
             }
         }
@@ -153,7 +165,7 @@ public final class ReportBuilder {
         boolean graded = graded(q);
         for (Option o : options) {
             int count = counts.getOrDefault(o.id(), 0);
-            csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()), o.label(), count,
+            csv.row(run.batchId(), q.no(), q.csvText(), typeLabel(q.type()), modeLabel(q.mode()), o.csvLabel(), count,
                     share(count, responses), graded ? (q.correctOptionIds().contains(o.id()) ? YES : NO) : "");
         }
     }
@@ -166,11 +178,11 @@ public final class ReportBuilder {
     private void wordRows(Csv csv, Run run, Question q, List<Parsed> given) {
         WordCounts w = wordCounts(given);
         if (w.total() == 0) {
-            csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()), NO_RESPONSES_ROW, 0,
+            csv.row(run.batchId(), q.no(), q.csvText(), typeLabel(q.type()), modeLabel(q.mode()), NO_RESPONSES_ROW, 0,
                     0, "");
             return;
         }
-        w.sorted().forEach(e -> csv.row(run.batchId(), q.no(), q.text(), typeLabel(q.type()), modeLabel(q.mode()),
+        w.sorted().forEach(e -> csv.row(run.batchId(), q.no(), q.csvText(), typeLabel(q.type()), modeLabel(q.mode()),
                 w.shown().get(e.getKey()), e.getValue(), share(e.getValue(), w.total()), ""));
     }
 
@@ -454,7 +466,7 @@ public final class ReportBuilder {
         return switch (q.type()) {
             case SINGLE, MULTI -> {
                 Map<String, String> labels = new HashMap<>();
-                q.options().forEach(o -> labels.put(o.id(), o.label()));
+                q.options().forEach(o -> labels.put(o.id(), o.csvLabel()));
                 yield String.join(MULTI_SEPARATOR, p.choice().stream().map(id -> labels.getOrDefault(id, id)).toList());
             }
             case WORD_CLOUD -> String.join(MULTI_SEPARATOR, p.words());

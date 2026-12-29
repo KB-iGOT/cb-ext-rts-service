@@ -74,6 +74,28 @@ class ReportBuilderTest {
     }
 
     @Test
+    void theCsvFilesShowTheEditorsHtmlAsPlainTextAndTheJsonKeepsIt() {
+        // KB-16810: question and option text as the content portal's editor saves them
+        Question html = new Question(1, Q1, QuestionType.SINGLE, "POLL",
+                "<p>According to you, which areas require <strong>greater</strong> improvement?</p>", null,
+                List.of(option("o1", "<p>Better utilization of digital technology &amp; online services.</p>"),
+                        option("o2", "<p>Training</p>")), Set.of());
+        List<Answer> a = List.of(new Answer(Q1, "u1", "Asha", "{\"choice\":[\"o1\"]}", null, T0));
+        Run run = new Run("Program", "do_100", "b1");
+        String respondents = lines(BUILDER.respondentsCsv(run, List.of(html), a)).get(1);
+        assertTrue(respondents.contains(",\"According to you, which areas require greater improvement?\","),
+                respondents);
+        assertTrue(respondents.contains(",Better utilization of digital technology & online services.,"), respondents);
+        assertFalse(respondents.contains("<"), respondents);
+        List<String> results = lines(BUILDER.questionResultsCsv(run, List.of(html), a));
+        assertTrue(results.get(1).contains(",Better utilization of digital technology & online services.,1,100,"),
+                results.get(1));
+        assertTrue(results.get(2).contains(",Training,0,0,"), results.get(2));
+        assertEquals(html.text(), BUILDER.summary(List.of(html), a, Instant::toString).get(0).get("text"),
+                "the Reports tab JSON keeps the HTML for the portal to show");
+    }
+
+    @Test
     void respondentsHaveTheSampleColumnsOneRowPerLearnerPerQuestionInQuestionThenTimeOrder() {
         List<String> l = lines(BUILDER.respondentsCsv(RUN, QUESTIONS, answers()));
         assertEquals("Program Name,Program ID,Batch ID,User ID,Participant,Q no,Question,Type,Mode,Response,"
