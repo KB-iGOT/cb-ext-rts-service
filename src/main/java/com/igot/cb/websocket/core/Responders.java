@@ -205,6 +205,13 @@ final class Responders {
         return texts.stream().map(t -> Map.<String, Object>of(TEXT, t.text())).toList();
     }
 
+    /** Shown results of a revealed open-ended question with its answers: {pushId, total, answers: [{text}]}. */
+    static Map<String, Object> withAnswers(Map<String, Object> results, List<SessionView.TextAnswer> texts) {
+        Map<String, Object> m = new LinkedHashMap<>(results);
+        m.put(ANSWERS, anonymous(texts));
+        return m;
+    }
+
     /** A, B, … for the options in order. */
     static String label(int index) {
         return index < 26 ? String.valueOf((char) ('A' + index)) : String.valueOf(index + 1);

@@ -234,13 +234,15 @@ class RoomRulesTest {
     @Test
     void questionValidation() throws Exception {
         Client pc = started(run + "V");
+        String[] twentyOne = new String[21];
+        java.util.Arrays.setAll(twentyOne, i -> String.valueOf(i + 1));
         Map<String, Object> nine = Map.of("questionId", "Q9", "type", "SINGLE", "text", "Too many",
-                "options", opts("1", "2", "3", "4", "5", "6", "7", "8", "9"));
+                "options", opts(twentyOne));
         Map<String, Object> pollWithAnswer = Map.of("questionId", "Q8", "type", "SINGLE", "mode", "POLL",
                 "text", "?", "options", opts("A", "B"), "correctOptionIds", List.of("o1"));
         Map<String, Object> singleTwoCorrect = Map.of("questionId", "Q7", "type", "SINGLE", "text", "?",
                 "options", opts("A", "B"), "correctOptionIds", List.of("o1", "o2"));
-        Map<String, Object> longText = Map.of("questionId", "Q6", "type", "TEXT", "text", "?", "maxChars", 181);
+        Map<String, Object> longText = Map.of("questionId", "Q6", "type", "TEXT", "text", "?", "maxChars", 301);
         Map<String, Object> noId = Map.of("type", "TEXT", "text", "?");
         for (Map<String, Object> q : List.of(nine, pollWithAnswer, singleTwoCorrect, longText, noId)) {
             pc.send("PUSH_QUESTION", Map.of("question", q));

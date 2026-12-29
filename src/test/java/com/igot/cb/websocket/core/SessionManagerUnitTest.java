@@ -2,6 +2,7 @@ package com.igot.cb.websocket.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -433,17 +434,54 @@ class SessionManagerUnitTest {
                 "oldest first, the text only");
         assertTrue(revealed.path("correctOptionIds").isMissingNode());
 
+        // results shown before the reveal: the reveal sends them again, now with the answers
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, false))));
+        send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-3"));
+        assertEquals("Serve", publishedData("RESULTS_SHOWN").at("/answers/1/text").asText());
+        assertEquals(2, publishedData("RESULTS_SHOWN").path("total").asInt());
+
+        // revealed before the results are shown: the results carry the answers
+        published.clear();
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, false, true))));
+        send(pc, "SHOW_RESULTS", Map.of("pushId", "P-3"));
+        assertEquals("Listen first", publishedData("RESULTS_SHOWN").at("/answers/0/text").asText());
+
         when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, true))));
         Socket asha = learner("u1");
         manager.onJoined(asha.conn).block(Duration.ofSeconds(5));
         JsonNode cp = asha.event("SESSION_STATE").at("/data/currentPush");
         assertEquals("Serve", cp.at("/answers/1/text").asText(), "after a refresh too");
+        assertEquals("Serve", cp.at("/results/answers/1/text").asText());
         assertTrue(cp.at("/answers/0/name").isMissingNode());
 
         Question poll = new Question("QP", "SINGLE", "POLL", "Pick", multi().options(), null, null);
         when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-4", poll, true, null, false, false))));
         send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-4"));
         assertEquals("NOT_GRADED", pc.event("REVEAL_ANSWER_RESULT").at("/error/code").asText(), "a poll has none");
+    }
+
+    @Test
+    void pushedQuestionsTake2To20OptionsAndOpenEndedUpTo300Characters() {
+        java.util.function.IntFunction<JsonNode> choice = n -> {
+            List<Map<String, String>> opts = new java.util.ArrayList<>();
+            for (int i = 1; i <= n; i++) {
+                opts.add(Map.of("id", "o" + i, "text", "Option " + i));
+            }
+            return MAPPER.valueToTree(Map.of("type", "MULTI", "mode", "POLL", "text", "Pick", "options", opts));
+        };
+        assertNull(SessionManager.validateQuestion(choice.apply(20)));
+        assertEquals("Choice questions need 2-20 options", SessionManager.validateQuestion(choice.apply(21)));
+        assertEquals("Choice questions need 2-20 options", SessionManager.validateQuestion(choice.apply(1)));
+        assertNull(SessionManager.validateQuestion(MAPPER.valueToTree(Map.of("type", "TEXT", "text", "Why?",
+                "maxChars", 300))));
+        assertEquals("maxChars must be 1-300", SessionManager.validateQuestion(MAPPER.valueToTree(
+                Map.of("type", "TEXT", "text", "Why?", "maxChars", 301))));
+
+        Question text = new Question("QT", "TEXT", "POLL", "Why?", null, null, null);
+        assertTrue(SessionManager.validAnswer(text, MAPPER.valueToTree(Map.of("text", "x".repeat(300))),
+                new java.util.ArrayList<>(), new java.util.ArrayList<>()), "no maxChars: up to 300");
+        assertFalse(SessionManager.validAnswer(text, MAPPER.valueToTree(Map.of("text", "x".repeat(301))),
+                new java.util.ArrayList<>(), new java.util.ArrayList<>()));
     }
 
     // ---------------------------------------------------------------- start, end, PC back

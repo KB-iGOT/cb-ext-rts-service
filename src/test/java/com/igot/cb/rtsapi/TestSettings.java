@@ -39,7 +39,7 @@ public final class TestSettings {
                         Duration.ofSeconds(1), 1 << 20),
                 new RtsApiSettings.Elasticsearch("http://localhost:1", "rts_question_group", "", "",
                         Duration.ofSeconds(1), 0),
-                new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 8, 500, Map.of("TEXT", 100, "WORD_CLOUD", 20), 3,
+                new RtsApiSettings.Limits(200, 1000, 10, 1000, 2, 20, 500, Map.of("TEXT", 300, "WORD_CLOUD", 20), 3,
                         65536, 10),
                 new RtsApiSettings.RateLimit(writesPerMinute),
                 new RtsApiSettings.Images(imageDomains, 2048), null, null);

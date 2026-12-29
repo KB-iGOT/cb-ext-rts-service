@@ -73,7 +73,7 @@ class QuestionGroupValidatorTest {
         assertNull(g.description(), "blank description is dropped");
         assertEquals("Pick", g.questions().get(0).text());
         assertEquals(List.of(), g.questions().get(0).correctOptionIds(), "POLL has no correct options");
-        assertEquals(100, g.questions().get(1).maxChars(), "TEXT default = backend max");
+        assertEquals(300, g.questions().get(1).maxChars(), "TEXT default = backend max");
         assertEquals(5, g.questions().get(2).maxChars());
         assertEquals(QuestionType.WORD_CLOUD, g.questions().get(2).type());
     }
@@ -155,10 +155,10 @@ class QuestionGroupValidatorTest {
     @Test
     void optionCount() {
         assertTrue(error(request(List.of(q("MULTI", "POLL", "Q", options(1), null, null))))
-                .contains("options: 2-8"));
-        assertTrue(error(request(List.of(q("MULTI", "POLL", "Q", options(9), null, null))))
-                .contains("options: 2-8"));
-        validator.validateCreate(request(List.of(q("MULTI", "POLL", "Q", options(8), null, null))));
+                .contains("options: 2-20"));
+        assertTrue(error(request(List.of(q("MULTI", "POLL", "Q", options(21), null, null))))
+                .contains("options: 2-20"));
+        validator.validateCreate(request(List.of(q("MULTI", "POLL", "Q", options(20), null, null))));
     }
 
     @Test
@@ -200,11 +200,11 @@ class QuestionGroupValidatorTest {
         assertTrue(error(request(List.of(q("TEXT", "POLL", "Q", null, null, null)))).contains("mode"));
         assertTrue(error(request(List.of(q("TEXT", null, "Q", options(2), null, null)))).contains("options"));
         assertTrue(error(request(List.of(q("TEXT", null, "Q", null, List.of("o1"), null)))).contains("correctOptionIds"));
-        assertTrue(error(request(List.of(q("TEXT", null, "Q", null, null, 0)))).contains("maxChars: must be 1-100"));
-        assertTrue(error(request(List.of(q("TEXT", null, "Q", null, null, 101)))).contains("maxChars: must be 1-100"));
+        assertTrue(error(request(List.of(q("TEXT", null, "Q", null, null, 0)))).contains("maxChars: must be 1-300"));
+        assertTrue(error(request(List.of(q("TEXT", null, "Q", null, null, 301)))).contains("maxChars: must be 1-300"));
         assertTrue(error(request(List.of(q("WORD_CLOUD", null, "Q", null, null, 21)))).contains("1-20"));
         assertTrue(error(request(List.of(q("WORD_CLOUD", null, "Q", null, null, -5)))).contains("1-20"));
-        validator.validateCreate(request(List.of(q("TEXT", null, "Q", null, null, 100))));
+        validator.validateCreate(request(List.of(q("TEXT", null, "Q", null, null, 300))));
         validator.validateCreate(request(List.of(q("WORD_CLOUD", null, "Q", null, null, 20))));
     }
 
@@ -352,7 +352,7 @@ class QuestionGroupValidatorTest {
         assertEquals("New title", u.title());
         assertNull(u.description());
         assertEquals(2, u.questions().size());
-        assertEquals(100, u.questions().get(1).maxChars());
+        assertEquals(300, u.questions().get(1).maxChars());
     }
 
     @Test

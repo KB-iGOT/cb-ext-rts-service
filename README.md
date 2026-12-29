@@ -56,8 +56,8 @@ pass, and sockets never use cookies.
 
 - The room waits in WAITING (the lobby) until the PC sends `START_SESSION` (`rts.room.start-on-pc-join=false`); the
   PC sees learners arrive (`PARTICIPANT_JOINED`). An ENDED room never starts again (Run again is a copy of the group).
-- Questions as the deck API returns them: options `[{id, text, imageUrl}]` (2–8), `mode` GRADED (with
-  `correctOptionIds`) or POLL; open-ended up to 180 characters, word cloud 3 words of 20. Answers send option ids;
+- Questions as the deck API returns them: options `[{id, text, imageUrl}]` (2–20), `mode` GRADED (with
+  `correctOptionIds`) or POLL; open-ended up to 300 characters, word cloud 3 words of 20. Answers send option ids;
   results count per option id. One answer per learner per question, also when the PC shows it again (Prev).
 - No server timer: screens count down from `endsAt`; at 0 the PC's screen sends `STOP_ANSWERS {reason: TIMER}`
   (the first STOP closes it); answers later than `endsAt` + 2 s (`rts.room.late-answer-grace`) are refused.
@@ -113,7 +113,7 @@ Three APIs for the Reports tab, all `POST` with `{"request": {"programId", "batc
 |---|---|---|
 | `/rts/v1/live-interaction/report/summary` | – | The question cards (JSON): responses, % correct and incorrectCount, every option's label (A, B, …), count and %, every word, open-ended answers |
 | `/rts/v1/live-interaction/report/respondents` | `questionId`, `optionId`? or `word`? | "Who responded" (JSON): the learners of the question, option or word, with their answer; graded multiple choice in `responderGroups` Correct / Incorrect (with `correctLabels` and each learner's `choiceLabels`) |
-| `/rts/v1/live-interaction/report` | `reportType`: `RESPONDENTS` \| `QUESTION_RESULTS` | That CSV file (`text/csv`, attachment), layout of the sample reports (UTF-8 with BOM) |
+| `/rts/v1/live-interaction/report` | `reportType`: `RESPONDENTS` \| `QUESTION_RESULTS` | That CSV file (`text/csv`, attachment), layout of the sample reports (UTF-8 with BOM); question and option text as plain text (the editor's HTML tags and entities taken out) |
 
 - `rts_{batchId}_{rtsQuestionGroupId}_respondents.csv`: Program Name, Program ID, Batch ID, User ID, Participant,
   Q no, Question, Type, Mode, Response, Is correct, Timestamp. One row per learner per question (open-ended answers

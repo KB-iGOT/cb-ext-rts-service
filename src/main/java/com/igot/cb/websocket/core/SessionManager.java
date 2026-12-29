@@ -54,10 +54,13 @@ public class SessionManager {
 
     private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
     private static final Set<String> TYPES = Set.of("SINGLE", "MULTI", "TEXT", "WORD_CLOUD");
-    /** Limits from the Figma / Tech Design: 2-8 options, open-ended 180 characters, word cloud 3 words of 20. */
+    /**
+     * Question limits: 2-20 options, open-ended 300 characters, word cloud 3 words of 20. The same as
+     * rtsapi.limits.min-options / max-options / max-chars-by-type (the question group API): change both together.
+     */
     static final int MIN_OPTIONS = 2;
-    static final int MAX_OPTIONS = 8;
-    static final int TEXT_MAX_CHARS = 180;
+    static final int MAX_OPTIONS = 20;
+    static final int TEXT_MAX_CHARS = 300;
     static final int WORD_MAX_CHARS = 20;
     static final int MAX_WORDS = 3;
     static final String ALL = "ALL";
@@ -246,7 +249,7 @@ public class SessionManager {
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
         PushView p = v.running() ? v.current() : null;
-        Mono<Map<String, Object>> results = p != null && p.shown() ? store.results(c.code, p) : Mono.just(Map.of());
+        Mono<Map<String, Object>> results = p != null && p.shown() ? shownResults(c.code, p) : Mono.just(Map.of());
         Mono<List<SessionView.Participant>> participants = c.coordinator ? store.participants(c.code)
                 : Mono.just(List.of());
         // PC: the free-text answers so far; everyone once the PC revealed them
@@ -589,12 +592,24 @@ public class SessionManager {
                     return Mono.error(notCurrent(v));
                 }
                 PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
-                return store.results(c.code, shown).flatMap(results -> {
+                return shownResults(c.code, shown).flatMap(results -> {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
             });
         });
+    }
+
+    /**
+     * The results as shown to everyone (RESULTS_SHOWN, currentPush.results). An open-ended question the PC revealed
+     * also carries its answers, without names, so they show whether the PC revealed before or after showing results.
+     */
+    private Mono<Map<String, Object>> shownResults(String code, PushView p) {
+        Mono<Map<String, Object>> results = store.results(code, p);
+        if (!p.revealed() || !Responders.openEnded(p.question())) {
+            return results;
+        }
+        return results.zipWith(store.textAnswers(code, p.pushId()), Responders::withAnswers);
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {
@@ -622,7 +637,13 @@ public class SessionManager {
                 return texts.flatMap(t -> {
                     Map<String, Object> revealed = map(PUSH_ID, pushId);
                     revealed.putAll(revealed(q, t));
-                    return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(), revealed);
+                    Mono<Void> sent = publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(), revealed);
+                    if (!openEnded || !v.current().shown()) {
+                        return sent;
+                    }
+                    // results already shown: they now carry the answers too
+                    return sent.then(store.results(c.code, v.current()).flatMap(r ->
+                            publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), Responders.withAnswers(r, t))));
                 });
             });
         });
@@ -812,9 +833,9 @@ public class SessionManager {
     }
 
     /**
-     * The question as the deck API (#13) returns it: type and text; SINGLE / MULTI: 2-8 options {id, text, imageUrl}
+     * The question as the deck API (#13) returns it: type and text; SINGLE / MULTI: 2-20 options {id, text, imageUrl}
      * with unique ids; GRADED: correctOptionIds from those ids, exactly one for SINGLE; POLL: none. TEXT: maxChars
-     * 1-180; WORD_CLOUD: maxChars per word 1-20.
+     * 1-300; WORD_CLOUD: maxChars per word 1-20.
      */
     static String validateQuestion(JsonNode q) {
         String type = q.path("type").asText("");

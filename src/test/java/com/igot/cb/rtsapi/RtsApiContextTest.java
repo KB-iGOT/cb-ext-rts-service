@@ -56,7 +56,8 @@ class RtsApiContextTest {
                     assertThat(s.cassandra().keyspace()).isEqualTo("sunbird_courses");
                     assertThat(s.elasticsearch().index()).isEqualTo("rts_question_group");
                     assertThat(s.contentService().readPath()).isEqualTo("/content/v4/read/{id}");
-                    assertThat(s.limits().maxCharsByType()).containsEntry("TEXT", 100).containsEntry("WORD_CLOUD", 20);
+                    assertThat(s.limits().maxCharsByType()).containsEntry("TEXT", 300).containsEntry("WORD_CLOUD", 20);
+                    assertThat(s.limits().maxOptions()).isEqualTo(20);
                     assertThat(s.limits().maxQuestions()).isEqualTo(10);
                     assertThat(s.limits().maxRequestBytes()).isEqualTo(65536);
                     assertThat(s.rateLimit().writesPerMinute()).isEqualTo(60);
