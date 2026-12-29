@@ -162,6 +162,19 @@ class LiveInteractionConnectServiceTest {
     }
 
     @Test
+    void joinAsParticipantIsPassedOnToTheAccessCheck() {
+        accessAnswer = new SessionAccess.Access("PARTICIPANT", "LIVE", null);
+        Map<String, Object> result = service(JOIN_LINK, 120).connect(new LiveInteractionConnectRequest.Body("do_100",
+                "b1", "do_300", "g1", "JOIN", null, null, "participant"), "good", null).block();
+        assertEquals("PARTICIPANT", result.get(Constants.KEY_ROLE));
+        assertEquals("DECK", result.get(Constants.KEY_VIEW));
+        assertEquals("PARTICIPANT", asks.get(0).joinAs(), "any case");
+        assertTrue(asks.get(0).asLearner());
+        service(JOIN_LINK, 120).connect(request("JOIN", null, null), "good", null).block();
+        assertNull(asks.get(1).joinAs(), "not asked: as before");
+    }
+
+    @Test
     void badRequestsAreRejectedBeforeTheTokenIsChecked() {
         LiveInteractionConnectService service = service(JOIN_LINK, 120);
         List<LiveInteractionConnectRequest.Body> bad = List.of(
@@ -172,7 +185,11 @@ class LiveInteractionConnectServiceTest {
                 new LiveInteractionConnectRequest.Body(null, "b1", "do_300", "g1", null, null, null),
                 new LiveInteractionConnectRequest.Body("do_100", "b 1", "do_300", "g1", null, null, null),
                 new LiveInteractionConnectRequest.Body("do_100", "b1", null, "g1", null, null, null),
-                new LiveInteractionConnectRequest.Body("do_100", "b1", "do_300", "", null, null, null));
+                new LiveInteractionConnectRequest.Body("do_100", "b1", "do_300", "", null, null, null),
+                new LiveInteractionConnectRequest.Body("do_100", "b1", "do_300", "g1", "LAUNCH", null, null,
+                        "PARTICIPANT"),
+                new LiveInteractionConnectRequest.Body("do_100", "b1", "do_300", "g1", "JOIN", null, null,
+                        "COORDINATOR"));
 
         for (LiveInteractionConnectRequest.Body body : bad) {
             RtsError error = errorOf(service.connect(body, "good", null));

@@ -390,6 +390,30 @@ class SurveyFlowTest {
         assertEquals("Listen first", cp.at("/answers/0/text").asText());
     }
 
+    @Test
+    void theProgramCoordinatorAlsoTakesPartAsALearnerWithTheSameAccount() throws Exception {
+        String g = run + "S13";
+        Client pc = connect(g, "pc", "COORDINATOR");
+        // the same user from the learner portal (#14 JOIN with joinAs PARTICIPANT gives a PARTICIPANT pass)
+        Client pcAsLearner = connect(g, "pc", "PARTICIPANT");
+        assertEquals("PARTICIPANT", pcAsLearner.next("SESSION_STATE").at("/data/role").asText());
+        pc.send("START_SESSION", Map.of());
+        pcAsLearner.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QL", "type", "SINGLE", "mode", "POLL",
+                "text", "Ready?", "options", opts("Yes", "No"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        assertEquals(pushId, pcAsLearner.next("QUESTION_PUSHED").at("/data/pushId").asText());
+        pcAsLearner.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        assertEquals("RECORDED", pcAsLearner.next("SUBMIT_ANSWER_RESULT").path("status").asText());
+        assertEquals("pc", pc.next("ANSWER_RECEIVED").at("/data/userId").asText());
+
+        // closing the learner tab is a learner leaving: the room stays LIVE for the PC
+        pcAsLearner.close();
+        pc.next("PARTICIPANT_LEFT");
+        pc.send("STOP_ANSWERS", Map.of("pushId", pushId));
+        assertTrue(pc.next("STOP_ANSWERS_RESULT").path("error").isMissingNode(), "still live");
+    }
+
     /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */
     private Client connect(String code, String user, String role) {
         return connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", code, user, role, null));

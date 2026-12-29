@@ -37,7 +37,10 @@ Content-Type: application/json
 
 `action` is `LAUNCH` or `JOIN` (default `JOIN`); `view` is `DECK` or `STAGE` (default `DECK`). The identity comes
 from the token, not from caller-provided user ID, name, or role. The token can be supplied in
-`x-authenticated-user-token` or `Authorization`.
+`x-authenticated-user-token` or `Authorization`. The role follows who the caller is: a coordinator
+of the program gets `COORDINATOR`, anyone else `PARTICIPANT`. The learner portal sends `"joinAs": "PARTICIPANT"`
+(JOIN only; otherwise 400) so that a coordinator who is also enrolled in the batch takes part as a learner: the
+learner checks apply (enrolled, run LIVE, code when sent) and the pass is `PARTICIPANT` / `DECK`.
 
 The successful response uses the platform envelope. Its `result` contains:
 

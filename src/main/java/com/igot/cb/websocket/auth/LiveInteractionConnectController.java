@@ -26,9 +26,19 @@ import reactor.core.publisher.Mono;
 public class LiveInteractionConnectController {
 
     public record LiveInteractionConnectRequest(Body request) {
+        /**
+         * joinAs: optional, JOIN only. PARTICIPANT: join as a learner of the batch even when the caller is also a
+         * coordinator of the program (a Program Coordinator enrolled in their own batch, from the learner portal).
+         * Absent: the role follows who the caller is, as before.
+         */
         public record Body(String programId, String batchId, String sessionId,
                 @JsonProperty(Constants.KEY_GROUP_ID) String groupId, String action,
-                String view, String rtsCode) {
+                String view, String rtsCode, String joinAs) {
+
+            public Body(String programId, String batchId, String sessionId, String groupId, String action,
+                    String view, String rtsCode) {
+                this(programId, batchId, sessionId, groupId, action, view, rtsCode, null);
+            }
         }
     }
 

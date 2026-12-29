@@ -30,7 +30,8 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 The role is never taken from the client. Every socket opens the same way; there is no other mode:
 
 1. `POST /rtsapi/v1/program/{programId}/batch/{batchId}/session/{sessionId}/groups/{groupId}/validate` with
-   `{"request": {"action": "LAUNCH" | "JOIN", "view": "DECK" | "STAGE", "rtsCode": "…"}}` and the caller's token in
+   `{"request": {"action": "LAUNCH" | "JOIN", "view": "DECK" | "STAGE", "rtsCode": "…", "joinAs": "PARTICIPANT"?}}`
+   (`joinAs`: learner portal only, so a coordinator enrolled in the batch joins as a learner) and the caller's token in
    `x-authenticated-user-token` (portal: uiproxy adds it at `/apis/proxies/v8/rtsapi/v1/…`; app: Kong). **userId and
    name come from the Keycloak token** (RS256, checked with the realm key: the `/keys/` folder at
    `accesstoken.publickey.basepath`, `RTS_AUTH_JWT_PUBLIC_KEY` / `KEYCLOAK_PUBLIC_KEY`, or `RTS_AUTH_JWT_JWKS_URI`;

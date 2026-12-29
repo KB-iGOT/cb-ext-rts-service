@@ -68,14 +68,16 @@ public class LiveInteractionConnectService {
         String action = upperCaseOrDefault(request.action(), AuthStore.JOIN);
         String view = upperCaseOrDefault(request.view(), AuthStore.DECK);
         String rtsCode = request.rtsCode();
+        String joinAs = request.joinAs() == null ? null : request.joinAs().toUpperCase();
         RoomKeys.Ids roomIds = new RoomKeys.Ids(request.programId(), request.batchId(), request.sessionId(),
                 request.groupId());
-        if (!isValidRequest(roomIds, action, view, rtsCode)) {
+        if (!isValidRequest(roomIds, action, view, rtsCode) || !isValidJoinAs(action, joinAs)) {
             return Mono.error(new RtsError(ErrorCodes.INVALID_REQUEST, Constants.MSG_CONNECT_INVALID));
         }
         String bearerToken = toBearerToken(userToken, authorizationHeader);
+        SessionAccess.Ask ask = new SessionAccess.Ask(action, view, rtsCode, bearerToken, joinAs);
         return identityVerifier.verify(bearerToken)
-                .flatMap(user -> checkAccess(user, roomIds, action, view, rtsCode, bearerToken)
+                .flatMap(user -> checkAccess(user, roomIds, ask)
                         .flatMap(access -> access.isClosed()
                                 ? Mono.just(notLiveResult(user, roomIds, action, access))
                                 : issuePass(user, roomIds, view, action, access)))
@@ -98,6 +100,11 @@ public class LiveInteractionConnectService {
         return idsValid && ALLOWED_ACTIONS.contains(action) && rtsCodeValid && viewValid;
     }
 
+    /** joinAs: absent, or PARTICIPANT on a JOIN (a launch is always the coordinator's). */
+    private static boolean isValidJoinAs(String action, String joinAs) {
+        return joinAs == null || (AuthStore.PARTICIPANT.equals(joinAs) && AuthStore.JOIN.equals(action));
+    }
+
     private static boolean isValidId(String id) {
         return id != null && ID_PATTERN.matcher(id).matches();
     }
@@ -110,10 +117,9 @@ public class LiveInteractionConnectService {
 
     /** Rate limits, then batch / session / role checks; a wrong rtsCode is counted towards the lock. */
     private Mono<SessionAccess.Access> checkAccess(IdentityVerifier.Identity user, RoomKeys.Ids roomIds,
-            String action, String view, String rtsCode, String bearerToken) {
-        return checkRateLimits(user, roomIds, action, rtsCode)
-                .then(Mono.defer(() -> sessionAccess.check(user, roomIds,
-                        new SessionAccess.Ask(action, view, rtsCode, bearerToken))))
+            SessionAccess.Ask ask) {
+        return checkRateLimits(user, roomIds, ask.action(), ask.rtsCode())
+                .then(Mono.defer(() -> sessionAccess.check(user, roomIds, ask)))
                 .onErrorResume(RtsError.class, error -> ErrorCodes.INVALID_CODE.equals(error.code)
                         ? rateLimiter.recordWrongCode(user.userId(), roomIds.roomKey()).then(Mono.error(error))
                         : Mono.error(error));
