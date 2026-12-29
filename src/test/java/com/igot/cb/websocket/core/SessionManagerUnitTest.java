@@ -2,6 +2,7 @@ package com.igot.cb.websocket.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -444,6 +445,30 @@ class SessionManagerUnitTest {
         when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-4", poll, true, null, false, false))));
         send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-4"));
         assertEquals("NOT_GRADED", pc.event("REVEAL_ANSWER_RESULT").at("/error/code").asText(), "a poll has none");
+    }
+
+    @Test
+    void pushedQuestionsTake2To20OptionsAndOpenEndedUpTo300Characters() {
+        java.util.function.IntFunction<JsonNode> choice = n -> {
+            List<Map<String, String>> opts = new java.util.ArrayList<>();
+            for (int i = 1; i <= n; i++) {
+                opts.add(Map.of("id", "o" + i, "text", "Option " + i));
+            }
+            return MAPPER.valueToTree(Map.of("type", "MULTI", "mode", "POLL", "text", "Pick", "options", opts));
+        };
+        assertNull(SessionManager.validateQuestion(choice.apply(20)));
+        assertEquals("Choice questions need 2-20 options", SessionManager.validateQuestion(choice.apply(21)));
+        assertEquals("Choice questions need 2-20 options", SessionManager.validateQuestion(choice.apply(1)));
+        assertNull(SessionManager.validateQuestion(MAPPER.valueToTree(Map.of("type", "TEXT", "text", "Why?",
+                "maxChars", 300))));
+        assertEquals("maxChars must be 1-300", SessionManager.validateQuestion(MAPPER.valueToTree(
+                Map.of("type", "TEXT", "text", "Why?", "maxChars", 301))));
+
+        Question text = new Question("QT", "TEXT", "POLL", "Why?", null, null, null);
+        assertTrue(SessionManager.validAnswer(text, MAPPER.valueToTree(Map.of("text", "x".repeat(300))),
+                new java.util.ArrayList<>(), new java.util.ArrayList<>()), "no maxChars: up to 300");
+        assertFalse(SessionManager.validAnswer(text, MAPPER.valueToTree(Map.of("text", "x".repeat(301))),
+                new java.util.ArrayList<>(), new java.util.ArrayList<>()));
     }
 
     // ---------------------------------------------------------------- start, end, PC back

@@ -54,10 +54,13 @@ public class SessionManager {
 
     private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
     private static final Set<String> TYPES = Set.of("SINGLE", "MULTI", "TEXT", "WORD_CLOUD");
-    /** Limits from the Figma / Tech Design: 2-8 options, open-ended 180 characters, word cloud 3 words of 20. */
+    /**
+     * Question limits: 2-20 options, open-ended 300 characters, word cloud 3 words of 20. The same as
+     * rtsapi.limits.min-options / max-options / max-chars-by-type (the question group API): change both together.
+     */
     static final int MIN_OPTIONS = 2;
-    static final int MAX_OPTIONS = 8;
-    static final int TEXT_MAX_CHARS = 180;
+    static final int MAX_OPTIONS = 20;
+    static final int TEXT_MAX_CHARS = 300;
     static final int WORD_MAX_CHARS = 20;
     static final int MAX_WORDS = 3;
     static final String ALL = "ALL";
@@ -812,9 +815,9 @@ public class SessionManager {
     }
 
     /**
-     * The question as the deck API (#13) returns it: type and text; SINGLE / MULTI: 2-8 options {id, text, imageUrl}
+     * The question as the deck API (#13) returns it: type and text; SINGLE / MULTI: 2-20 options {id, text, imageUrl}
      * with unique ids; GRADED: correctOptionIds from those ids, exactly one for SINGLE; POLL: none. TEXT: maxChars
-     * 1-180; WORD_CLOUD: maxChars per word 1-20.
+     * 1-300; WORD_CLOUD: maxChars per word 1-20.
      */
     static String validateQuestion(JsonNode q) {
         String type = q.path("type").asText("");

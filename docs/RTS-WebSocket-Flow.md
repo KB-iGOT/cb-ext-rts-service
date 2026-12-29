@@ -94,7 +94,7 @@ When `rts.room.start-on-pc-join=true`, connecting a coordinator starts a room th
 
 The coordinator sends `PUSH_QUESTION`. The server validates and snapshots the question in Redis, assigns a
 room-scoped push ID (`P-1`, `P-2`, ...), and publishes `QUESTION_PUSHED` to participants. Supported types are
-`SINGLE`, `MULTI`, `TEXT`, and `WORD_CLOUD`. Choice options have stable IDs and must number 2–8. The correct option
+`SINGLE`, `MULTI`, `TEXT`, and `WORD_CLOUD`. Choice options have stable IDs and must number 2–20. The correct option
 IDs are withheld from participants until `REVEAL_ANSWER`.
 
 Participants send `SUBMIT_ANSWER` with the current `pushId`. A Redis script checks that the push is current, the

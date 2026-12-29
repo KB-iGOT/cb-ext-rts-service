@@ -56,8 +56,8 @@ pass, and sockets never use cookies.
 
 - The room waits in WAITING (the lobby) until the PC sends `START_SESSION` (`rts.room.start-on-pc-join=false`); the
   PC sees learners arrive (`PARTICIPANT_JOINED`). An ENDED room never starts again (Run again is a copy of the group).
-- Questions as the deck API returns them: options `[{id, text, imageUrl}]` (2–8), `mode` GRADED (with
-  `correctOptionIds`) or POLL; open-ended up to 180 characters, word cloud 3 words of 20. Answers send option ids;
+- Questions as the deck API returns them: options `[{id, text, imageUrl}]` (2–20), `mode` GRADED (with
+  `correctOptionIds`) or POLL; open-ended up to 300 characters, word cloud 3 words of 20. Answers send option ids;
   results count per option id. One answer per learner per question, also when the PC shows it again (Prev).
 - No server timer: screens count down from `endsAt`; at 0 the PC's screen sends `STOP_ANSWERS {reason: TIMER}`
   (the first STOP closes it); answers later than `endsAt` + 2 s (`rts.room.late-answer-grace`) are refused.

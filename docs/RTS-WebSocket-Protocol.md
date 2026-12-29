@@ -241,10 +241,10 @@ the current protocol fields are:
 |---|---|
 | `type` | `SINGLE`, `MULTI`, `TEXT`, or `WORD_CLOUD`. |
 | `text` | Required and non-blank. |
-| `options` | For `SINGLE`/`MULTI`: 2–8 objects with unique non-blank `id` and either non-blank `text` or `imageUrl`. |
+| `options` | For `SINGLE`/`MULTI`: 2–20 objects with unique non-blank `id` and either non-blank `text` or `imageUrl`. |
 | `mode` | Effective mode is derived from correct IDs: with IDs the question is `GRADED`, without them it is `POLL`. If supplied as `POLL` or `GRADED`, it must agree with the IDs. |
 | `correctOptionIds` | Choice questions only; IDs must refer to options. `SINGLE` has exactly one correct ID. Never sent to participants before reveal. |
-| `maxChars` | `TEXT`: 1–180; `WORD_CLOUD`: 1–20 characters per word. Defaults are 180 and 20 respectively, then capped by `rts.room.max-text-chars`. |
+| `maxChars` | `TEXT`: 1–300; `WORD_CLOUD`: 1–20 characters per word. Defaults are 300 and 20 respectively, then capped by `rts.room.max-text-chars`. |
 | `timerSec` | Optional. A positive value sets `endsAt`; zero/omitted means no deadline. The server does not run a timer. |
 
 Only a `LIVE` room accepts pushes. Invalid question input returns `BAD_MESSAGE`. A new push closes any open prior

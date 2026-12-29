@@ -983,7 +983,7 @@ class QuestionGroupControllerTest {
         assertEquals(3, g.at("/questionCount").asInt());
         assertEquals(List.of("MULTI", "TEXT", "SINGLE"), List.of(g.at("/questions/0/type").asText(),
                 g.at("/questions/1/type").asText(), g.at("/questions/2/type").asText()));
-        assertEquals(100, g.at("/questions/1/maxChars").asInt(), "default maxChars applied");
+        assertEquals(300, g.at("/questions/1/maxChars").asInt(), "default maxChars applied");
         assertEquals("https://bucket.example/rts/visit.png", g.at("/questions/2/questionImageUrl").asText());
         java.time.Instant updatedOn = java.time.Instant.parse(g.at("/updatedOn").asText());
         assertTrue(updatedOn.isAfter(T0));
