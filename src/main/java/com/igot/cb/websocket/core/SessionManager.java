@@ -249,7 +249,7 @@ public class SessionManager {
 
     private Mono<Snapshot> snapshot(Conn c, SessionView v) {
         PushView p = v.running() ? v.current() : null;
-        Mono<Map<String, Object>> results = p != null && p.shown() ? store.results(c.code, p) : Mono.just(Map.of());
+        Mono<Map<String, Object>> results = p != null && p.shown() ? shownResults(c.code, p) : Mono.just(Map.of());
         Mono<List<SessionView.Participant>> participants = c.coordinator ? store.participants(c.code)
                 : Mono.just(List.of());
         // PC: the free-text answers so far; everyone once the PC revealed them
@@ -592,12 +592,24 @@ public class SessionManager {
                     return Mono.error(notCurrent(v));
                 }
                 PushView shown = new PushView(p.pushId(), p.question(), p.open(), p.endsAt(), true, p.revealed());
-                return store.results(c.code, shown).flatMap(results -> {
+                return shownResults(c.code, shown).flatMap(results -> {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
             });
         });
+    }
+
+    /**
+     * The results as shown to everyone (RESULTS_SHOWN, currentPush.results). An open-ended question the PC revealed
+     * also carries its answers, without names, so they show whether the PC revealed before or after showing results.
+     */
+    private Mono<Map<String, Object>> shownResults(String code, PushView p) {
+        Mono<Map<String, Object>> results = store.results(code, p);
+        if (!p.revealed() || !Responders.openEnded(p.question())) {
+            return results;
+        }
+        return results.zipWith(store.textAnswers(code, p.pushId()), Responders::withAnswers);
     }
 
     private Mono<Void> reveal(Conn c, String requestId, JsonNode data) {
@@ -625,7 +637,13 @@ public class SessionManager {
                 return texts.flatMap(t -> {
                     Map<String, Object> revealed = map(PUSH_ID, pushId);
                     revealed.putAll(revealed(q, t));
-                    return publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(), revealed);
+                    Mono<Void> sent = publish(c.code, "ANSWER_REVEALED", ALL, v.roomId(), revealed);
+                    if (!openEnded || !v.current().shown()) {
+                        return sent;
+                    }
+                    // results already shown: they now carry the answers too
+                    return sent.then(store.results(c.code, v.current()).flatMap(r ->
+                            publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), Responders.withAnswers(r, t))));
                 });
             });
         });

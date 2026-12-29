@@ -362,6 +362,34 @@ class SurveyFlowTest {
         assertEquals("Patience", cp.at("/responders/0/words/2").asText());
     }
 
+    @Test
+    void learnersSeeTheOpenEndedAnswersWithoutNamesOnceRevealedAlsoInTheResults() throws Exception {
+        String g = run + "S12";
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        Client pc = connect(g, "pc", "COORDINATOR");
+        pc.send("START_SESSION", Map.of());
+        asha.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QT", "type", "TEXT", "text", "Why?")));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        asha.next("QUESTION_PUSHED");
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "text", "Listen first"));
+        asha.next("SUBMIT_ANSWER_RESULT");
+
+        // the PC shows the results, then reveals: the count only, then the answers (also in the results again)
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        assertTrue(asha.next("RESULTS_SHOWN").at("/data/answers").isMissingNode(), "not before the reveal");
+        pc.send("REVEAL_ANSWER", Map.of("pushId", pushId));
+        assertEquals("[{\"text\":\"Listen first\"}]", asha.next("ANSWER_REVEALED").at("/data/answers").toString());
+        JsonNode results = asha.next("RESULTS_SHOWN").path("data");
+        assertEquals("[{\"text\":\"Listen first\"}]", results.path("answers").toString(), "no names");
+        assertEquals(1, results.path("total").asInt());
+
+        asha.close();
+        JsonNode cp = connect(g, "asha", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
+        assertEquals("Listen first", cp.at("/results/answers/0/text").asText(), "after a refresh too");
+        assertEquals("Listen first", cp.at("/answers/0/text").asText());
+    }
+
     /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */
     private Client connect(String code, String user, String role) {
         return connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", code, user, role, null));

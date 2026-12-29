@@ -434,11 +434,24 @@ class SessionManagerUnitTest {
                 "oldest first, the text only");
         assertTrue(revealed.path("correctOptionIds").isMissingNode());
 
+        // results shown before the reveal: the reveal sends them again, now with the answers
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, false))));
+        send(pc, "REVEAL_ANSWER", Map.of("pushId", "P-3"));
+        assertEquals("Serve", publishedData("RESULTS_SHOWN").at("/answers/1/text").asText());
+        assertEquals(2, publishedData("RESULTS_SHOWN").path("total").asInt());
+
+        // revealed before the results are shown: the results carry the answers
+        published.clear();
+        when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, false, true))));
+        send(pc, "SHOW_RESULTS", Map.of("pushId", "P-3"));
+        assertEquals("Listen first", publishedData("RESULTS_SHOWN").at("/answers/0/text").asText());
+
         when(store.view(CODE)).thenReturn(Mono.just(live(new PushView("P-3", text, true, null, true, true))));
         Socket asha = learner("u1");
         manager.onJoined(asha.conn).block(Duration.ofSeconds(5));
         JsonNode cp = asha.event("SESSION_STATE").at("/data/currentPush");
         assertEquals("Serve", cp.at("/answers/1/text").asText(), "after a refresh too");
+        assertEquals("Serve", cp.at("/results/answers/1/text").asText());
         assertTrue(cp.at("/answers/0/name").isMissingNode());
 
         Question poll = new Question("QP", "SINGLE", "POLL", "Pick", multi().options(), null, null);

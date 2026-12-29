@@ -281,8 +281,11 @@ The service responds with `RESUME_ANSWERS_RESULT` and broadcasts `ANSWERS_RESUME
 Both require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data.
 `REVEAL_ANSWER` also requires a live room and a graded or open-ended question. Graded: it broadcasts
 `ANSWER_REVEALED` with `pushId` and `correctOptionIds`. Open-ended: it broadcasts `ANSWER_REVEALED` with `pushId`
-and `answers: [{text}]`, every answer so far, oldest first, without the learners' names; a learner who reconnects
-afterwards gets the same list as `currentPush.answers`. Polls and word clouds return `NOT_GRADED`.
+and `answers: [{text}]`, every answer so far, oldest first, without the learners' names. Once revealed, the
+open-ended results carry the same `answers` too, whichever the PC does first: `SHOW_RESULTS` after the reveal sends
+them in `RESULTS_SHOWN`, and a reveal after `SHOW_RESULTS` sends `RESULTS_SHOWN` again with them. A learner who
+reconnects afterwards gets them as `currentPush.answers` and, once shown, in `currentPush.results`. Polls and word
+clouds return `NOT_GRADED`.
 
 ### 5.5 `END_SESSION`
 
@@ -459,7 +462,7 @@ authoritative and disable answer submission even if the current question's `answ
 |---|---|
 | `SINGLE` / `MULTI` | `{"pushId":"P-1","total":143,"counts":{"o1":12,"o2":98}}` |
 | `WORD_CLOUD` | `{"pushId":"P-2","total":120,"top":[["Growth",41],["learning",33]]}` (at most 30 top words). Counted as in the reports: case and extra spaces ignored, each word once per learner, shown as first written ("Growth", "growth" and " GROWTH " are one word, shown as "Growth" if that came first). |
-| `TEXT` | `{"pushId":"P-3","total":88}`; individual text values are delivered separately to coordinators, and to everyone (without names) on `REVEAL_ANSWER`. |
+| `TEXT` | `{"pushId":"P-3","total":88}`; individual text values are delivered separately to coordinators. Once the PC revealed the question, `RESULTS_SHOWN` and `currentPush.results` also carry `"answers":[{"text":"Listen first"}]` (oldest first, without names). |
 
 Choice counts are keyed by option ID. In a multi-choice question, the sum of option counts may exceed `total`.
 
