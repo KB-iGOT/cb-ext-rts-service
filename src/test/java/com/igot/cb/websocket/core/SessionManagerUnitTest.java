@@ -381,6 +381,37 @@ class SessionManagerUnitTest {
         assertEquals("NOT_CURRENT_QUESTION", pc.event("STOP_ANSWERS_RESULT").at("/error/code").asText());
     }
 
+    /** KB-16828: the PC switches "Show live results on learners' device" off, and on again. */
+    @Test
+    void hideResultsTakesTheResultsOffTheLearnersScreens() throws Exception {
+        PushView p = new PushView("P-1", multi(), false, null, true, false);
+        when(store.view(CODE)).thenReturn(Mono.just(live(p)));
+        when(store.mark(CODE, "P-1", "Q1", "shown", false)).thenReturn(Mono.just(true));
+        Socket pc = pc();
+
+        send(pc, "HIDE_RESULTS", Map.of("pushId", "P-1"));
+        assertEquals("P-1", pc.event("HIDE_RESULTS_RESULT").at("/data/pushId").asText());
+        assertEquals("P-1", publishedData("RESULTS_HIDDEN").path("pushId").asText());
+        assertEquals("ALL", publishedTarget("RESULTS_HIDDEN"));
+        org.mockito.Mockito.verify(store).mark(CODE, "P-1", "Q1", "shown", false);
+
+        // not the current question, or another one pushed meanwhile: refused, nothing sent
+        published.clear();
+        send(pc, "HIDE_RESULTS", Map.of("pushId", "P-9"));
+        assertEquals("NOT_CURRENT_QUESTION", pc.event("HIDE_RESULTS_RESULT").at("/error/code").asText());
+        when(store.mark(CODE, "P-1", "Q1", "shown", false)).thenReturn(Mono.just(false));
+        send(pc, "HIDE_RESULTS", Map.of("pushId", "P-1"));
+        assertEquals("NOT_CURRENT_QUESTION", pc.event("HIDE_RESULTS_RESULT").at("/error/code").asText());
+        assertTrue(published.isEmpty());
+
+        // learners and Stage View can't
+        for (Socket s : List.of(learner("u1"), new Socket("tr", true, true, IDS))) {
+            send(s, "HIDE_RESULTS", Map.of("pushId", "P-1"));
+            assertTrue(s.event("HIDE_RESULTS_RESULT").path("error").isObject(), "refused");
+        }
+        assertTrue(published.isEmpty());
+    }
+
     // ---------------------------------------------------------------- answers
 
     @Test

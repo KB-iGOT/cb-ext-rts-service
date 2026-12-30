@@ -430,6 +430,7 @@ public class SessionManager {
             case "STOP_ANSWERS" -> pcOnly(c, event, requestId, () -> stop(c, requestId, data));
             case "RESUME_ANSWERS" -> pcOnly(c, event, requestId, () -> resumeAnswers(c, requestId, data));
             case "SHOW_RESULTS" -> pcOnly(c, event, requestId, () -> showResults(c, requestId, data));
+            case "HIDE_RESULTS" -> pcOnly(c, event, requestId, () -> hideResults(c, requestId, data));
             case "REVEAL_ANSWER" -> pcOnly(c, event, requestId, () -> reveal(c, requestId, data));
             case "END_SESSION" -> pcOnly(c, event, requestId, () -> endByCoordinator(c, requestId));
             default -> {
@@ -605,6 +606,29 @@ public class SessionManager {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
+            });
+        });
+    }
+
+    /**
+     * KB-16828: the PC switched "Show live results on learners' device" off. The current question's results are
+     * marked not shown (also in its history) and everyone gets RESULTS_HIDDEN, so learners take them off the screen;
+     * a socket that (re)connects gets resultsShown false and no results. SHOW_RESULTS shows them again.
+     */
+    private Mono<Void> hideResults(Conn c, String requestId, JsonNode data) {
+        String pushId = data.path(PUSH_ID).asText("");
+        return store.view(c.code).flatMap(v -> {
+            PushView p = v.current();
+            if (p == null || !p.pushId().equals(pushId)) {
+                return Mono.error(notCurrent(v));
+            }
+            return store.mark(c.code, pushId, p.question().questionId(), "shown", false).flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                c.send(frames.ok("HIDE_RESULTS", requestId, v.roomId(), map(PUSH_ID, pushId)));
+                return publish(c.code, "RESULTS_HIDDEN", ALL, v.roomId(), map(PUSH_ID, pushId));
             });
         });
     }

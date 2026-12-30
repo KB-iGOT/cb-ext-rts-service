@@ -113,7 +113,7 @@ successful close wins across pods.
 - A short time after each push, `PUSH_DELIVERY` reports the number of local socket writes recorded across pods and
   any users whose socket write failed.
 - `STOP_ANSWERS` closes the current question. `RESUME_ANSWERS` can reopen the same push.
-- `SHOW_RESULTS` broadcasts counts to everyone. Choice counts are keyed by option ID; multi-choice counts may add
+- `SHOW_RESULTS` broadcasts counts to everyone; `HIDE_RESULTS` takes them off again (`RESULTS_HIDDEN`). Choice counts are keyed by option ID; multi-choice counts may add
   up to more than the total number of respondents.
 - `REVEAL_ANSWER` is allowed for a graded choice question (broadcasts its correct option IDs) and for an open-ended
   question (broadcasts its answers so far, text only, without names).

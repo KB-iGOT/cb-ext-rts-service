@@ -80,7 +80,10 @@ public class RedisSessionStore implements SessionStore {
     /** KEYS: room, questions. ARGV: pushId, endsAt, ttl, questionId. */
     private static final RedisScript<String> REOPEN = LuaScripts.load("reopen", String.class);
 
-    /** KEYS: room, questions (also marked there, for the question history). ARGV: pushId, field, questionId. */
+    /**
+     * KEYS: room, questions (also marked there, for the question history). ARGV: pushId, field, questionId, value ("0"
+     * clears it: HIDE_RESULTS; anything else, or none, sets it).
+     */
     private static final RedisScript<String> MARK = LuaScripts.load("mark", String.class);
 
     /**
@@ -272,8 +275,13 @@ public class RedisSessionStore implements SessionStore {
 
     @Override
     public Mono<Boolean> mark(String code, String pushId, String questionId, String field) {
-        return run(MARK, List.of(RedisKeys.room(code), RedisKeys.questions(code)), pushId, field, questionId).map("1"::equals)
-                .defaultIfEmpty(false);
+        return mark(code, pushId, questionId, field, true);
+    }
+
+    @Override
+    public Mono<Boolean> mark(String code, String pushId, String questionId, String field, boolean on) {
+        return run(MARK, List.of(RedisKeys.room(code), RedisKeys.questions(code)), pushId, field, questionId,
+                on ? "1" : "0").map("1"::equals).defaultIfEmpty(false);
     }
 
     @Override

@@ -197,6 +197,7 @@ coordinator does not return within `rts.room.pc-wait-timeout`, the session ends 
 | `STOP_ANSWERS` | Coordinator | Close the current question's answers. |
 | `RESUME_ANSWERS` | Coordinator | Reopen answers for the current push. |
 | `SHOW_RESULTS` | Coordinator | Mark results shown and broadcast them. |
+| `HIDE_RESULTS` | Coordinator | Mark results not shown again and tell everyone to take them off the screen. |
 | `REVEAL_ANSWER` | Coordinator | Reveal correct option IDs for a graded question, or the answers (without names) of an open-ended question. |
 | `END_SESSION` | Coordinator | End the room. |
 | `SUBMIT_ANSWER` | Participant | Submit one answer for the current question. |
@@ -278,14 +279,19 @@ queues the question response event. A later stop for an already closed question 
 Reopens answers on the current push. A positive `timerSec` sets a new `endsAt`; otherwise `endsAt` is absent/null.
 The service responds with `RESUME_ANSWERS_RESULT` and broadcasts `ANSWERS_RESUMED`.
 
-### 5.4 `SHOW_RESULTS` and `REVEAL_ANSWER`
+### 5.4 `SHOW_RESULTS`, `HIDE_RESULTS` and `REVEAL_ANSWER`
 
 ```json
 {"event":"SHOW_RESULTS","requestId":"pc-5","data":{"pushId":"P-1"}}
+{"event":"HIDE_RESULTS","requestId":"pc-8","data":{"pushId":"P-1"}}
 {"event":"REVEAL_ANSWER","requestId":"pc-6","data":{"pushId":"P-1"}}
 ```
 
-Both require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data.
+All require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data. `HIDE_RESULTS`
+(the PC's "Show live results on learners' device" switched off) marks them not shown again, also in the question
+history, and broadcasts `RESULTS_HIDDEN {pushId}`: learners take the results off the screen, and a socket that
+(re)connects gets `resultsShown: false` and no `results`. `SHOW_RESULTS` shows them again. Hiding does not undo a
+reveal: `ANSWER_REVEALED` already sent stays.
 `REVEAL_ANSWER` also requires a live room and a graded or open-ended question. Graded: it broadcasts
 `ANSWER_REVEALED` with `pushId` and `correctOptionIds`. Open-ended: it broadcasts `ANSWER_REVEALED` with `pushId`
 and `answers: [{text}]`, every answer so far, oldest first, without the learners' names. Once revealed, the
@@ -366,6 +372,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
+| `RESULTS_HIDDEN` | Everyone | Coordinator hid the results again: `{pushId}`. |
 | `ANSWER_REVEALED` | Everyone | Coordinator exposed correct option IDs (graded) or the answers without names (open-ended). |
 | `COORDINATOR_AWAY` | Participants | Last coordinator control socket lost; room paused. |
 | `COORDINATOR_BACK` | Participants | Coordinator reconnect resumed the paused room. |

@@ -425,6 +425,39 @@ class SurveyFlowTest {
                 "Stage View: no second copy (the coordinators')");
     }
 
+    /** KB-16828: results shown, hidden again (also after a refresh and in the PC's history), then shown again. */
+    @Test
+    void thePcHidesTheResultsAgainAndLearnersAlsoSeeThemHiddenAfterARefresh() throws Exception {
+        String g = run + "S15";
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        Client pc = connect(g, "pc", "COORDINATOR");
+        pc.send("START_SESSION", Map.of());
+        asha.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QH", "type", "SINGLE", "mode", "POLL",
+                "text", "Pick", "options", opts("A", "B"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        asha.next("QUESTION_PUSHED");
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        asha.next("RESULTS_SHOWN");
+        pc.send("HIDE_RESULTS", Map.of("pushId", pushId));
+        assertEquals(pushId, pc.next("HIDE_RESULTS_RESULT").at("/data/pushId").asText());
+        assertEquals(pushId, asha.next("RESULTS_HIDDEN").at("/data/pushId").asText());
+
+        JsonNode cp = connect(g, "asha", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
+        assertFalse(cp.path("resultsShown").asBoolean(), "hidden after a refresh too");
+        assertTrue(cp.path("results").isMissingNode() || cp.path("results").isNull()
+                || cp.path("results").isEmpty(), "no results");
+        JsonNode state = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").path("data");
+        assertFalse(state.at("/currentPush/resultsShown").asBoolean());
+        assertFalse(state.at("/questions/0/resultsShown").asBoolean(), "and in the PC's question history");
+
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        assertEquals(1, asha.next("RESULTS_SHOWN").at("/data/total").asInt(), "shown again");
+    }
+
     @Test
     void theProgramCoordinatorAlsoTakesPartAsALearnerWithTheSameAccount() throws Exception {
         String g = run + "S13";
