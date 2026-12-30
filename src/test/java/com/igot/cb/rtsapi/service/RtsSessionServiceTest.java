@@ -534,6 +534,22 @@ class RtsSessionServiceTest {
     }
 
     @Test
+    void aProgramCoordinatorEnrolledInTheBatchJoinsAsALearnerWhenAsked() {
+        Target t = target("b1", "do_300", "g1");
+        String rtsCode = service.launch(pc(), t).block().rtsCode();
+        assertEquals("RTS_NOT_ENROLLED", code(service.join(pc(), t, null, false, true)),
+                "as a learner: the learner checks, enrolment first");
+        batches.enrolments.add("pc1|do_100|b1");
+        Launched learner = service.join(pc(), t, null, false, true).block();
+        assertEquals("PARTICIPANT", learner.role(), "the learner portal");
+        assertNull(learner.rtsCode());
+        Launched coordinator = service.join(pc(), t, null, false).block();
+        assertEquals("COORDINATOR", coordinator.role(), "not asked: the content portal, as before");
+        assertEquals(rtsCode, coordinator.rtsCode());
+        assertEquals("COORDINATOR", service.join(pc(), t, null, false, false).block().role());
+    }
+
+    @Test
     void learnersMayJoinWithoutACodeButStillNeedEnrolmentAndALiveRun() {
         Target t = target("b1", "do_300", "g1");
         assertEquals("RTS_NOT_ENROLLED", code(service.join(learner("u1"), t, null, false)));

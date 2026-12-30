@@ -68,6 +68,12 @@ public class SessionManager {
     static final String COORDINATORS = "COORDINATORS";
     /** To the PC's controls only (not Stage View, which may be on a projector): who answered and when. */
     static final String ANSWER_RECEIVED = "ANSWER_RECEIVED";
+    /**
+     * A new question (KB-16819): learners and Stage View get the learners' copy (no correct answer: Stage View may be
+     * on a projector); the coordinators' controls (Deck) get the coordinators' copy, so a co-trainer's Deck follows
+     * the question another coordinator pushed.
+     */
+    static final String QUESTION_PUSHED = "QUESTION_PUSHED";
     static final String ROOM_ID = "roomId";
     static final String STATUS = "status";
     static final String CORRECT_OPTION_IDS = "correctOptionIds";
@@ -202,7 +208,7 @@ public class SessionManager {
                 }
                 if (SESSION_STARTED.equals(step.event())) {
                     log.info("Survey {} started as room {} when PC {} joined", code, v.roomId(), c.userId);
-                    return publish(code, SESSION_STARTED, PARTICIPANTS, v.roomId(), map(ROOM_ID, v.roomId()));
+                    return publish(code, SESSION_STARTED, ALL, v.roomId(), map(ROOM_ID, v.roomId()));
                 }
                 if (COORDINATOR_BACK.equals(step.event())) {
                     log.info("Coordinator {} back in {}", c.userId, code);
@@ -424,6 +430,7 @@ public class SessionManager {
             case "STOP_ANSWERS" -> pcOnly(c, event, requestId, () -> stop(c, requestId, data));
             case "RESUME_ANSWERS" -> pcOnly(c, event, requestId, () -> resumeAnswers(c, requestId, data));
             case "SHOW_RESULTS" -> pcOnly(c, event, requestId, () -> showResults(c, requestId, data));
+            case "HIDE_RESULTS" -> pcOnly(c, event, requestId, () -> hideResults(c, requestId, data));
             case "REVEAL_ANSWER" -> pcOnly(c, event, requestId, () -> reveal(c, requestId, data));
             case "END_SESSION" -> pcOnly(c, event, requestId, () -> endByCoordinator(c, requestId));
             default -> {
@@ -462,7 +469,7 @@ public class SessionManager {
                 return Mono.empty();
             }
             log.info("Room {} started by {}", c.code, c.userId);
-            return publish(c.code, SESSION_STARTED, PARTICIPANTS, v.roomId(), map(ROOM_ID, v.roomId()));
+            return publish(c.code, SESSION_STARTED, ALL, v.roomId(), map(ROOM_ID, v.roomId()));
         });
     }
 
@@ -498,9 +505,12 @@ public class SessionManager {
             Mono<Void> closePrev = r.closedPushId() == null ? Mono.empty()
                     : publish(c.code, "ANSWERS_STOPPED", ALL, r.roomId(),
                             map("pushId", r.closedPushId(), "reason", "NEXT_QUESTION"));
-            Event pushed = new Event(c.code, "QUESTION_PUSHED", PARTICIPANTS, p.pushId(), false,
-                    frames.event("QUESTION_PUSHED", r.roomId(), p.forLearners()));
-            return closePrev.then(bus.publish(pushed)).then(Mono.fromRunnable(() -> {
+            Event pushed = new Event(c.code, QUESTION_PUSHED, PARTICIPANTS, p.pushId(), false,
+                    frames.event(QUESTION_PUSHED, r.roomId(), p.forLearners()));
+            // the other coordinators' Decks (and this one: same pushId as the reply); not counted as deliveries
+            Mono<Void> toDecks = Mono.defer(() -> publish(c.code, QUESTION_PUSHED, COORDINATORS, r.roomId(),
+                    p.forCoordinator()));
+            return closePrev.then(bus.publish(pushed)).then(toDecks).then(Mono.fromRunnable(() -> {
                 timers.schedule(() -> deliveryReport(c, r.roomId(), p.pushId()),
                         room.deliveryReportDelay().toMillis(), TimeUnit.MILLISECONDS);
                 if (r.closedQuestionId() != null) {
@@ -596,6 +606,29 @@ public class SessionManager {
                     c.send(frames.ok("SHOW_RESULTS", requestId, v.roomId(), map("pushId", pushId)));
                     return publish(c.code, "RESULTS_SHOWN", ALL, v.roomId(), results);
                 });
+            });
+        });
+    }
+
+    /**
+     * KB-16828: the PC switched "Show live results on learners' device" off. The current question's results are
+     * marked not shown (also in its history) and everyone gets RESULTS_HIDDEN, so learners take them off the screen;
+     * a socket that (re)connects gets resultsShown false and no results. SHOW_RESULTS shows them again.
+     */
+    private Mono<Void> hideResults(Conn c, String requestId, JsonNode data) {
+        String pushId = data.path(PUSH_ID).asText("");
+        return store.view(c.code).flatMap(v -> {
+            PushView p = v.current();
+            if (p == null || !p.pushId().equals(pushId)) {
+                return Mono.error(notCurrent(v));
+            }
+            return store.mark(c.code, pushId, p.question().questionId(), "shown", false).flatMap(applied -> {
+                if (!applied) {
+                    // the PC pushed another question meanwhile
+                    return Mono.error(notCurrent(v));
+                }
+                c.send(frames.ok("HIDE_RESULTS", requestId, v.roomId(), map(PUSH_ID, pushId)));
+                return publish(c.code, "RESULTS_HIDDEN", ALL, v.roomId(), map(PUSH_ID, pushId));
             });
         });
     }
@@ -906,12 +939,18 @@ public class SessionManager {
         int ok = 0;
         List<String> failed = new ArrayList<>();
         List<Conn> matched = new ArrayList<>();
+        int counted = 0;
         for (Conn c : set) {
-            if (!matches(e.target(), c) || (c.stage && ANSWER_RECEIVED.equals(e.event()))) {
+            if (!(c.stage ? forStageView(e) : matches(e.target(), c))) {
                 continue;
             }
             matched.add(c);
-            if (c.send(e.frame())) {
+            boolean sent = c.send(e.frame());
+            if (c.stage) {
+                continue; // a question's deliveries count the learners only
+            }
+            counted++;
+            if (sent) {
                 ok++;
             } else {
                 failed.add(c.userId);
@@ -924,10 +963,23 @@ public class SessionManager {
                 c.finish();
             });
         }
-        if (e.pushId() != null && !matched.isEmpty()) {
+        if (e.pushId() != null && counted > 0) {
             store.addDelivery(e.code(), e.pushId(), ok, failed)
                     .subscribe(null, err -> log.warn("Delivery count for {} failed: {}", e.code(), err.toString()));
         }
+    }
+
+    /**
+     * Stage View (read-only, may be on a projector): what coordinators get, except who answered (ANSWER_RECEIVED) and
+     * the coordinators' copy of a new question (it has the correct answer); of a new question it gets the learners'
+     * copy instead.
+     */
+    static boolean forStageView(Event e) {
+        return switch (e.event()) {
+            case ANSWER_RECEIVED -> false;
+            case QUESTION_PUSHED -> PARTICIPANTS.equals(e.target());
+            default -> !PARTICIPANTS.equals(e.target());
+        };
     }
 
     private static boolean matches(String target, Conn c) {
@@ -945,7 +997,7 @@ public class SessionManager {
             case "COORDINATOR_AWAY" -> statusCache.put(e.code(), Status.PAUSED);
             case "SESSION_ENDED" -> statusCache.put(e.code(), Status.ENDED);
             // the learners' copy has no correct answer, so the first answer on this pod reads the question from Redis
-            case "QUESTION_PUSHED" -> pushCache.remove(e.code());
+            case QUESTION_PUSHED -> pushCache.remove(e.code());
             default -> { }
         }
     }

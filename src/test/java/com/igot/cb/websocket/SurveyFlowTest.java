@@ -390,6 +390,98 @@ class SurveyFlowTest {
         assertEquals("Listen first", cp.at("/answers/0/text").asText());
     }
 
+    /** KB-16819: a co-trainer's Deck follows the question the PC pushed and sees the answers to it. */
+    @Test
+    void aCoTrainersDeckFollowsTheQuestionThePcPushedAndStageViewNeverGetsTheAnswer() throws Exception {
+        String g = run + "S14";
+        Client pc = connect(g, "pc", "COORDINATOR");
+        Client coTrainer = connect(g, "ct", "COORDINATOR");
+        Client stage = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "tr",
+                "COORDINATOR", "STAGE"));
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        coTrainer.next("SESSION_STATE");
+        stage.next("SESSION_STATE");
+        pc.send("START_SESSION", Map.of());
+        coTrainer.next("SESSION_STARTED"); // out of the lobby too
+        asha.next("SESSION_STARTED");
+
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QC", "type", "SINGLE", "mode", "GRADED",
+                "text", "Pick", "options", opts("A", "B"), "correctOptionIds", List.of("o1"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        JsonNode deck = coTrainer.next("QUESTION_PUSHED").path("data");
+        assertEquals(pushId, deck.path("pushId").asText());
+        assertEquals("[\"o1\"]", deck.path("correctOptionIds").toString(), "the Deck has the answer");
+        for (Client watcher : new Client[] {stage, asha}) {
+            JsonNode seen = watcher.next("QUESTION_PUSHED").path("data");
+            assertEquals(pushId, seen.path("pushId").asText());
+            assertTrue(seen.path("correctOptionIds").isMissingNode(), "Stage View and learners: never the answer");
+        }
+
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+        assertEquals(pushId, coTrainer.next("ANSWER_RECEIVED").at("/data/pushId").asText(), "and its answers");
+        Thread.sleep(300);
+        assertEquals(0, stage.in.stream().filter(f -> "QUESTION_PUSHED".equals(f.path("event").asText())).count(),
+                "Stage View: no second copy (the coordinators')");
+    }
+
+    /** KB-16828: results shown, hidden again (also after a refresh and in the PC's history), then shown again. */
+    @Test
+    void thePcHidesTheResultsAgainAndLearnersAlsoSeeThemHiddenAfterARefresh() throws Exception {
+        String g = run + "S15";
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        Client pc = connect(g, "pc", "COORDINATOR");
+        pc.send("START_SESSION", Map.of());
+        asha.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QH", "type", "SINGLE", "mode", "POLL",
+                "text", "Pick", "options", opts("A", "B"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        asha.next("QUESTION_PUSHED");
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        asha.next("RESULTS_SHOWN");
+        pc.send("HIDE_RESULTS", Map.of("pushId", pushId));
+        assertEquals(pushId, pc.next("HIDE_RESULTS_RESULT").at("/data/pushId").asText());
+        assertEquals(pushId, asha.next("RESULTS_HIDDEN").at("/data/pushId").asText());
+
+        JsonNode cp = connect(g, "asha", "PARTICIPANT").next("SESSION_STATE").at("/data/currentPush");
+        assertFalse(cp.path("resultsShown").asBoolean(), "hidden after a refresh too");
+        assertTrue(cp.path("results").isMissingNode() || cp.path("results").isNull()
+                || cp.path("results").isEmpty(), "no results");
+        JsonNode state = connect(g, "pc", "COORDINATOR").next("SESSION_STATE").path("data");
+        assertFalse(state.at("/currentPush/resultsShown").asBoolean());
+        assertFalse(state.at("/questions/0/resultsShown").asBoolean(), "and in the PC's question history");
+
+        pc.send("SHOW_RESULTS", Map.of("pushId", pushId));
+        assertEquals(1, asha.next("RESULTS_SHOWN").at("/data/total").asInt(), "shown again");
+    }
+
+    @Test
+    void theProgramCoordinatorAlsoTakesPartAsALearnerWithTheSameAccount() throws Exception {
+        String g = run + "S13";
+        Client pc = connect(g, "pc", "COORDINATOR");
+        // the same user from the learner portal (#14 JOIN with joinAs PARTICIPANT gives a PARTICIPANT pass)
+        Client pcAsLearner = connect(g, "pc", "PARTICIPANT");
+        assertEquals("PARTICIPANT", pcAsLearner.next("SESSION_STATE").at("/data/role").asText());
+        pc.send("START_SESSION", Map.of());
+        pcAsLearner.next("SESSION_STARTED");
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QL", "type", "SINGLE", "mode", "POLL",
+                "text", "Ready?", "options", opts("Yes", "No"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        assertEquals(pushId, pcAsLearner.next("QUESTION_PUSHED").at("/data/pushId").asText());
+        pcAsLearner.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        assertEquals("RECORDED", pcAsLearner.next("SUBMIT_ANSWER_RESULT").path("status").asText());
+        assertEquals("pc", pc.next("ANSWER_RECEIVED").at("/data/userId").asText());
+
+        // closing the learner tab is a learner leaving: the room stays LIVE for the PC
+        pcAsLearner.close();
+        pc.next("PARTICIPANT_LEFT");
+        pc.send("STOP_ANSWERS", Map.of("pushId", pushId));
+        assertTrue(pc.next("STOP_ANSWERS_RESULT").path("error").isMissingNode(), "still live");
+    }
+
     /** A pass for the room's ids (the group id is the test's room name), as #14 validate writes it. */
     private Client connect(String code, String user, String role) {
         return connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", code, user, role, null));

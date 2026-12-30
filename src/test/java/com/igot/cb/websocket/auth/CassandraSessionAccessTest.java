@@ -41,13 +41,26 @@ class CassandraSessionAccessTest {
     @Test
     void aRunningLaunchIsPassedOnWithItsDetails() {
         Instant on = Instant.parse("2026-12-15T05:00:00Z");
-        when(launches.join(any(), any(), any(), anyBoolean())).thenReturn(Mono.just(new Launched("PARTICIPANT",
-                "LIVE", on, null, null, "")));
+        when(launches.join(any(), any(), any(), anyBoolean(), anyBoolean())).thenReturn(Mono.just(
+                new Launched("PARTICIPANT", "LIVE", on, null, null, "")));
         SessionAccess.Access a = access.check(who, ids, new SessionAccess.Ask("JOIN", "DECK", null, "Bearer t"))
                 .block();
+        org.mockito.Mockito.verify(launches).join(any(), any(), any(), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.eq(false));
         assertEquals(false, a.isClosed());
         assertEquals("LIVE", a.liveStatus());
         assertEquals(on.toEpochMilli(), a.launchedOn());
         assertNull(a.title(), "empty title is no title");
+    }
+
+    @Test
+    void joinAsParticipantAsksForTheLearnerChecks() {
+        when(launches.join(any(), any(), any(), anyBoolean(), anyBoolean())).thenReturn(Mono.just(
+                new Launched("PARTICIPANT", "LIVE", Instant.now(), null, null, "T")));
+        SessionAccess.Ask ask = new SessionAccess.Ask("JOIN", "DECK", null, "Bearer t", "PARTICIPANT");
+        assertTrue(ask.asLearner());
+        assertEquals("PARTICIPANT", access.check(who, ids, ask).block().role());
+        org.mockito.Mockito.verify(launches).join(any(), any(), any(), org.mockito.ArgumentMatchers.eq(false),
+                org.mockito.ArgumentMatchers.eq(true));
     }
 }

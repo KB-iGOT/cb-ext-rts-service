@@ -37,7 +37,10 @@ Content-Type: application/json
 
 `action` is `LAUNCH` or `JOIN` (default `JOIN`); `view` is `DECK` or `STAGE` (default `DECK`). The identity comes
 from the token, not from caller-provided user ID, name, or role. The token can be supplied in
-`x-authenticated-user-token` or `Authorization`.
+`x-authenticated-user-token` or `Authorization`. The role follows who the caller is: a coordinator
+of the program gets `COORDINATOR`, anyone else `PARTICIPANT`. The learner portal sends `"joinAs": "PARTICIPANT"`
+(JOIN only; otherwise 400) so that a coordinator who is also enrolled in the batch takes part as a learner: the
+learner checks apply (enrolled, run LIVE, code when sent) and the pass is `PARTICIPANT` / `DECK`.
 
 The successful response uses the platform envelope. Its `result` contains:
 
@@ -194,6 +197,7 @@ coordinator does not return within `rts.room.pc-wait-timeout`, the session ends 
 | `STOP_ANSWERS` | Coordinator | Close the current question's answers. |
 | `RESUME_ANSWERS` | Coordinator | Reopen answers for the current push. |
 | `SHOW_RESULTS` | Coordinator | Mark results shown and broadcast them. |
+| `HIDE_RESULTS` | Coordinator | Mark results not shown again and tell everyone to take them off the screen. |
 | `REVEAL_ANSWER` | Coordinator | Reveal correct option IDs for a graded question, or the answers (without names) of an open-ended question. |
 | `END_SESSION` | Coordinator | End the room. |
 | `SUBMIT_ANSWER` | Participant | Submit one answer for the current question. |
@@ -209,7 +213,8 @@ result. A `STAGE` connection may send only `PING` and `LEAVE`.
 ```
 
 Successful result data: `roomId`, `status: "LIVE"`, and `created`. `created` is false if the room was already
-running. A newly started room broadcasts `SESSION_STARTED` to participants. An ended room cannot be started again.
+running. A newly started room broadcasts `SESSION_STARTED` to everyone (learners, every coordinator's Deck and
+Stage View). An ended room cannot be started again.
 
 ### 5.2 `PUSH_QUESTION`
 
@@ -251,7 +256,10 @@ Only a `LIVE` room accepts pushes. Invalid question input returns `BAD_MESSAGE`.
 question and sends `ANSWERS_STOPPED` to everyone with reason `NEXT_QUESTION`. The result includes `pushId`,
 `questionId`, `pushSeq`, and `endsAt`.
 
-After the result, `QUESTION_PUSHED` is sent to participants with the learner-safe question shape. A
+After the result, `QUESTION_PUSHED` is sent to participants and Stage View with the learner-safe question shape
+(no `correctOptionIds`; Stage View may be on a projector), and to every coordinator's Deck with the coordinator shape
+(as `currentPush`: plus `correctOptionIds`, `resultsShown`, `answerRevealed`), so a co-trainer's Deck follows the
+question another coordinator pushed. The pushing PC gets it too, with the same `pushId` as its result. A
 `PUSH_DELIVERY` report is scheduled after `rts.room.delivery-report-delay` (2 seconds by default).
 
 ### 5.3 `STOP_ANSWERS` and `RESUME_ANSWERS`
@@ -271,14 +279,19 @@ queues the question response event. A later stop for an already closed question 
 Reopens answers on the current push. A positive `timerSec` sets a new `endsAt`; otherwise `endsAt` is absent/null.
 The service responds with `RESUME_ANSWERS_RESULT` and broadcasts `ANSWERS_RESUMED`.
 
-### 5.4 `SHOW_RESULTS` and `REVEAL_ANSWER`
+### 5.4 `SHOW_RESULTS`, `HIDE_RESULTS` and `REVEAL_ANSWER`
 
 ```json
 {"event":"SHOW_RESULTS","requestId":"pc-5","data":{"pushId":"P-1"}}
+{"event":"HIDE_RESULTS","requestId":"pc-8","data":{"pushId":"P-1"}}
 {"event":"REVEAL_ANSWER","requestId":"pc-6","data":{"pushId":"P-1"}}
 ```
 
-Both require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data.
+All require the current push ID. `SHOW_RESULTS` broadcasts `RESULTS_SHOWN` with its result data. `HIDE_RESULTS`
+(the PC's "Show live results on learners' device" switched off) marks them not shown again, also in the question
+history, and broadcasts `RESULTS_HIDDEN {pushId}`: learners take the results off the screen, and a socket that
+(re)connects gets `resultsShown: false` and no `results`. `SHOW_RESULTS` shows them again. Hiding does not undo a
+reveal: `ANSWER_REVEALED` already sent stays.
 `REVEAL_ANSWER` also requires a live room and a graded or open-ended question. Graded: it broadcasts
 `ANSWER_REVEALED` with `pushId` and `correctOptionIds`. Open-ended: it broadcasts `ANSWER_REVEALED` with `pushId`
 and `answers: [{text}]`, every answer so far, oldest first, without the learners' names. Once revealed, the
@@ -347,10 +360,10 @@ WebSocket ping control frames on its configured interval; browser clients respon
 |---|---|---|
 | `SESSION_STATE` | New socket | Initial room snapshot after each connect/reconnect. |
 | `PONG` | Requesting socket | Response to app-level `PING`. |
-| `SESSION_STARTED` | Participants | Room newly entered `LIVE`. |
+| `SESSION_STARTED` | All | Room newly entered `LIVE`. |
 | `PARTICIPANT_JOINED` | Coordinators | A participant socket joined; also occurs while in the lobby. |
 | `PARTICIPANT_LEFT` | Coordinators | Participant's last unexpected socket left; not sent for clean leave or if another socket remains. |
-| `QUESTION_PUSHED` | Participants | Coordinator pushed the current question. Correct IDs are omitted. |
+| `QUESTION_PUSHED` | All | Coordinator pushed the current question. Learners and Stage View: correct IDs omitted; coordinators' Decks: coordinator shape with `correctOptionIds`. |
 | `PUSH_DELIVERY` | Coordinators | Delayed count of successful/failed socket writes for a push. |
 | `LIVE_STATS` | Coordinators | Changed connected/delivered/failed/answered counts while a live question exists. |
 | `LIVE_RESULTS` | Coordinators | Results accompanying changed live stats while answers are open. |
@@ -359,6 +372,7 @@ WebSocket ping control frames on its configured interval; browser clients respon
 | `ANSWERS_STOPPED` | Everyone | Answers closed by coordinator, timer signal, or next question. |
 | `ANSWERS_RESUMED` | Everyone | Current push answers reopened. |
 | `RESULTS_SHOWN` | Everyone | Coordinator exposed results. |
+| `RESULTS_HIDDEN` | Everyone | Coordinator hid the results again: `{pushId}`. |
 | `ANSWER_REVEALED` | Everyone | Coordinator exposed correct option IDs (graded) or the answers without names (open-ended). |
 | `COORDINATOR_AWAY` | Participants | Last coordinator control socket lost; room paused. |
 | `COORDINATOR_BACK` | Participants | Coordinator reconnect resumed the paused room. |

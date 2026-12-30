@@ -39,7 +39,7 @@ public class CassandraSessionAccess implements SessionAccess {
         Target t = new Target(ids.programId(), ids.batchId(), ids.sessionId(), ids.groupId());
         Mono<Launched> result = AuthStore.LAUNCH.equals(ask.action())
                 ? launches.launch(user, t)
-                : launches.join(user, t, ask.rtsCode(), AuthStore.STAGE.equals(ask.view()));
+                : launches.join(user, t, ask.rtsCode(), AuthStore.STAGE.equals(ask.view()), ask.asLearner());
         return result.map(CassandraSessionAccess::toAccess)
                 .onErrorMap(RtsApiException.class, e -> new RtsError(e.code(), e.getMessage()));
     }

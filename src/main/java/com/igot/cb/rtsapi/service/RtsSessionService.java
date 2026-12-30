@@ -216,7 +216,16 @@ public class RtsSessionService {
      * from the QR, the web Join sends none; Stage View is for coordinators.
      */
     public Mono<Launched> join(RequestUser user, Target t, String rtsCode, boolean stage) {
-        Mono<Map<String, String>> members = access.hasCoordinatorRole(user)
+        return join(user, t, rtsCode, stage, false);
+    }
+
+    /**
+     * JOIN as above; asLearner: the caller asked to join as a learner (#14 joinAs PARTICIPANT), so the learner checks
+     * apply even to a coordinator or trainer of the program (PROGRAM_COORDINATOR, BP_PROGRAM_TRAINER): enrolled in the
+     * batch, they take part from the learner portal like any learner, whatever their rights on the batch.
+     */
+    public Mono<Launched> join(RequestUser user, Target t, String rtsCode, boolean stage, boolean asLearner) {
+        Mono<Map<String, String>> members = !asLearner && access.hasCoordinatorRole(user)
                 ? coordinators.coordinators(t.programId(), user.token()).defaultIfEmpty(Map.of())
                 : Mono.just(Map.of());
         return members.flatMap(m -> batch(t)

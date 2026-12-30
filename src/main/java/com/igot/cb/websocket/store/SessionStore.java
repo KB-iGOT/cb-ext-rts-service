@@ -63,6 +63,9 @@ public interface SessionStore {
      */
     Mono<Boolean> mark(String code, String pushId, String questionId, String field);
 
+    /** As {@link #mark}, or with on false clears the mark (HIDE_RESULTS: "shown" back to not shown). */
+    Mono<Boolean> mark(String code, String pushId, String questionId, String field, boolean on);
+
     /**
      * RECORDED, ALREADY_ANSWERED (this learner answered this question, in any push), ANSWERS_STOPPED (closed, or
      * later than endsAt + grace), NOT_CURRENT_QUESTION or NO_ACTIVE_QUESTION. response: the JSON kept for the

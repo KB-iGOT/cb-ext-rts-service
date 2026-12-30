@@ -42,8 +42,19 @@ public interface SessionAccess {
         }
     }
 
-    /** What the caller asks (#14 body) and their token ("Bearer …", for calls made on their behalf). */
-    record Ask(String action, String view, String rtsCode, String token) {
+    /**
+     * What the caller asks (#14 body) and their token ("Bearer …", for calls made on their behalf). joinAs:
+     * PARTICIPANT to join as a learner even when also a coordinator of the program; else null.
+     */
+    record Ask(String action, String view, String rtsCode, String token, String joinAs) {
+
+        public Ask(String action, String view, String rtsCode, String token) {
+            this(action, view, rtsCode, token, null);
+        }
+
+        public boolean asLearner() {
+            return AuthStore.PARTICIPANT.equals(joinAs);
+        }
     }
 
     Mono<Access> check(Identity who, RoomKeys.Ids ids, Ask ask);
