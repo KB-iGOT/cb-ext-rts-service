@@ -390,6 +390,41 @@ class SurveyFlowTest {
         assertEquals("Listen first", cp.at("/answers/0/text").asText());
     }
 
+    /** KB-16819: a co-trainer's Deck follows the question the PC pushed and sees the answers to it. */
+    @Test
+    void aCoTrainersDeckFollowsTheQuestionThePcPushedAndStageViewNeverGetsTheAnswer() throws Exception {
+        String g = run + "S14";
+        Client pc = connect(g, "pc", "COORDINATOR");
+        Client coTrainer = connect(g, "ct", "COORDINATOR");
+        Client stage = connectRaw("/ws?pass=" + TestPasses.forIds(authStore, "do_P1", "B1", "S1", g, "tr",
+                "COORDINATOR", "STAGE"));
+        Client asha = connect(g, "asha", "PARTICIPANT");
+        coTrainer.next("SESSION_STATE");
+        stage.next("SESSION_STATE");
+        pc.send("START_SESSION", Map.of());
+        coTrainer.next("SESSION_STARTED"); // out of the lobby too
+        asha.next("SESSION_STARTED");
+
+        pc.send("PUSH_QUESTION", Map.of("question", Map.of("questionId", "QC", "type", "SINGLE", "mode", "GRADED",
+                "text", "Pick", "options", opts("A", "B"), "correctOptionIds", List.of("o1"))));
+        String pushId = pc.next("PUSH_QUESTION_RESULT").at("/data/pushId").asText();
+        JsonNode deck = coTrainer.next("QUESTION_PUSHED").path("data");
+        assertEquals(pushId, deck.path("pushId").asText());
+        assertEquals("[\"o1\"]", deck.path("correctOptionIds").toString(), "the Deck has the answer");
+        for (Client watcher : new Client[] {stage, asha}) {
+            JsonNode seen = watcher.next("QUESTION_PUSHED").path("data");
+            assertEquals(pushId, seen.path("pushId").asText());
+            assertTrue(seen.path("correctOptionIds").isMissingNode(), "Stage View and learners: never the answer");
+        }
+
+        asha.send("SUBMIT_ANSWER", Map.of("pushId", pushId, "choice", List.of("o1")));
+        asha.next("SUBMIT_ANSWER_RESULT");
+        assertEquals(pushId, coTrainer.next("ANSWER_RECEIVED").at("/data/pushId").asText(), "and its answers");
+        Thread.sleep(300);
+        assertEquals(0, stage.in.stream().filter(f -> "QUESTION_PUSHED".equals(f.path("event").asText())).count(),
+                "Stage View: no second copy (the coordinators')");
+    }
+
     @Test
     void theProgramCoordinatorAlsoTakesPartAsALearnerWithTheSameAccount() throws Exception {
         String g = run + "S13";

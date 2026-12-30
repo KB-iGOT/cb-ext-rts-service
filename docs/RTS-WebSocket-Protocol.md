@@ -212,7 +212,8 @@ result. A `STAGE` connection may send only `PING` and `LEAVE`.
 ```
 
 Successful result data: `roomId`, `status: "LIVE"`, and `created`. `created` is false if the room was already
-running. A newly started room broadcasts `SESSION_STARTED` to participants. An ended room cannot be started again.
+running. A newly started room broadcasts `SESSION_STARTED` to everyone (learners, every coordinator's Deck and
+Stage View). An ended room cannot be started again.
 
 ### 5.2 `PUSH_QUESTION`
 
@@ -254,7 +255,10 @@ Only a `LIVE` room accepts pushes. Invalid question input returns `BAD_MESSAGE`.
 question and sends `ANSWERS_STOPPED` to everyone with reason `NEXT_QUESTION`. The result includes `pushId`,
 `questionId`, `pushSeq`, and `endsAt`.
 
-After the result, `QUESTION_PUSHED` is sent to participants with the learner-safe question shape. A
+After the result, `QUESTION_PUSHED` is sent to participants and Stage View with the learner-safe question shape
+(no `correctOptionIds`; Stage View may be on a projector), and to every coordinator's Deck with the coordinator shape
+(as `currentPush`: plus `correctOptionIds`, `resultsShown`, `answerRevealed`), so a co-trainer's Deck follows the
+question another coordinator pushed. The pushing PC gets it too, with the same `pushId` as its result. A
 `PUSH_DELIVERY` report is scheduled after `rts.room.delivery-report-delay` (2 seconds by default).
 
 ### 5.3 `STOP_ANSWERS` and `RESUME_ANSWERS`
@@ -350,10 +354,10 @@ WebSocket ping control frames on its configured interval; browser clients respon
 |---|---|---|
 | `SESSION_STATE` | New socket | Initial room snapshot after each connect/reconnect. |
 | `PONG` | Requesting socket | Response to app-level `PING`. |
-| `SESSION_STARTED` | Participants | Room newly entered `LIVE`. |
+| `SESSION_STARTED` | All | Room newly entered `LIVE`. |
 | `PARTICIPANT_JOINED` | Coordinators | A participant socket joined; also occurs while in the lobby. |
 | `PARTICIPANT_LEFT` | Coordinators | Participant's last unexpected socket left; not sent for clean leave or if another socket remains. |
-| `QUESTION_PUSHED` | Participants | Coordinator pushed the current question. Correct IDs are omitted. |
+| `QUESTION_PUSHED` | All | Coordinator pushed the current question. Learners and Stage View: correct IDs omitted; coordinators' Decks: coordinator shape with `correctOptionIds`. |
 | `PUSH_DELIVERY` | Coordinators | Delayed count of successful/failed socket writes for a push. |
 | `LIVE_STATS` | Coordinators | Changed connected/delivered/failed/answered counts while a live question exists. |
 | `LIVE_RESULTS` | Coordinators | Results accompanying changed live stats while answers are open. |

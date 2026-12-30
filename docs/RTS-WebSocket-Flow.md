@@ -83,7 +83,7 @@ started again using the same group IDs; a new run uses a new group ID and theref
 
 The normal default is `rts.room.start-on-pc-join=false`: the room starts in `WAITING`, so participants may join
 before the coordinator. The coordinator receives `PARTICIPANT_JOINED` events, including in the lobby. A
-`START_SESSION` request changes the room to `LIVE` in Redis and broadcasts `SESSION_STARTED` to participants.
+`START_SESSION` request changes the room to `LIVE` in Redis and broadcasts `SESSION_STARTED` to everyone.
 Repeated starts do not create another room.
 
 When `rts.room.start-on-pc-join=true`, connecting a coordinator starts a room that is not already running. The REST
@@ -93,7 +93,8 @@ When `rts.room.start-on-pc-join=true`, connecting a coordinator starts a room th
 ### 5. Push a question and collect answers
 
 The coordinator sends `PUSH_QUESTION`. The server validates and snapshots the question in Redis, assigns a
-room-scoped push ID (`P-1`, `P-2`, ...), and publishes `QUESTION_PUSHED` to participants. Supported types are
+room-scoped push ID (`P-1`, `P-2`, ...), and publishes `QUESTION_PUSHED` to participants and Stage View (without the correct options) and to every
+coordinator's Deck (with them, so a co-trainer follows the PC). Supported types are
 `SINGLE`, `MULTI`, `TEXT`, and `WORD_CLOUD`. Choice options have stable IDs and must number 2–20. The correct option
 IDs are withheld from participants until `REVEAL_ANSWER`.
 

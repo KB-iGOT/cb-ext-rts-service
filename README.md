@@ -14,7 +14,7 @@ Java 17 · Spring Boot 3.4 · WebFlux on Reactor Netty.
 |---|---|
 | Learner opens the survey before the PC starts | gets `SESSION_STATE {status: WAITING}` |
 | PC starts | `START_SESSION` → everyone waiting gets `SESSION_STARTED` (a second Start does not create a second room) |
-| PC pushes a question (optional timer) | `PUSH_QUESTION` → learners get `QUESTION_PUSHED` (no correct answer); the PC gets `PUSH_DELIVERY {delivered, failed}` 2 s later |
+| PC pushes a question (optional timer) | `PUSH_QUESTION` → learners and Stage View get `QUESTION_PUSHED` (no correct answer), every coordinator's Deck gets it with the correct answer (a co-trainer follows the PC); the PC gets `PUSH_DELIVERY {delivered, failed}` 2 s later |
 | Learner answers | `SUBMIT_ANSWER` → `RECORDED`, or `NOT_RECORDED` with `ANSWERS_STOPPED`, `ALREADY_ANSWERED`, `INVALID_ANSWER`, `NOT_CURRENT_QUESTION`, `NO_ACTIVE_QUESTION` |
 | PC live view | `LIVE_STATS` / `LIVE_RESULTS` every second while numbers change; `LIVE_TEXT_ANSWERS` for free text; `ANSWER_RECEIVED {userId, name, answeredOn, choice, choiceLabels / words, isCorrect}` per answer (PC's controls only) for the "Who responded" panel; after a refresh `currentPush.responderGroups`: Correct / Incorrect for graded multiple choice, by option for the other choice questions |
 | PC controls | `STOP_ANSWERS`, `RESUME_ANSWERS`, `SHOW_RESULTS`, `REVEAL_ANSWER` (graded: correct options; open-ended: the answers, without names) |

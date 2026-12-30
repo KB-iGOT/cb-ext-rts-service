@@ -184,6 +184,11 @@ class SessionManagerUnitTest {
         return new Socket(userId, false, false, IDS);
     }
 
+    String publishedTarget(String event) {
+        return published.stream().filter(x -> event.equals(x.event())).reduce((a, b) -> b)
+                .orElseThrow(() -> new AssertionError("no " + event + " published")).target();
+    }
+
     JsonNode publishedData(String event) throws Exception {
         Event e = published.stream().filter(x -> event.equals(x.event())).reduce((a, b) -> b)
                 .orElseThrow(() -> new AssertionError("no " + event + " published"));
@@ -288,6 +293,56 @@ class SessionManagerUnitTest {
         assertEquals("P-1", publishedData("ANSWERS_STOPPED").path("pushId").asText());
         JsonNode delivery = pc.next("PUSH_DELIVERY").path("data");
         assertEquals("u9", delivery.at("/failed/0/userId").asText());
+    }
+
+    /** KB-16819: a co-trainer's Deck follows the question the PC pushed; Stage View gets it without the answer. */
+    @Test
+    void aPushedQuestionReachesEveryCoordinatorsDeckAndStageViewWithoutTheAnswer() throws Exception {
+        PushView p = new PushView("P-2", multi(), true, null, false, false);
+        when(store.push(eq(CODE), any(), any(), anyLong())).thenReturn(Mono.just(new PushResult(CODE, p, null, null,
+                1)));
+        when(store.addDelivery(anyString(), anyString(), anyLong(), any())).thenReturn(Mono.empty());
+        Socket pc = pc();
+        Socket coTrainer = new Socket("ct", true, false, IDS);
+        Socket stage = new Socket("tr", true, true, IDS);
+        Socket asha = learner("u1");
+        for (Socket s : List.of(pc, coTrainer, stage, asha)) {
+            assertTrue(manager.join(s.conn).block(Duration.ofSeconds(5)));
+        }
+        send(pc, "PUSH_QUESTION", Map.of("question", Map.of("questionId", "Q1", "type", "MULTI", "text", "Pick",
+                "options", List.of(Map.of("id", "o1", "text", "One"), Map.of("id", "o2", "text", "Two")),
+                "correctOptionIds", List.of("o1"))));
+        List<Event> pushed = published.stream().filter(e -> "QUESTION_PUSHED".equals(e.event())).toList();
+        assertEquals(List.of("PARTICIPANTS", "COORDINATORS"), pushed.stream().map(Event::target).toList());
+        assertEquals("P-2", pushed.get(0).pushId(), "the learners' copy counts deliveries");
+        assertNull(pushed.get(1).pushId(), "the coordinators' copy does not");
+        pushed.forEach(busListener());
+
+        JsonNode deck = coTrainer.event("QUESTION_PUSHED").path("data");
+        assertEquals("P-2", deck.path("pushId").asText());
+        assertEquals("o1", deck.at("/correctOptionIds/0").asText(), "the Deck has the answer");
+        assertEquals("P-2", pc.event("QUESTION_PUSHED").at("/data/pushId").asText(), "same pushId as its reply");
+        for (Socket watcher : List.of(stage, asha)) {
+            List<JsonNode> got = watcher.frames.stream()
+                    .filter(f -> "QUESTION_PUSHED".equals(f.path("event").asText())).toList();
+            assertEquals(1, got.size(), "one copy: the learners'");
+            assertEquals("P-2", got.get(0).at("/data/pushId").asText());
+            assertTrue(got.get(0).path("data").path("correctOptionIds").isMissingNode(), "never the answer");
+        }
+        // delivered to the one learner: Stage View and the Decks are not counted
+        org.mockito.Mockito.verify(store).addDelivery(CODE, "P-2", 1, List.of());
+    }
+
+    @Test
+    void stageViewGetsWhatCoordinatorsGetExceptWhoAnsweredAndTheirCopyOfAQuestion() {
+        java.util.function.BiFunction<String, String, Event> ev = (name, target) ->
+                new Event(CODE, name, target, null, false, new byte[0]);
+        assertTrue(SessionManager.forStageView(ev.apply("RESULTS_SHOWN", "ALL")));
+        assertTrue(SessionManager.forStageView(ev.apply("PARTICIPANT_JOINED", "COORDINATORS")));
+        assertFalse(SessionManager.forStageView(ev.apply("COORDINATOR_AWAY", "PARTICIPANTS")));
+        assertFalse(SessionManager.forStageView(ev.apply("ANSWER_RECEIVED", "COORDINATORS")));
+        assertTrue(SessionManager.forStageView(ev.apply("QUESTION_PUSHED", "PARTICIPANTS")));
+        assertFalse(SessionManager.forStageView(ev.apply("QUESTION_PUSHED", "COORDINATORS")));
     }
 
     @Test
@@ -494,6 +549,7 @@ class SessionManagerUnitTest {
         send(pc, "START_SESSION", Map.of());
         assertEquals("LIVE", pc.event("START_SESSION_RESULT").at("/data/status").asText());
         assertEquals(CODE, publishedData("SESSION_STARTED").path("roomId").asText());
+        assertEquals("ALL", publishedTarget("SESSION_STARTED"), "a co-trainer's Deck leaves the lobby too");
 
         when(store.view(CODE)).thenReturn(Mono.just(started));
         when(store.end(CODE)).thenReturn(Mono.just(started));
@@ -528,6 +584,7 @@ class SessionManagerUnitTest {
         Socket pc = pc();
         manager.onJoined(pc.conn).block(Duration.ofSeconds(5));
         assertEquals(CODE, publishedData("SESSION_STARTED").path("roomId").asText());
+        assertEquals("ALL", publishedTarget("SESSION_STARTED"));
     }
 
     @Test
